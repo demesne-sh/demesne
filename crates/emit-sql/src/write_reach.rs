@@ -2,7 +2,7 @@ use crate::Sql;
 use crate::chains::{statement_call, statement_call_prefix};
 use crate::rls::{Virtual, leaf};
 use demesne_model::SpecExt;
-use demesne_model::analysis::{grant_anyone_definer_name, grant_role_definer_name};
+use demesne_model::analysis::grant_role_or_anyone_definer_name;
 use demesne_runtime::quote_literal;
 use demesne_syntax::{Admit, Finding, Object, Perm, PermNode, Relation, Repr, Spec, Term, ViaGrant, ViaObject};
 use std::collections::BTreeSet;
@@ -210,8 +210,9 @@ fn borrow_implications(s: &Spec, vo: &ViaObject) -> Vec<(String, String)> {
 fn grant_admissions(s: &Spec, obj: &Object, r: &Relation, vg: &ViaGrant) -> Vec<(String, String, String)> {
     let mut out = Vec::new();
     let mut names: Vec<String> = (0..r.types.len()).map(|i| s.grant_rel_binding(obj, vg, r, i).0).collect();
-    names.extend(vg.role.as_ref().map(|_| grant_role_definer_name(obj, vg)));
-    names.extend(vg.anyone.as_ref().map(|_| grant_anyone_definer_name(obj, vg)));
+    if vg.role.is_some() || vg.anyone.is_some() {
+        names.push(grant_role_or_anyone_definer_name(obj, vg));
+    }
     for name in names {
         let definer = format!("{}.{name}(", s.definer_schema());
         for rule in &vg.admits {

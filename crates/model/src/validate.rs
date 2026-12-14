@@ -1,7 +1,7 @@
 use crate::SpecExt;
 use crate::analysis::{
-    GRANT_TO_ANYONE, GRANT_TO_ROLE, ORDERED_TABLE_OPS, Rels, contains, go_type_name, grant_relation, grant_selector, is_perm_key_lit, mapped_perm,
-    object_grant_edge, object_uses_store_manage, op_to_cmd,
+    GRANT_TO_ROLE_OR_ANYONE, ORDERED_TABLE_OPS, Rels, contains, go_type_name, grant_relation, grant_selector, is_perm_key_lit, mapped_perm, object_grant_edge,
+    object_uses_store_manage, op_to_cmd,
 };
 use crate::closure;
 use crate::conditional::{declared_columns, is_row_leaf};
@@ -678,11 +678,11 @@ fn check_grant_principals(o: &Object, r: &Relation, g: &ViaGrant) -> Vec<Finding
             }
         }
     }
-    for (clause, suffix) in [("role", GRANT_TO_ROLE), ("anyone", GRANT_TO_ANYONE)] {
-        let declared = if clause == "role" { g.role.is_some() } else { g.anyone.is_some() };
-        if declared && r.types.iter().skip(1).any(|t| t == suffix) {
-            errs.push(at(format!("names the subject {} beside `{clause}` grants — their functions would share a name; rename the subject", quote(suffix))));
-        }
+    if (g.role.is_some() || g.anyone.is_some()) && r.types.iter().skip(1).any(|t| t == GRANT_TO_ROLE_OR_ANYONE) {
+        errs.push(at(format!(
+            "names the subject {} beside grants to a role or to anyone — their functions would share a name; rename the subject",
+            quote(GRANT_TO_ROLE_OR_ANYONE)
+        )));
     }
     if g.is_async && (g.role.is_some() || g.anyone.is_some()) {
         errs.push(at("is `async` with grants to a role or to anyone — the async index answers one principal's rows, and these grants name none".into()));

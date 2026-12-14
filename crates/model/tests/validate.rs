@@ -410,8 +410,18 @@ fn rules_on_grants_to_a_role_and_to_anyone() {
         ("an empty kind", admitting("anyone \"\""), "gives its `anyone` grants an empty kind", true),
         ("a class listed twice", admitting("anyone \"anyone\" at write, write"), "names \"write\" twice in its `anyone ... at` list", true),
         ("async", admitting("role \"role\" held held_roles tracked async"), "is `async` with grants to a role or to anyone", true),
-        ("a subject sharing the role function", beside("to_role", "role \"role\" held held_roles"), "names the subject \"to_role\" beside `role` grants", true),
-        ("a subject sharing the anyone function", beside("to_anyone", "anyone \"anyone\""), "names the subject \"to_anyone\" beside `anyone` grants", true),
-        ("a subject of that name without the clause", beside("to_role", "anyone \"anyone\""), "names the subject", false),
+        (
+            "a subject sharing the role function",
+            beside("to_role_or_anyone", "role \"role\" held held_roles"),
+            "names the subject \"to_role_or_anyone\" beside grants to a role or to anyone",
+            true,
+        ),
+        (
+            "a subject sharing the anyone function",
+            beside("to_role_or_anyone", "anyone \"anyone\""),
+            "names the subject \"to_role_or_anyone\" beside grants to a role or to anyone",
+            true,
+        ),
+        ("a subject of that name without the clauses", beside("to_role_or_anyone", ""), "names the subject", false),
     ]);
 }

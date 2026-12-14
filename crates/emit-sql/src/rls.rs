@@ -5,8 +5,8 @@ use crate::{Asks, BORROWED, Binds, Borrow, CALL, Reads, Sql};
 use demesne_gocompat::{fmt_slice, quote};
 use demesne_model::SpecExt;
 use demesne_model::analysis::{
-    Rels, access_for, contains, grant_anyone_definer_name, grant_role_definer_name, grant_selector, is_perm_key_lit, object_grant_edge, op_to_cmd, rels_of,
-    store_manage_name, term_ref,
+    Rels, access_for, contains, grant_role_or_anyone_definer_name, grant_selector, is_perm_key_lit, object_grant_edge, op_to_cmd, rels_of, store_manage_name,
+    term_ref,
 };
 use demesne_model::closure::{self, Direction};
 use demesne_model::conditional::{ELEMENT, SLOT, declared_columns, mode_row_sql, row_term_sql};
@@ -1735,11 +1735,10 @@ impl Sql<'_> {
     }
 
     fn emit_grant_principal_frags(&self, obj: &Object, vg: &ViaGrant, access: &str) -> Vec<String> {
-        let row = format!("{}.{}", obj.table, obj.pk());
-        let call = |name: String| format!("{}.{name}({row}, {})", self.s.definer_schema(), quote_literal(access));
-        let role = vg.role.as_ref().map(|_| call(grant_role_definer_name(obj, vg)));
-        let anyone = vg.anyone.as_ref().filter(|anyone| anyone.admits_at(access)).map(|_| call(grant_anyone_definer_name(obj, vg)));
-        role.into_iter().chain(anyone).collect()
+        if vg.role.is_none() && !vg.anyone.as_ref().is_some_and(|anyone| anyone.admits_at(access)) {
+            return Vec::new();
+        }
+        vec![format!("{}.{}({}.{}, {})", self.s.definer_schema(), grant_role_or_anyone_definer_name(obj, vg), obj.table, obj.pk(), quote_literal(access))]
     }
 
     fn emit_grant_relation_frags(&self, obj: &Object, r: &Relation, vg: &ViaGrant, access: &str, cust_claim: &str) -> R<Vec<String>> {

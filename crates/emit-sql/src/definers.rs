@@ -6,8 +6,8 @@ use crate::rls::{
 };
 use demesne_gocompat::quote;
 use demesne_model::analysis::{
-    Rels, access_for, contains, go_type_name, grant_anyone_definer_name, grant_relation, grant_role_definer_name, grant_selector, mapped_perm,
-    object_grant_edge, object_select_perm, object_select_policy_perm, object_uses_store_manage, rels_of, store_manage_name,
+    Rels, access_for, contains, go_type_name, grant_relation, grant_role_or_anyone_definer_name, grant_selector, mapped_perm, object_grant_edge,
+    object_select_perm, object_select_policy_perm, object_uses_store_manage, rels_of, store_manage_name,
 };
 use demesne_model::closure;
 use demesne_model::conditional::{
@@ -1003,13 +1003,9 @@ impl Sql<'_> {
                 let (name, kind, param, _) = self.s.grant_rel_binding(obj, vg, r, i);
                 defs.add_once(grant_relation_definer(name, obj, vg, (&kind, &param, self.s.id_type()), self.identities_of(&r.types[i..=i])));
             }
-            if let Some(role) = &vg.role {
-                let held = format!("{} = ANY({})", vg.principal_col, self.held_set(&role.claim));
-                defs.add_once(grant_principal_definer(grant_role_definer_name(obj, vg), obj, vg, (&role.kind, held), self.s.id_type()));
-            }
-            if let Some(anyone) = &vg.anyone {
-                let none = format!("{} IS NULL", vg.principal_col);
-                defs.add_once(grant_principal_definer(grant_anyone_definer_name(obj, vg), obj, vg, (&anyone.kind, none), self.s.id_type()));
+            let held = vg.role.as_ref().map(|role| self.held_set(&role.claim));
+            if let Some(def) = grant_role_or_anyone_definer(obj, vg, held.as_deref(), self.s.id_type()) {
+                defs.add_once(def);
             }
         }
     }
@@ -2391,19 +2387,40 @@ fn grant_relation_definer(name: String, obj: &Object, vg: &ViaGrant, (kind, para
     GenFn { name, strict: binds_every(&sig, &refs), params, body, principal: Some(format!("p_{param}_id")), principal_claims, ..Default::default() }
 }
 
-fn grant_principal_definer(name: String, obj: &Object, vg: &ViaGrant, (kind, principal): (&str, String), id_t: &str) -> GenFn {
+fn grant_role_or_anyone_definer(obj: &Object, vg: &ViaGrant, held: Option<&str>, id_t: &str) -> Option<GenFn> {
+    let mut arms = Vec::new();
+    if let (Some(role), Some(held)) = (&vg.role, held) {
+        arms.push(format!("({} = {} AND {} = ANY({held}))", vg.kind_col, quote_literal(&role.kind), vg.principal_col));
+    }
+    if let Some(anyone) = &vg.anyone {
+        let mut arm = format!("({} = {} AND {} IS NULL", vg.kind_col, quote_literal(&anyone.kind), vg.principal_col);
+        if !anyone.at.is_empty() {
+            let at: Vec<String> = anyone.at.iter().map(|c| quote_literal(c)).collect();
+            write!(arm, " AND p_access IN ({})", at.join(", ")).expect("fmt::Write for String never fails");
+        }
+        arm.push(')');
+        arms.push(arm);
+    }
+    if arms.is_empty() {
+        return None;
+    }
     let mut conjuncts = vec![format!("{} = p_{}_id", vg.record_col, obj.name)];
     if let Some(d) = &vg.discrim_col {
         conjuncts.push(format!("{d} = {}", quote_literal(or(vg.discrim_val.as_deref()))));
     }
-    conjuncts.push(format!("{} = {}", vg.kind_col, quote_literal(kind)));
-    conjuncts.push(principal);
     let mut matched = conjuncts.clone();
+    matched.push(if arms.len() == 1 { arms.remove(0) } else { format!("({})", arms.join(" OR ")) });
     matched.push(grant_access_match(vg, &vg.access_col));
     conjuncts.push(format!("{} = p_access", vg.access_col));
     let params = vec![Param::id(format!("p_{}_id", obj.name)), Param::typed("p_access", "text")];
     let sig = render(&params, id_t);
-    GenFn { name, strict: binds_every(&sig, &[conjuncts.as_slice()]), params, body: grant_edge_exists(&vg.table, &matched), ..Default::default() }
+    Some(GenFn {
+        name: grant_role_or_anyone_definer_name(obj, vg),
+        strict: binds_every(&sig, &[conjuncts.as_slice()]),
+        params,
+        body: grant_edge_exists(&vg.table, &matched),
+        ..Default::default()
+    })
 }
 
 fn grant_access_match(vg: &ViaGrant, col: &str) -> String {

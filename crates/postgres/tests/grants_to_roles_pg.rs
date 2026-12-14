@@ -33,7 +33,9 @@ INSERT INTO docs VALUES
   ('d_open', 't1', 'p1', 'm_owner', 'public', 'open'),
   ('d_shut', 't1', 'p1', 'm_owner', 'private', 'open'),
   ('d_plain', 't1', 'p1', 'm_owner', 'public', 'open');
-CREATE TABLE doc_acl (resource text, doc_id text, principal_kind text, principal_id text, access text);
+CREATE TABLE doc_acl (resource text, doc_id text, principal_kind text, principal_id text, access text,
+  tenant_id text, project_id text, created_at timestamptz NOT NULL DEFAULT now());
+CREATE UNIQUE INDEX doc_acl_grant_key ON doc_acl (resource, doc_id, principal_kind, principal_id, access) NULLS NOT DISTINCT;
 INSERT INTO doc_acl VALUES
   ('doc', 'd_roles', 'role', 'r_write', 'write'),
   ('doc', 'd_roles', 'role', 'r_delete', 'delete'),
@@ -150,10 +152,10 @@ fn the_role_definer_answers_for_the_claims_it_is_judged_under() {
     };
     assert!(admits(&mut tx, &["r_read"]), "the admits function judges the role the claims it is given hold");
     assert!(!admits(&mut tx, &["r_other"]), "and not one they don't");
-    let asked: bool = tx.query_one("SELECT gr_auth.doc_acl_grants_doc_to_role('d_roles', 'read')", &[]).expect("a direct call").get(0);
+    let asked: bool = tx.query_one("SELECT gr_auth.doc_acl_grants_doc_to_role_or_anyone('d_roles', 'read')", &[]).expect("a direct call").get(0);
     assert!(!asked, "called directly, the definer answers only for the roles the session holds");
     tx.execute("SELECT set_config('request.jwt.claims', $1, true)", &[&claims("m_a", Some(&["r_read"]))]).expect("the session claims");
-    let asked: bool = tx.query_one("SELECT gr_auth.doc_acl_grants_doc_to_role('d_roles', 'read')", &[]).expect("a direct call").get(0);
+    let asked: bool = tx.query_one("SELECT gr_auth.doc_acl_grants_doc_to_role_or_anyone('d_roles', 'read')", &[]).expect("a direct call").get(0);
     assert!(asked, "and admits a role the session holds");
     tx.rollback().expect("rollback");
 }
@@ -183,17 +185,53 @@ fn a_tracked_grant_to_anyone_is_logged_with_an_empty_principal() {
     assert_eq!(logged, [(String::new(), "grant".to_string()), (String::new(), "revoke".to_string())]);
 
     install_spec(&mut db, &tracked(true), true);
-    let give = |db: &mut Client, logged: bool| -> Result<(), postgres::Error> {
+    let give = |db: &mut Client, access: &str, logged: bool| -> Result<(), postgres::Error> {
         let mut tx = db.transaction().expect("a transaction");
         if logged {
-            tx.batch_execute(
+            tx.execute(
                 "INSERT INTO gr_auth._authz_changelog (rel, resource_id, principal_kind, principal_id, op) VALUES ('doc', 'd_roles', 'anyone', '', 'grant')",
+                &[],
             )?;
         }
-        tx.batch_execute("INSERT INTO gr_rows.doc_acl VALUES ('doc', 'd_roles', 'anyone', NULL, 'write')")?;
+        tx.execute("INSERT INTO gr_rows.doc_acl VALUES ('doc', 'd_roles', 'anyone', NULL, $1)", &[&access])?;
         tx.commit()
     };
-    give(&mut db, true).expect("a checked changelog takes a grant to anyone logged with an empty principal");
-    let refused = give(&mut db, false).expect_err("and refuses one not logged");
+    give(&mut db, "write", true).expect("a checked changelog takes a grant to anyone logged with an empty principal");
+    let refused = give(&mut db, "read", false).expect_err("and refuses one not logged");
     assert!(refused.as_db_error().is_some_and(|e| e.constraint() == Some("doc_acl_changelog_written")), "{refused:?}");
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_grant_to_anyone_is_given_once_and_revoked_through_the_surface() {
+    use demesne_model::SurfaceExt as _;
+    let mut db = connect();
+    install(&mut db);
+    let spec = demesne_syntax::parse(SPEC).expect("the spec parses");
+    let surface = spec.conditional_resource_access_surface("doc").expect("the doc's access surface");
+    assert!(surface.grant_kind_allowed("anyone") && surface.grant_kind_allowed("role"), "{:?}", surface.grant_kinds);
+    db.batch_execute("SET search_path = gr_rows").expect("the surface names its tables unqualified");
+    let scope = ["t1".to_string(), "p1".to_string()];
+    let run = |db: &mut Client, (sql, args): (String, Vec<Option<String>>)| -> Vec<postgres::Row> {
+        let params: Vec<&(dyn postgres::types::ToSql + Sync)> = args.iter().map(|a| a as &(dyn postgres::types::ToSql + Sync)).collect();
+        db.query(&sql, &params).unwrap_or_else(|e| panic!("{sql}: {e:?}"))
+    };
+    let given = run(&mut db, surface.grant_insert_for(&scope, "d_roles", "anyone", None, "delete"));
+    assert_eq!(given.len(), 1, "a new grant to anyone is written");
+    let again = run(&mut db, surface.grant_insert_for(&scope, "d_roles", "anyone", None, "delete"));
+    assert!(again.is_empty(), "and found standing the second time");
+    let stored: (Option<String>, String, String) = {
+        let r = db
+            .query_one("SELECT principal_id, tenant_id, project_id FROM gr_rows.doc_acl WHERE doc_id = 'd_roles' AND principal_kind = 'anyone'", &[])
+            .expect("the one grant to anyone");
+        (r.get(0), r.get(1), r.get(2))
+    };
+    assert_eq!(stored, (None, "t1".to_string(), "p1".to_string()));
+    let (sql, args) = surface.revoke_delete_for("d_roles", "anyone", None, "delete");
+    let params: Vec<&(dyn postgres::types::ToSql + Sync)> = args.iter().map(|a| a as &(dyn postgres::types::ToSql + Sync)).collect();
+    assert_eq!(db.execute(&sql, &params).expect("the revoke"), 1, "{sql}");
+    assert_eq!(db.execute(&sql, &params).expect("the revoke again"), 0, "nothing is left to revoke");
+    let (sql, args) = surface.revoke_delete_for("d_roles", "role", Some("r_write"), "");
+    let params: Vec<&(dyn postgres::types::ToSql + Sync)> = args.iter().map(|a| a as &(dyn postgres::types::ToSql + Sync)).collect();
+    assert_eq!(db.execute(&sql, &params).expect("a role's revoke"), 1, "a named principal is revoked as before: {sql}");
 }

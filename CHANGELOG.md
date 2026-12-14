@@ -12,14 +12,21 @@ A `via grant` relation can name two more kinds of grant row, after its
 - `anyone "<kind>" [at <class>, …]`: a row of that kind with a null principal
   admits every caller, at the classes listed, or at every class when none are.
 
-Each compiles to one more definer beside the subjects' grant definers,
-`<base>_to_role` and `<base>_to_anyone`, and every grant term of the relation
-calls them at its class. The role definer reads the caller's claim itself, so
-no caller can ask about roles it doesn't hold, and an `_admits` function judges
-the claims it is given. The resource-access surface lists both kinds among its
+Both compile to one more definer beside the subjects' grant definers,
+`<base>_to_role_or_anyone`, which every grant term of the relation calls at its
+class, once, wherever one of the two can admit there: a term adds one
+alternative to its permission's predicate, whichever clauses are declared. The
+definer reads the caller's claim itself, so no caller can ask about roles it
+doesn't hold, and an `_admits` function judges the claims it is given. The resource-access surface lists both kinds among its
 grant kinds, and `inspect` shows them. `validate` refuses a kind another grant
-of the relation already uses, a subject named `to_role` or `to_anyone` beside
+of the relation already uses, a subject named `to_role_or_anyone` beside
 them, an `async` relation with either, and `@session(<relation>)` through one.
+
+`ResourceAccessSurface` gains `grant_insert_for` and `revoke_delete_for`,
+which take the principal as an `Option`: `None` writes, finds and revokes a
+grant that names no one. A repeated grant to anyone is found standing only
+where the grant table's unique key treats nulls as equal (`NULLS NOT
+DISTINCT`). `grant_insert` and `revoke_delete` are unchanged.
 
 A tracked grant table that any relation grants to anyone through logs a grant
 with no principal with an empty `principal_id`, as a visibility change is

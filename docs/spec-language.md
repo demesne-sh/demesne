@@ -110,14 +110,16 @@ relation grantee: customer via grant record_acl(record_id, principal_kind, princ
 A row whose kind is `role` admits each caller whose `held_roles` claim, a JSON
 array, lists the row's principal. A row whose kind is `anyone` and whose
 principal is null admits every caller, at the classes `at` lists, or at every
-class when it lists none. Each compiles to one more definer beside the
-subject's, `<table>_grants_to_role` and `<table>_grants_to_anyone`, which reads
-the claim itself, so no caller can ask about roles it doesn't hold. Every
-grant term calls them, at its class.
+class when it lists none. Together they compile to one more definer beside the
+subject's, `<table>_grants_to_role_or_anyone`, which reads the claim itself, so
+no caller can ask about roles it doesn't hold. Every grant term calls it once,
+at its class, where either can admit there.
 
 Leaving `read` out of `at` keeps a read a column check: here the application
 sets `visibility` to `public` while a grant to anyone stands, and a list never
 looks a grant up per row. A write or a delete is judged one row at a time, so
 the grant's definer costs little there. The resource-access surface lists both
-kinds among its grant kinds; a grant to anyone has a null principal, so write
-it with your own statement.
+kinds among its grant kinds. A grant to anyone has a null principal: the
+surface's `grant_insert_for` and `revoke_delete_for` take the principal as an
+`Option`, and finding one standing takes a unique key on the grant table that
+treats nulls as equal (`NULLS NOT DISTINCT`).
