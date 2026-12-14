@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v11.1.0
 
 ### Grants to a role and to anyone
 
