@@ -39,9 +39,18 @@ pub struct ChangelogTrigger {
     pub principal_col: String,
     pub discrim_col: String,
     pub checked: bool,
+    /// What a grant row with no principal, a grant to anyone, is logged as; `None` where no relation on the table grants to anyone.
+    pub principal_when_none: Option<String>,
 }
 
 impl ChangelogTrigger {
+    fn principal_expr(&self, row_var: &str) -> String {
+        match &self.principal_when_none {
+            Some(none) => format!("COALESCE({row_var}.{}, {})", self.principal_col, quote_literal(none)),
+            None => format!("{row_var}.{}", self.principal_col),
+        }
+    }
+
     fn fn_name(&self) -> String {
         format!("{}.{}_changelog", or_default(&self.schema, "auth"), self.table)
     }
@@ -55,8 +64,7 @@ impl ChangelogTrigger {
 
     fn checking_sql(&self) -> String {
         let event = |row: &str, op: &str| {
-            let (rel, rc, kc, pc) =
-                (self.rel_expr(row), format!("{row}.{}", self.record_col), format!("{row}.{}", self.kind_col), format!("{row}.{}", self.principal_col));
+            let (rel, rc, kc, pc) = (self.rel_expr(row), format!("{row}.{}", self.record_col), format!("{row}.{}", self.kind_col), self.principal_expr(row));
             written_check(&self.changelog, &self.table, "    ", [&rel, &rc, &kc, &pc, op])
         };
         let body = format!("  IF (TG_OP = 'INSERT') THEN\n{}  ELSIF (TG_OP = 'DELETE') THEN\n{}  END IF;\n", event("NEW", "'grant'"), event("OLD", "'revoke'"));
@@ -79,13 +87,13 @@ AS $$
 BEGIN
   IF (TG_OP = 'INSERT') THEN
     INSERT INTO {cl} (rel, resource_id, principal_kind, principal_id, op)
-      VALUES ({new_rel}, NEW.{rc}, NEW.{kc}, NEW.{pc}, 'grant');
-    PERFORM pg_notify({ch}, json_build_object('rel', {new_rel}, 'resource_id', NEW.{rc}, 'principal_kind', NEW.{kc}, 'principal_id', NEW.{pc}, 'op', 'grant')::text);
+      VALUES ({new_rel}, NEW.{rc}, NEW.{kc}, {new_pc}, 'grant');
+    PERFORM pg_notify({ch}, json_build_object('rel', {new_rel}, 'resource_id', NEW.{rc}, 'principal_kind', NEW.{kc}, 'principal_id', {new_pc}, 'op', 'grant')::text);
     RETURN NEW;
   ELSIF (TG_OP = 'DELETE') THEN
     INSERT INTO {cl} (rel, resource_id, principal_kind, principal_id, op)
-      VALUES ({old_rel}, OLD.{rc}, OLD.{kc}, OLD.{pc}, 'revoke');
-    PERFORM pg_notify({ch}, json_build_object('rel', {old_rel}, 'resource_id', OLD.{rc}, 'principal_kind', OLD.{kc}, 'principal_id', OLD.{pc}, 'op', 'revoke')::text);
+      VALUES ({old_rel}, OLD.{rc}, OLD.{kc}, {old_pc}, 'revoke');
+    PERFORM pg_notify({ch}, json_build_object('rel', {old_rel}, 'resource_id', OLD.{rc}, 'principal_kind', OLD.{kc}, 'principal_id', {old_pc}, 'op', 'revoke')::text);
     RETURN OLD;
   END IF;
   RETURN NULL;
@@ -95,7 +103,8 @@ $$;",
             new_rel = self.rel_expr("NEW"),
             rc = self.record_col,
             kc = self.kind_col,
-            pc = self.principal_col,
+            new_pc = self.principal_expr("NEW"),
+            old_pc = self.principal_expr("OLD"),
             old_rel = self.rel_expr("OLD"),
             ch = quote_literal(CHANGELOG_CHANNEL)
         );
@@ -277,6 +286,10 @@ impl Sql<'_> {
         self.s.changelog == Some(Changelog::Checked)
     }
 
+    fn grants_to_anyone_in(&self, table: &str) -> bool {
+        self.s.relations().any(|(_, r)| matches!(&r.repr, Repr::Grant(g) if g.table == table && g.anyone.is_some()))
+    }
+
     fn changelog_table(&self) -> String {
         format!("{}._authz_changelog", self.s.definer_schema())
     }
@@ -317,6 +330,7 @@ impl Sql<'_> {
                 principal_col: g.principal_col.clone(),
                 discrim_col: g.discrim_col.clone().unwrap_or_default(),
                 checked: self.changelog_checked(),
+                principal_when_none: self.grants_to_anyone_in(&g.table).then(String::new),
             });
         }
         out.sort_by(|a, b| a.table.cmp(&b.table));

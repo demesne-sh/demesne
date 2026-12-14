@@ -1,0 +1,16 @@
+topology {
+  level tenant
+  level project parent tenant
+}
+
+subject customer { anchor project; reach self; identifies customer_id; roles none; binds owner }
+
+object record {
+  table  records
+  scoped tenant > project
+  relation owner: customer via owner_id where owner_kind = "customer"
+  // snippet
+  permission view   = owner + mode visibility = "public" + grantee:read                                     @rls maps select
+  permission edit   = (owner + grantee:write) and (owner + mode visibility = "public" + grantee:read)        @rls maps update
+  permission delete = (owner + grantee:delete) and (owner + mode visibility = "public" + grantee:read)       @rls maps delete
+}

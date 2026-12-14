@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased
+
+### Grants to a role and to anyone
+
+A `via grant` relation can name two more kinds of grant row, after its
+`where` and `group` clauses:
+
+- `role "<kind>" held <claim>`: a row of that kind admits each caller whose
+  claim `<claim>`, a JSON array, lists the row's principal;
+- `anyone "<kind>" [at <class>, …]`: a row of that kind with a null principal
+  admits every caller, at the classes listed, or at every class when none are.
+
+Each compiles to one more definer beside the subjects' grant definers,
+`<base>_to_role` and `<base>_to_anyone`, and every grant term of the relation
+calls them at its class. The role definer reads the caller's claim itself, so
+no caller can ask about roles it doesn't hold, and an `_admits` function judges
+the claims it is given. The resource-access surface lists both kinds among its
+grant kinds, and `inspect` shows them. `validate` refuses a kind another grant
+of the relation already uses, a subject named `to_role` or `to_anyone` beside
+them, an `async` relation with either, and `@session(<relation>)` through one.
+
+A tracked grant table that any relation grants to anyone through logs a grant
+with no principal with an empty `principal_id`, as a visibility change is
+logged, since the changelog's column is NOT NULL.
+
+`demesne-syntax`'s `ViaGrant` gains the fields `role` and `anyone`, and
+`demesne-emit-sql`'s `ChangelogTrigger` the field `principal_when_none`, so
+code that builds either without `..Default::default()` must name them. A spec
+that uses neither clause compiles to the same SQL as before.
+
 ## v11.0.0
 
 ### Breaking: Demesne moves to demesne-sh

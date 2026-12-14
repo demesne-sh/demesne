@@ -142,6 +142,24 @@ pub fn grant_rel_definer_base(o: &Object, vg: &ViaGrant) -> String {
     if vg.discrim_col.is_some() { format!("{}_grants_{}", vg.table, o.name) } else { format!("{}_grants", vg.table) }
 }
 
+/// The function that asks whether a grant to one of the caller's roles reaches a row of `o`.
+#[must_use]
+pub fn grant_role_definer_name(o: &Object, vg: &ViaGrant) -> String {
+    format!("{}_{GRANT_TO_ROLE}", grant_rel_definer_base(o, vg))
+}
+
+/// The function that asks whether a grant to anyone reaches a row of `o`.
+#[must_use]
+pub fn grant_anyone_definer_name(o: &Object, vg: &ViaGrant) -> String {
+    format!("{}_{GRANT_TO_ANYONE}", grant_rel_definer_base(o, vg))
+}
+
+/// The suffix of the function that judges a grant relation's grants to a role; a subject of that name would share it.
+pub const GRANT_TO_ROLE: &str = "to_role";
+
+/// The suffix of the function that judges a grant relation's grants to anyone; a subject of that name would share it.
+pub const GRANT_TO_ANYONE: &str = "to_anyone";
+
 #[must_use]
 pub fn store_manage_name(table: &str) -> String {
     format!("{table}_manage")
