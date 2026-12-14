@@ -208,5 +208,7 @@ jobs:
       - run: npm ci
       - name: test
         run: npm test
+      - name: visualise editor state
+        run: node --test ../../crates/cli/tests/visualise-ui.test.cjs
       - name: live validation in VS Code
         run: xvfb-run -a npm run test:vscode

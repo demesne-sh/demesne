@@ -1,5 +1,30 @@
 # Changelog
 
+## v10.2.0
+
+`demesne visualise` opens a bundled local model explorer and visual rule editor. It
+shows topology, subjects, relations, permission trees, requirements, admissions
+and compiled policy conditions. Source edits are validated with the compiler,
+reviewed before saving, and refused if the file changed on disk. Multiple spec
+files retain their order. Drag relations into rules, move branches, change boolean
+groups and undo the preview before applying a validated draft. Detailed relation
+views show columns, claims, filters and linked objects. `visualize` is an alias. The pure `inspect` command
+exports the same model as versioned JSON, including through the compiler WASM.
+
+`demesne explain` observes a row through live SELECT policies under supplied
+caller claims, in a read-only, repeatable-read transaction. For a visible row it
+reports each applicable policy and its boolean result. It refuses inactive RLS
+and never distinguishes a hidden row from an absent one. The browser can run
+the same explanation when started with `--database`. This first surface supports
+single-column keys and read permissions. It adds standalone branch checks from
+the RLS compiler and bounded caller-visible relationship records; hidden records
+and function internals remain opaque. Correspondence between the supplied
+spec and deployed policies is explicitly unverified. See `VISUALISE.md`.
+
+The existing generated SQL and application surfaces are unchanged. The public
+Rust APIs gain inspection and live-read explanation entry points; no existing
+API is removed.
+
 ## v10.1.0
 
 A `require` may name a composition relation, at the top, under `and` and

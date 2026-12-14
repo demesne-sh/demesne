@@ -5,6 +5,7 @@ mod connect;
 mod drift;
 mod dsn;
 mod error;
+mod explain;
 mod goerr;
 mod lint;
 
@@ -12,6 +13,7 @@ pub use connect::connect;
 pub use drift::{Drift, DriftKind, Finding, Grantees, drift};
 pub use dsn::parse_config_dump;
 pub use error::Error;
+pub use explain::{BranchEvidence, PolicyEvidence, ReadExplanation, ReadTarget, RelationshipEvidence, explain_read, explain_read_with_plan};
 pub use lint::{Severity, Trap, schema_traps};
 
 use demesne_model::{Nullability, Schema};

@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+mod explain;
+mod visualise;
 use demesne_cli::{Files, OsFiles, Out, R, finish, load_specs, need, run_pure, spec_args, strip_carries, strip_flag, strip_repeated_flag};
 use demesne_emit_sql::Sql;
 use demesne_gocompat::quote;
@@ -14,6 +16,8 @@ fn main() -> ExitCode {
         let mut out = Out::default();
         let rest = &args[1..];
         let res = match args[0].as_str() {
+            "visualise" | "visualize" => visualise::command(rest),
+            "explain" => explain::command(&mut out, rest),
             "introspect" => cmd_introspect(&mut out, rest),
             "scaffold" => cmd_scaffold(&mut out, rest),
             "check" => cmd_check(&mut out, rest),

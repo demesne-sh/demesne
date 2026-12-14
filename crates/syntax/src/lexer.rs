@@ -84,6 +84,22 @@ pub(crate) fn lex(src: &[u8]) -> Result<Vec<Token>, Error> {
     lex_from(src, 1)
 }
 
+pub(crate) fn lex_spanned(src: &[u8]) -> Result<(Vec<Token>, Vec<std::ops::Range<usize>>), Error> {
+    let mut lexer = Lexer { src, pos: 0, line: 1 };
+    let (mut tokens, mut spans) = (Vec::new(), Vec::new());
+    loop {
+        lexer.skip_trivia();
+        let start = lexer.pos;
+        let token = lexer.next()?;
+        let end = token.kind == Tok::Eof;
+        spans.push(start..lexer.pos);
+        tokens.push(token);
+        if end {
+            return Ok((tokens, spans));
+        }
+    }
+}
+
 pub(crate) fn lex_from(src: &[u8], first_line: usize) -> Result<Vec<Token>, Error> {
     let mut l = Lexer { src, pos: 0, line: first_line };
     let mut toks = Vec::new();

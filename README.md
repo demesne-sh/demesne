@@ -81,6 +81,14 @@ A `permission` grants; a `require` constrains. Because Postgres ORs permissive p
 
 ## Spec introspection
 
+`demesne visualise authz.demesne` opens a local model explorer and visual rule editor.
+Drag relations into permission trees, inspect detailed relationships and compiled
+conditions, and review validated source changes before saving. `demesne inspect authz.demesne --format json`
+exports the same model. With a database connection, `demesne explain` reports
+live SELECT policy evidence, compiled branch checks and visible relationship
+records under supplied caller claims.
+See [the workbench guide](VISUALISE.md) for commands and the explanation limits.
+
 The compiled spec is the single source of your vocabulary, so you can build a role-management or permission-admin UI from it without re-declaring the permission list. `spec.vocabs` holds each declared vocabulary and its permissions; a permission that carries the open `*` model segment, like `docs:read:*` rather than a concrete `docs:read`, is parameterized. `spec.expanded_presets(rolestore)` maps each preset of that rolestore's vocabulary to its fully resolved permission set, and expands both `+` references and the `= *` wildcard. Demesne returns generic data. How you bucket, label, and lay it out is your UI's job.
 
 ```rust
