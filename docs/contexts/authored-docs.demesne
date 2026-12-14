@@ -1,0 +1,11 @@
+topology { level estate level space parent estate }
+
+subject member { anchor space; reach self; identifies sub; roles none }
+
+object doc {
+  table docs
+  scoped estate > space
+  // snippet
+  permission view = author @rls maps select
+  permission edit = author @rls maps update
+}

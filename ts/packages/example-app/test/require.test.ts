@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { Client } from "pg";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { mintClaimsFor, sessionSetupSQL, checkEditSQL } from "@foir/demesne";
+import { mintClaimsFor, sessionSetupSQL, checkEditSQL } from "@demesne-sh/runtime";
 import { claims, appSurface } from "../generated/require/projection.js";
 import { pgCtlAvailable, startCluster, type Cluster } from "../src/pg.js";
 

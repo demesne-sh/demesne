@@ -1,0 +1,19 @@
+{
+  "$schema": "https://code.claude.com/schemas/marketplace.json",
+  "name": "demesne",
+  "description": "Demesne for coding agents: the .demesne language as a skill, and the Demesne MCP server.",
+  "owner": {
+    "name": "Tiny Tiger Studio",
+    "url": "https://tinytiger.studio"
+  },
+  "plugins": [
+    {
+      "name": "demesne",
+      "source": "./plugins/demesne",
+      "description": "A skill for writing .demesne authorization specs and the Demesne MCP server: validate, inspect and emit specs, and check them against Postgres read-only.",
+      "homepage": "https://demesne.sh",
+      "repository": "https://github.com/demesne-sh/demesne",
+      "license": "Apache-2.0"
+    }
+  ]
+}

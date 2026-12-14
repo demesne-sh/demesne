@@ -1,0 +1,14 @@
+topology { level control virtual level estate parent control level space parent estate }
+
+grant audit at estate
+  via edge audits(auditor_id, estate_id)
+  scope space on space_id missing deny
+
+subject auditor { anchor control; reach via grant audit; identifies sub; roles none }
+
+object ledger {
+  table ledgers
+  scoped estate
+  // snippet
+  permission view = @scoped and @row(state, "open") @rls maps select
+}

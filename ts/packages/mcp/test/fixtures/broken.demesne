@@ -1,0 +1,6 @@
+object card {
+  table cards
+  scoped tenant
+  relation keeper: member via keeper_id
+  permission view = keeper + stranger @rls maps select
+}

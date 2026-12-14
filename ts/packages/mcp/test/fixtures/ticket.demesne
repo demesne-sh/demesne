@@ -1,0 +1,12 @@
+topology { level region }
+
+subject person { anchor region; reach self; identifies person_id; roles none }
+subject delegate { anchor region; reach self; identifies acting_for; roles none; transient }
+
+object ticket {
+  table tickets
+  scoped region
+  relation opener: person via opened_by
+  relation proxy: delegate via opened_by
+  permission view = opener and not proxy and not @claim("plan", "pro") @rls maps select
+}

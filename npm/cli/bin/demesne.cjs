@@ -5,11 +5,11 @@ const { spawnSync } = require("node:child_process");
 const path = require("node:path");
 
 const PLATFORM_PACKAGES = {
-  "darwin-arm64": "@foir/demesne-cli-darwin-arm64",
-  "darwin-x64": "@foir/demesne-cli-darwin-x64",
-  "linux-arm64": "@foir/demesne-cli-linux-arm64",
-  "linux-x64": "@foir/demesne-cli-linux-x64",
-  "win32-x64": "@foir/demesne-cli-win32-x64",
+  "darwin-arm64": "@demesne-sh/cli-darwin-arm64",
+  "darwin-x64": "@demesne-sh/cli-darwin-x64",
+  "linux-arm64": "@demesne-sh/cli-linux-arm64",
+  "linux-x64": "@demesne-sh/cli-linux-x64",
+  "win32-x64": "@demesne-sh/cli-win32-x64",
 };
 
 function fail(message) {
@@ -23,7 +23,7 @@ function resolveBinary() {
   if (!pkg) {
     fail(
       `no prebuilt binary for ${key}. Build from source: clone ` +
-        "github.com/foir-io/demesne and run 'cargo build --release -p demesne-cli'"
+        "github.com/demesne-sh/demesne and run 'cargo build --release -p demesne-cli'"
     );
   }
   const binName = process.platform === "win32" ? "demesne.exe" : "demesne";
@@ -33,7 +33,7 @@ function resolveBinary() {
   } catch {
     fail(
       `the platform package ${pkg} is not installed. ` +
-        "Reinstall @foir/demesne-cli without --no-optional / --omit=optional."
+        "Reinstall @demesne-sh/cli without --no-optional / --omit=optional."
     );
   }
   return path.join(path.dirname(manifest), "bin", binName);

@@ -1,5 +1,5 @@
 use crate::error::Error;
-use crate::{projections, ts_json, ts_str};
+use crate::{RUNTIME_PACKAGE, projections, ts_json, ts_str};
 use demesne_emit_sql::Sql;
 use demesne_gocompat::json::Value;
 use demesne_gocompat::{go_export, unexport};
@@ -112,7 +112,7 @@ impl Gen<'_> {
             values.push("resolveRoles");
         }
         values.sort_unstable();
-        writeln!(head, "import {{ {} }} from \"@foir/demesne\";", values.join(", ")).expect("fmt::Write for String never fails");
+        writeln!(head, "import {{ {} }} from \"{RUNTIME_PACKAGE}\";", values.join(", ")).expect("fmt::Write for String never fails");
         let mut types = Vec::new();
         if self.need.eff {
             types.push("EffectivePerms");
@@ -128,7 +128,7 @@ impl Gen<'_> {
         }
         if !types.is_empty() {
             types.sort_unstable();
-            writeln!(head, "import type {{ {} }} from \"@foir/demesne\";", types.join(", ")).expect("fmt::Write for String never fails");
+            writeln!(head, "import type {{ {} }} from \"{RUNTIME_PACKAGE}\";", types.join(", ")).expect("fmt::Write for String never fails");
         }
         head.push_str("\nexport { Decision };\n\n");
         head + &self.b

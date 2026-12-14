@@ -6,8 +6,17 @@ The `demesne` command line: validate a spec, emit its SQL and TypeScript, and ch
 cargo install demesne-cli
 demesne validate authz.demesne
 demesne emit authz.demesne all
+demesne visualise authz.demesne
+demesne inspect authz.demesne --format json
+demesne explain authz.demesne document view --id doc-123 --claims caller.json
 ```
 
-Prebuilt binaries are on the GitHub releases page and in the `@foir/demesne-cli` npm package.
+Prebuilt binaries are on the GitHub releases page and in the `@demesne-sh/cli` npm package.
 
-Part of [demesne](https://github.com/foir-io/demesne).
+`visualise` serves its bundled model explorer, visual rule editor and source editor on loopback.
+`explain` uses `DATABASE_URL` to report live SELECT policy evidence, compiled branch checks and visible
+relationship records without
+bypassing RLS. It supports single-column keys; hidden and absent rows are
+indistinguishable. See the repository's `VISUALISE.md` for details.
+
+Part of [demesne](https://github.com/demesne-sh/demesne).

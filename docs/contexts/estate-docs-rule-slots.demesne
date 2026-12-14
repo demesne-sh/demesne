@@ -1,0 +1,15 @@
+topology {
+  level estate
+  level space parent estate
+}
+
+subject member { anchor space; reach self; identifies sub; roles none }
+
+object doc {
+  table docs
+  scoped estate
+  relation shared:  member via edge doc_shares(member_id, doc_id) key rule
+  relation granted: member via grant doc_grants(doc_id, principal_kind, principal_id, access)
+  relation barred:  member via edge doc_bars(member_id, doc_id) key rule
+  // snippet
+}

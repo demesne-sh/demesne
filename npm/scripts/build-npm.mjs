@@ -37,11 +37,11 @@ const TRIPLE_TO_NODE = {
 };
 
 const PLATFORM_PACKAGES = {
-  "darwin-arm64": "@foir/demesne-cli-darwin-arm64",
-  "darwin-x64": "@foir/demesne-cli-darwin-x64",
-  "linux-arm64": "@foir/demesne-cli-linux-arm64",
-  "linux-x64": "@foir/demesne-cli-linux-x64",
-  "win32-x64": "@foir/demesne-cli-win32-x64",
+  "darwin-arm64": "@demesne-sh/cli-darwin-arm64",
+  "darwin-x64": "@demesne-sh/cli-darwin-x64",
+  "linux-arm64": "@demesne-sh/cli-linux-arm64",
+  "linux-x64": "@demesne-sh/cli-linux-x64",
+  "win32-x64": "@demesne-sh/cli-win32-x64",
 };
 
 const manifestPath = path.join(distDir, "dist-manifest.json");
@@ -106,8 +106,9 @@ for (const [name, artifact] of Object.entries(manifest.artifacts ?? {})) {
         version,
         description: `Demesne CLI binary for ${key}.`,
         license: "Apache-2.0",
-        repository: { type: "git", url: "git+https://github.com/foir-io/demesne.git" },
-        homepage: "https://github.com/foir-io/demesne#readme",
+        repository: { type: "git", url: "git+https://github.com/demesne-sh/demesne.git" },
+        author: "Tiny Tiger Studio (https://tinytiger.studio)",
+        homepage: "https://demesne.sh",
         os: [nodeOs],
         cpu: [key.split("-")[1]],
         files: ["bin"],
@@ -139,4 +140,4 @@ const mainDir = path.join(outDir, "cli");
 cpSync(cliSrc, mainDir, { recursive: true });
 cpSync(licenseSrc, path.join(mainDir, "LICENSE"));
 writeFileSync(path.join(mainDir, "package.json"), JSON.stringify(mainPkg, null, 2) + "\n");
-console.log(`staged @foir/demesne-cli@${version} (+${built.size} platform packages)`);
+console.log(`staged @demesne-sh/cli@${version} (+${built.size} platform packages)`);

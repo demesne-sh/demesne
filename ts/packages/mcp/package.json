@@ -1,0 +1,61 @@
+{
+  "name": "@demesne-sh/mcp",
+  "version": "0.0.0",
+  "description": "A Model Context Protocol server for Demesne: validate, inspect and emit .demesne specs with the compiler as WebAssembly, read the guide, and, given a database, check a spec against live Postgres over read-only connections.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/demesne-sh/demesne.git",
+    "directory": "ts/packages/mcp"
+  },
+  "author": "Tiny Tiger Studio (https://tinytiger.studio)",
+  "homepage": "https://demesne.sh",
+  "bugs": "https://github.com/demesne-sh/demesne/issues",
+  "keywords": [
+    "authorization",
+    "rls",
+    "postgres",
+    "mcp",
+    "model-context-protocol"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "type": "module",
+  "main": "./dist/server.js",
+  "types": "./dist/server.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    }
+  },
+  "bin": {
+    "demesne-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "wasm",
+    "docs"
+  ],
+  "engines": {
+    "node": "^22.12.0 || >=24.0.0"
+  },
+  "scripts": {
+    "build:wasm": "../../../scripts/build-wasm.sh wasm nodejs && node scripts/wasm-package.mjs",
+    "build:docs": "node scripts/copy-docs.mjs",
+    "build": "pnpm run build:wasm && tsc -p tsconfig.build.json && node scripts/copy-docs.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2",
+    "vitest": "5.0.5"
+  }
+}

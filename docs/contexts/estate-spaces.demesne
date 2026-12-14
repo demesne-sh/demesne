@@ -1,0 +1,3 @@
+topology { level estate level space parent estate }
+
+subject member { anchor space; reach self; identifies sub; roles none }

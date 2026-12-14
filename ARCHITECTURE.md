@@ -4,7 +4,7 @@ Demesne lets you write your authorization rules once and have Postgres enforce t
 
 This is the Zanzibar idea — a declarative schema of who-relates-to-what — without the separate authorization service. The relationships Demesne reasons over are your existing domain tables: foreign keys, junction or edge tables, role assignments. There is no separate tuple store and no dual-write.
 
-This document explains the model from the inside: how a spec maps to SQL, what each construct costs to evaluate, how it compares to Zanzibar systems, and how a request flows through the generated policies. If you want to adopt Demesne on a real database, start with [GUIDE.md](GUIDE.md); this is the conceptual companion.
+This document explains the model from the inside: how a spec maps to SQL, what each construct costs to evaluate, how it compares to Zanzibar systems, and how a request flows through the generated policies. If you want to adopt Demesne on a real database, start with [the guide](docs/README.md); this is the conceptual companion.
 
 ---
 

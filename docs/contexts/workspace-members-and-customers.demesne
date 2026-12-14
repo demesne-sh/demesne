@@ -1,0 +1,29 @@
+topology {
+  level tenant
+  level workspace parent tenant
+}
+
+vocabulary member {
+  permission docs:read
+  preset reader @ workspace = docs:read
+}
+
+rolestore member {
+  assignments role_assignments
+  kind        principal_kind = "member"
+  subject     principal_id
+  scope       tenant_id workspace_id
+  rolejoin    role_id roles id key
+  revoked     revoked_at
+}
+
+subject member   { anchor tenant;    reach descendants; identifies sub;         roles configurable member; binds admin }
+subject customer { anchor workspace; reach self;        identifies customer_id; roles none;                binds owner }
+
+object doc {
+  table  docs
+  scoped tenant > workspace
+  relation owner:  customer via owner_id where owner_kind = "customer"
+  relation member: member via role
+  // snippet
+}

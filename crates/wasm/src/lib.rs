@@ -1,7 +1,7 @@
 #![doc = "demesne's compiler as WebAssembly. `run` is the CLI's pure commands over in-memory files, byte-identical to the native binary; `validate` parses and validates one spec."]
 #![forbid(unsafe_code)]
 
-use demesne_cli::{Files, LIVE_COMMANDS, Output, run_pure};
+use demesne_cli::{Files, LIVE_COMMANDS, NATIVE_COMMANDS, Output, run_pure};
 use demesne_gocompat::json::{self, Value};
 use std::collections::BTreeMap;
 use wasm_bindgen::prelude::wasm_bindgen;
@@ -48,7 +48,11 @@ pub fn run_native(args: &[String], files: BTreeMap<String, Vec<u8>>) -> Output {
     run_pure(args, &MemFiles(files)).unwrap_or_else(|| Output {
         code: 1,
         stdout: Vec::new(),
-        stderr: format!("demesne: {} needs a database connection, which the WebAssembly build does not have; use the native CLI\n", args[0]).into_bytes(),
+        stderr: if NATIVE_COMMANDS.contains(&args[0].as_str()) {
+            format!("demesne: {} needs the native CLI local server\n", args[0]).into_bytes()
+        } else {
+            format!("demesne: {} needs a database connection, which the WebAssembly build does not have; use the native CLI\n", args[0]).into_bytes()
+        },
     })
 }
 
@@ -131,4 +135,15 @@ pub fn version() -> String {
 #[must_use]
 pub fn live_commands() -> Vec<String> {
     LIVE_COMMANDS.iter().map(ToString::to_string).collect()
+}
+
+/// Replaces a permission expression using the same source-preserving rewrite as the visualiser.
+///
+/// # Errors
+///
+/// Returns a JavaScript error string if the declaration is ambiguous, has changed, contains
+/// comments within the expression, or the replacement is not a valid permission expression.
+#[wasm_bindgen]
+pub fn rewrite_permission(source: &str, line: u32, verb: &str, expected: &str, replacement: &str) -> Result<String, String> {
+    demesne_syntax::rewrite_permission(source, line as usize, verb, expected, replacement).map_err(|error| error.to_string())
 }

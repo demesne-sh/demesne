@@ -1,4 +1,4 @@
-//! The grid encodes these sentences of GUIDE.md, "A composition in a `require`": the term asks whether some row the composition's
+//! The grid encodes these sentences of docs/require.md, "A composition in a `require`": the term asks whether some row the composition's
 //! table names for this row admits the caller, each such row judged by its own rule for the operation, its requirement included, with
 //! the compositions in it cut as "A chain the read rule does not name" says: "the chain's own where it widens the rule, because the
 //! closure holds a route on through the ancestor, and every other composition term as a bound would, false in the lower bound and

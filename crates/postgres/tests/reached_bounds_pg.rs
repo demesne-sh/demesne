@@ -1,4 +1,4 @@
-//! The grid encodes two sentences of GUIDE.md. "An ancestor is judged by its own rule, with the compositions in it cut: the chain's
+//! The grid encodes two sentences of docs/chains.md. "An ancestor is judged by its own rule, with the compositions in it cut: the chain's
 //! own where it widens the rule, because the closure holds a route on through the ancestor, and every other composition term as a
 //! bound would." And: "a composition under `not` or inside `none` is followed by the upper bound, so what cannot be followed bars, and
 //! so does what cannot be decided."

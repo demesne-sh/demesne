@@ -1,0 +1,31 @@
+topology {
+  level estate
+  level space parent estate
+}
+
+vocabulary staff {
+  permission invites:read
+  permission invites:write implies invites:read
+  preset inviter     @ space  = invites:write
+  preset estate_lead @ estate = *
+  rank estate_lead > inviter
+}
+
+rolestore staff {
+  assignments role_assignments
+  kind        principal_kind = "staff"
+  subject     principal_id
+  scope       estate_id space_id
+  rolejoin    role_id roles id key
+  revoked     revoked_at
+  permissions permissions
+}
+
+subject staff { anchor estate; reach descendants; identifies sub; roles configurable staff; binds admin }
+
+object space {
+  table spaces
+  level space
+  scoped estate > space
+  permission view = @scoped @rls maps select
+}

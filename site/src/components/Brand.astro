@@ -1,0 +1,10 @@
+---
+import logo from '../assets/logo.svg';
+
+interface Props {
+  size?: number;
+}
+
+const {size = 38} = Astro.props;
+---
+<a class="brand" href="/" aria-label="Demesne home"><img src={logo.src} alt="" width={size} height={size} />Demesne</a>

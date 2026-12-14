@@ -39,6 +39,39 @@ pub fn parse(src: &str) -> Result<Spec, Error> {
     parse_bytes(src.as_bytes())
 }
 
+/// Replaces one permission expression while preserving every byte outside its expression.
+///
+/// # Errors
+///
+/// The declaration is ambiguous or stale, either expression is invalid, or the edited expression
+/// contains comments that a structural rewrite would discard. Use source editing for those comments.
+pub fn rewrite_permission(src: &str, line: usize, verb: &str, expected: &str, replacement: &str) -> Result<String, Error> {
+    let (tokens, spans) = crate::lexer::lex_spanned(src.as_bytes())?;
+    let candidates: Vec<_> = tokens
+        .windows(3)
+        .enumerate()
+        .filter(|(_, t)| t[0].line == line && t[0].kind == Tok::Ident && t[0].lit == "permission" && t[1].lit == verb && t[2].kind == Tok::Eq)
+        .map(|(i, _)| i + 3)
+        .collect();
+    let [start] = candidates.as_slice() else { return Err(Error::at(line, "permission declaration is missing or ambiguous")) };
+    let mut parser = Parser { toks: tokens, i: *start, depth: 0 };
+    let tree = parser.parse_perm_union()?;
+    if parser.peek() != Tok::At || tree.display() != expected {
+        return Err(Error::at(line, "permission expression changed; refresh the rule before editing"));
+    }
+    for pair in spans[*start..parser.i].windows(2) {
+        if !src[pair[0].end..pair[1].start].trim().is_empty() {
+            return Err(Error::at(line, "this expression contains comments; edit its source to preserve them"));
+        }
+    }
+    let mut proposed = Parser { toks: lex(replacement.as_bytes())?, i: 0, depth: 0 };
+    proposed.parse_perm_union()?;
+    proposed.expect(Tok::Eof)?;
+    let mut edited = src.to_string();
+    edited.replace_range(spans[*start].start..spans[parser.i - 1].end, replacement);
+    Ok(edited)
+}
+
 /// Parses `.demesne` spec bytes into a [`Spec`], expanding templates.
 ///
 /// # Errors

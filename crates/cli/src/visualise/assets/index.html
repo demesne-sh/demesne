@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Demesne · Visualise</title><link rel="icon" type="image/png" href="/logo.png"><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
+<body>
+<div class="shell">
+<aside class="sidebar" aria-label="Model navigation">
+<a href="/" class="brand"><img class="brand-mark" src="/logo.png" alt="" width="28" height="28">Demesne</a>
+<div class="workspace-label">LOCAL WORKSPACE</div>
+<label class="search"><span class="sr-only">Find an object</span><span aria-hidden="true">⌕</span><input id="filter" type="search" placeholder="Find an object…"><kbd>/</kbd></label>
+<div id="summary"></div><nav id="map" aria-label="Authorization model"></nav>
+<div class="sidebar-footer"><span class="connection-dot"></span><span>Local session</span><span id="version"></span></div>
+</aside>
+<header><div class="breadcrumb">Workspace<span>/</span>Authorization<span>/</span><strong id="crumb">Model</strong></div><button id="reload" title="Reload saved files">↻ <span>Reload</span></button></header>
+<main>
+<section class="explorer" aria-label="Permission inspector"><div class="panel-bar"><span>Rules</span><span class="panel-caption">Compiled from your spec</span></div><div class="inspector-scroll"><div id="status" role="status">Loading spec…</div><div id="detail"><p class="muted">Select an object to explore its permissions.</p></div></div></section>
+<section class="editor" aria-label="Source editor"><div class="editor-head"><label><span class="file-icon" aria-hidden="true">≡</span><span class="sr-only">Source file</span><select id="files"></select></label><span id="dirty">Saved</span></div><div class="source-pane"><pre id="lines" aria-hidden="true">1</pre><textarea id="source" aria-label="Demesne spec source" spellcheck="false" wrap="off"></textarea></div><pre id="diagnostics" aria-live="polite"></pre><div class="editor-footer"><span id="location">.demesne</span><button id="save" disabled>Review & save <kbd>⌘ S</kbd></button></div></section>
+</main>
+</div>
+<dialog id="review"><div class="dialog-heading"><span class="eyebrow">SOURCE CHANGES</span><h2>Review before saving</h2></div><p>This saves the selected spec file. Apply database changes through your usual migration workflow.</p><pre id="diff"></pre><div class="actions"><button id="cancel">Keep editing</button><button id="confirm">Save file</button></div></dialog>
+</body></html>

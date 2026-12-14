@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "demesne": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "-p",
+        "@demesne-sh/mcp",
+        "-p",
+        "@demesne-sh/cli",
+        "demesne-mcp"
+      ],
+      "env": {
+        "DEMESNE_DATABASE_URL": "${DEMESNE_DATABASE_URL:-}",
+        "DEMESNE_CLI": "${DEMESNE_CLI:-}"
+      }
+    }
+  }
+}

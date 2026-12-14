@@ -17,6 +17,8 @@ use demesne_syntax::Spec;
 use std::collections::HashSet;
 use std::fmt::{self, Write as _};
 
+const GO_MODULE: &str = "demesne.sh/go";
+
 const KEYWORDS: &[&str] = &[
     "break",
     "case",
@@ -83,14 +85,14 @@ fn decode(ty: &str, v: &Value) -> String {
     format!("demesne.MustDecode[{ty}]({})", raw(&json::marshal_indent_opts(v, "", "  ", false)))
 }
 
-/// Emits the Go projection file the Go module `github.com/foir-io/demesne/go` reads.
+/// Emits the Go projection file the Go module `demesne.sh/go` reads.
 ///
 /// # Errors
 ///
 /// The claims projection cannot be built. Surfaces a spec cannot produce are left out.
 pub fn emit_go(s: &Spec, pkg: &Package) -> Result<String, Error> {
     let mut b = header(pkg);
-    b.push_str("\nimport demesne \"github.com/foir-io/demesne/go\"\n");
+    writeln!(b, "\nimport demesne \"{GO_MODULE}\"").expect("fmt::Write for String never fails");
     for p in projections::all(s)? {
         let (name, ty) = match p.shape {
             Shape::Claims => ("Claims", "demesne.Claims"),

@@ -1,0 +1,14 @@
+topology { level estate level space parent estate }
+
+subject member { anchor space; reach self; identifies sub; roles none }
+
+object template {
+  table templates
+  scoped estate > space
+  relation beneath: member via closure paths(ancestor_id, descendant_id) on folder_id from claim folder_id missing allow
+  relation above:   member via closure paths(descendant_id, ancestor_id) on folder_id from claim folder_id missing deny
+  permission view   = @scoped             @rls maps select
+  require view      = beneath + above + @row(folder_id, null)
+  permission create = @scoped and beneath @rls maps insert
+  permission edit   = @scoped and beneath @rls maps update
+}

@@ -1,0 +1,18 @@
+topology {
+  level estate
+  level space parent estate
+}
+
+subject member { anchor space; reach self; identifies sub; roles none }
+
+object doc {
+  table docs
+  scoped estate
+  relation shared:  member via edge doc_shares(member_id, doc_id) key rule
+  relation granted: member via grant doc_grants(doc_id, principal_kind, principal_id, access)
+  permission view = some r in rules_live prefix "read." (
+        (not (@element prefix "read.h." + @element prefix "read.k.") + @element held rules_held)
+    and every s in setting rule_slots where role = "require" nonempty (
+        (@slot(kind, "share") and shared) + (@slot(kind, "grant") and granted:read) )
+  ) @rls maps select
+}

@@ -1,0 +1,16 @@
+---
+import {goModule, repositoryUrl} from '../../site.ts';
+const reference = `https://pkg.go.dev/${goModule.path}`;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="go-import" content={`${goModule.path} git ${repositoryUrl} ${goModule.directory}`} />
+    <meta http-equiv="refresh" content={`0; url=${reference}`} />
+    <title>{goModule.path}</title>
+  </head>
+  <body>
+    <a href={reference}>{goModule.path}</a>
+  </body>
+</html>

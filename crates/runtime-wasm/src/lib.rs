@@ -1,4 +1,4 @@
-#![doc = "demesne's runtime as WebAssembly, for `@foir/demesne`. `call` runs one runtime operation: its projection and inputs arrive as a JSON object, and the result returns as `{\"ok\": value}` or `{\"error\": message}`. `authorize` runs the PDP against a JavaScript `holds` callback."]
+#![doc = "demesne's runtime as WebAssembly, for `@demesne-sh/runtime`. `call` runs one runtime operation: its projection and inputs arrive as a JSON object, and the result returns as `{\"ok\": value}` or `{\"error\": message}`. `authorize` runs the PDP against a JavaScript `holds` callback."]
 #![forbid(unsafe_code)]
 
 use wasm_bindgen::prelude::{JsValue, wasm_bindgen};

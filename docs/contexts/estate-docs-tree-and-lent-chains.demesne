@@ -1,0 +1,23 @@
+topology {
+  level estate
+  level space parent estate
+}
+
+subject member { anchor space; reach self; identifies sub; roles none }
+
+object doc {
+  table docs
+  scoped estate
+  nested 1
+  relation lent:   member via composition doc_lends(borrower_id, lender_id) slot field from param
+      path trail along (
+        every h in trail_hops(trail) (
+            (@slot(kind, "claim") and @slot(rule held rules_held))
+          + (@slot(kind, "live") and @holds_at(doc_id, rule slot field for select)) ) )
+  relation shared: member via edge doc_shares(member_id, doc_id) key rule
+  // snippet
+  permission view = some r in rules_live prefix "read." held rules_held (
+      every s in rule_slots(rule) where role = "require" (
+          (@slot(kind, "share") and shared) + (@slot(kind, "lend") and lent) )
+  ) + under @rls maps select
+}

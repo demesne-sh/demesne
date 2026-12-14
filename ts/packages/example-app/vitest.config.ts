@@ -10,7 +10,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      "@foir/demesne": fileURLToPath(new URL("../runtime/src/index.ts", import.meta.url)),
+      "@demesne-sh/runtime": fileURLToPath(new URL("../runtime/src/index.ts", import.meta.url)),
     },
   },
 });

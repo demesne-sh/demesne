@@ -1,15 +1,16 @@
 {
-  "name": "@foir/demesne-cli",
+  "name": "@demesne-sh/cli",
   "version": "0.0.0",
   "description": "Demesne CLI — compile one .demesne spec into Postgres RLS plus a typed app surface. Wraps the prebuilt binary for your platform.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/foir-io/demesne.git",
+    "url": "git+https://github.com/demesne-sh/demesne.git",
     "directory": "npm/cli"
   },
-  "homepage": "https://github.com/foir-io/demesne#readme",
-  "bugs": "https://github.com/foir-io/demesne/issues",
+  "author": "Tiny Tiger Studio (https://tinytiger.studio)",
+  "homepage": "https://demesne.sh",
+  "bugs": "https://github.com/demesne-sh/demesne/issues",
   "keywords": [
     "authorization",
     "rls",
@@ -27,10 +28,10 @@
     "node": ">=18"
   },
   "optionalDependencies": {
-    "@foir/demesne-cli-darwin-arm64": "0.0.0",
-    "@foir/demesne-cli-darwin-x64": "0.0.0",
-    "@foir/demesne-cli-linux-arm64": "0.0.0",
-    "@foir/demesne-cli-linux-x64": "0.0.0",
-    "@foir/demesne-cli-win32-x64": "0.0.0"
+    "@demesne-sh/cli-darwin-arm64": "0.0.0",
+    "@demesne-sh/cli-darwin-x64": "0.0.0",
+    "@demesne-sh/cli-linux-arm64": "0.0.0",
+    "@demesne-sh/cli-linux-x64": "0.0.0",
+    "@demesne-sh/cli-win32-x64": "0.0.0"
   }
 }

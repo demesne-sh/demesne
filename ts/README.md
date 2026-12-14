@@ -4,15 +4,15 @@ Demesne compiles one spec into a Postgres enforcement floor and a typed applicat
 
 The surface has two parts: read glue, which checks access on the way out, and control-plane writes, which assign roles, grants, and per-record sharing. It has three pieces:
 
-- `@foir/demesne` (`packages/runtime`): demesne's Rust runtime, `crates/runtime`, compiled to WebAssembly, behind a thin TypeScript API (`mintClaims`, `assignInsert`, `resolve`, …);
+- `@demesne-sh/runtime` (`packages/runtime`): demesne's Rust runtime, `crates/runtime`, compiled to WebAssembly, behind a thin TypeScript API (`mintClaims`, `assignInsert`, `resolve`, …);
 - `demesne emit <spec> --target ts`: the per-spec projection as a TS module;
-- `demesne emit <spec> --target ts framework`: a typed module over `@foir/demesne` (`canView`, `holds`, `check`).
+- `demesne emit <spec> --target ts framework`: a typed module over `@demesne-sh/runtime` (`canView`, `holds`, `check`).
 
 ## What the emitter produces
 
 A spec's projection is the interface between the two sides. It is the per-spec data the runtime needs: the claims contract, app surface, policy decision point, holds-resolver, role-assignment, level grants, and resource ACL.
 
-`demesne emit <spec> --target ts` serializes that projection as typed TS literals that import `@foir/demesne`. The runtime runs every builder over the projection.
+`demesne emit <spec> --target ts` serializes that projection as typed TS literals that import `@demesne-sh/runtime`. The runtime runs every builder over the projection.
 
 `demesne emit <spec> framework --target ts` goes one step further and renders a typed, ready-to-call module:
 
@@ -23,7 +23,7 @@ A spec's projection is the interface between the two sides. It is the per-spec d
 - the `holds` and `holdsRoles` resolvers and a reusable `check`;
 - `checkHandler`, a framework-agnostic `Request` → `Response` entry point.
 
-The framework module bakes the per-spec SQL of the app surface (`Sql::emit_app_surface`). It delegates the shared logic to `@foir/demesne`, so the generated `canView` runs the very predicate the RLS policy enforces — there is no second evaluator to drift.
+The framework module bakes the per-spec SQL of the app surface (`Sql::emit_app_surface`). It delegates the shared logic to `@demesne-sh/runtime`, so the generated `canView` runs the very predicate the RLS policy enforces — there is no second evaluator to drift.
 
 `packages/example-app/generated/framework.ts` is the committed worked example. `test/framework.test.ts` round-trips it against a live Postgres.
 
@@ -59,7 +59,7 @@ Scope semantics match the floor. A scoped role is held only at or below the scop
 
 ## Packages
 
-- `packages/runtime`: `@foir/demesne`, with zero runtime dependencies. Its TypeScript is a thin layer over demesne's Rust runtime (`crates/runtime`) compiled to WebAssembly by `crates/runtime-wasm`. Rust adopters link that runtime natively, so there is one implementation of the algorithms: claims and session minting, the verb policy decision point and `composeCan`, the holds-resolver (`scopeContains` / `resolve`) and vocabulary expansion, the delegation cap, the app-level read builders, and the write builders for role assignment, level grants, and resource ACLs.
+- `packages/runtime`: `@demesne-sh/runtime`, with zero runtime dependencies. Its TypeScript is a thin layer over demesne's Rust runtime (`crates/runtime`) compiled to WebAssembly by `crates/runtime-wasm`. Rust adopters link that runtime natively, so there is one implementation of the algorithms: claims and session minting, the verb policy decision point and `composeCan`, the holds-resolver (`scopeContains` / `resolve`) and vocabulary expansion, the delegation cap, the app-level read builders, and the write builders for role assignment, level grants, and resource ACLs.
   - The API is synchronous. The default entry carries the module's bytes and compiles them on import, which Node and browsers allow. Cloudflare Workers forbid compiling bytes at runtime, so the package's `workerd` export condition imports the `.wasm` file as a module instead.
   - A size budget is checked on every build: at most 200 KB for the module, and 105 KB gzipped for everything the default entry loads.
 - `packages/example-app`: a worked example. It stands up a real Postgres with `pg_ctl` and no Docker, applies the emitted RLS over a hand-written schema, and round-trips the runtime builders against it under the `authenticated` role. This proves the TypeScript path agrees with the database end to end. It skips cleanly where Postgres is absent.
@@ -73,15 +73,15 @@ The native Rust runtime and its WebAssembly build are checked against a shared o
 ## Commands
 
 ```sh
-pnpm --filter @foir/demesne build:wasm   # build the runtime's WebAssembly first: needs the Rust toolchain and wasm-bindgen
+pnpm --filter @demesne-sh/runtime build:wasm   # build the runtime's WebAssembly first: needs the Rust toolchain and wasm-bindgen
 pnpm install
 pnpm -r build        # also checks the size budget
 pnpm -r test         # runtime unit + oracle + example-app round-trip, in Node
 pnpm -r typecheck
-pnpm --filter @foir/demesne test:deno      # the same suite in Deno
-pnpm --filter @foir/demesne test:workerd   # the same suite inside workerd, through the workerd export
-pnpm --filter @foir/demesne test:browser   # the same suite in headless Chrome
-pnpm --filter @foir/demesne test:packed    # the packed tarball, bundled and run in Node, workerd and Chrome
+pnpm --filter @demesne-sh/runtime test:deno      # the same suite in Deno
+pnpm --filter @demesne-sh/runtime test:workerd   # the same suite inside workerd, through the workerd export
+pnpm --filter @demesne-sh/runtime test:browser   # the same suite in headless Chrome
+pnpm --filter @demesne-sh/runtime test:packed    # the packed tarball, bundled and run in Node, workerd and Chrome
 
 # regenerate the generated fixtures after an intentional change, from the repository root:
 UPDATE_ORACLE=1 cargo test -p demesne-parity --test goldens --test oracle_manifest

@@ -1,6 +1,9 @@
 #![doc = "The demesne command line's pure commands (validate, emit, help, version) over a `Files` source, shared by the native binary and the WASM build. Its errors are messages to print; the library crates (`demesne-model`, `demesne-emit-sql`, `demesne-postgres` and the emitters) return typed errors."]
 #![forbid(unsafe_code)]
 
+mod inspect;
+pub use inspect::inspect;
+
 use demesne_emit_sql::{Manifest, Sql, definers_sql};
 use demesne_gocompat::quote;
 use demesne_model::{SpecExt, pdp::emit_pdp};
@@ -12,6 +15,11 @@ pub const USAGE: &str = "demesne — RLS-compiled ReBAC authorization, point it 
 
 USAGE:
   demesne validate <spec.demesne>...           parse + validate a spec
+  demesne inspect <spec.demesne>... [--format json]  inspect the model and permission trees
+  demesne visualise <spec.demesne>... [--port <port>] [--no-open] [--database]
+                                               open the local model explorer and source editor
+  demesne explain <spec.demesne>... <object> <verb> --id <id> --claims <file> [--format json]
+                                               explain a read through live RLS; uses DATABASE_URL
   demesne emit     <spec.demesne>... [kind]    print generated SQL
                                                kind: rls|definers|enablement|triggers|pdp|all (default all)
                                                manifest: JSON record of every object the SQL creates
@@ -21,9 +29,9 @@ USAGE:
                                                             files (kind all, manifest or migrate)
                                                --no-transaction: migrate without BEGIN and COMMIT, for a
                                                             runner that wraps each migration itself
-                                               --target ts: emit TypeScript (@foir/demesne)
+                                               --target ts: emit TypeScript (@demesne-sh/runtime)
                                                             kind: claims|pdp|projections|framework|all
-                                               --target go: emit Go (github.com/foir-io/demesne/go)
+                                               --target go: emit Go (demesne.sh/go)
                                                             kind [pkg]: claims|pdp|projections|framework|all,
                                                             in package pkg (default authz)
                                                --profile supabase: emit the Supabase
@@ -180,7 +188,9 @@ pub fn finish(out: Out, res: R) -> Output {
     }
 }
 
-pub const LIVE_COMMANDS: &[&str] = &["introspect", "scaffold", "check", "diff", "coverage"];
+pub const LIVE_COMMANDS: &[&str] = &["introspect", "scaffold", "check", "diff", "coverage", "explain"];
+
+pub const NATIVE_COMMANDS: &[&str] = &["visualise", "visualize"];
 
 pub fn run_pure(args: &[String], files: &dyn Files) -> Option<Output> {
     let Some(cmd) = args.first() else {
@@ -190,10 +200,12 @@ pub fn run_pure(args: &[String], files: &dyn Files) -> Option<Output> {
     let mut out = Out::default();
     let res = match cmd.as_str() {
         "validate" => cmd_validate(&mut out, files, rest),
+        "inspect" => inspect::command(&mut out, files, rest),
         "emit" => cmd_emit(&mut out, files, rest),
         "version" | "--version" | "-v" => return Some(Output { code: 0, stdout: format!("{}\n", build_version()).into_bytes(), stderr: Vec::new() }),
         "help" | "-h" | "--help" => return Some(Output { code: 0, stdout: USAGE.as_bytes().to_vec(), stderr: Vec::new() }),
         c if LIVE_COMMANDS.contains(&c) => return None,
+        c if NATIVE_COMMANDS.contains(&c) => return None,
         other => {
             return Some(Output { code: 2, stdout: Vec::new(), stderr: format!("demesne: unknown command {}\n\n{USAGE}", quote(other)).into_bytes() });
         }

@@ -3,12 +3,12 @@
   "displayName": "Demesne",
   "description": "Syntax highlighting and live validation for Demesne authorization specs (.demesne)",
   "version": "0.1.0",
-  "publisher": "eidestudio",
+  "publisher": "demesne-sh",
   "license": "Apache-2.0",
   "private": true,
   "repository": {
     "type": "git",
-    "url": "https://github.com/foir-io/demesne.git",
+    "url": "https://github.com/demesne-sh/demesne.git",
     "directory": "editors/vscode"
   },
   "engines": {

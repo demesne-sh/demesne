@@ -8,7 +8,7 @@ import (
 	"errors"
 	"net/http"
 
-	demesne "github.com/foir-io/demesne/go"
+	demesne "demesne.sh/go"
 )
 
 type Decision = demesne.Decision

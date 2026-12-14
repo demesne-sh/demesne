@@ -1,5 +1,5 @@
 // Package demesne runs demesne's runtime from Go: the claims and session builders, the policy decision point, the
-// holds resolver, the read checks and the write builders that @foir/demesne and the Rust crates run.
+// holds resolver, the read checks and the write builders that @demesne-sh/runtime and the Rust crates run.
 //
 // The runtime is the Rust crate, compiled once to WebAssembly and run here on wazero, with no cgo, so every answer is
 // the one the Rust and TypeScript runtimes give. Its operations take the projections demesne emits for a spec, which

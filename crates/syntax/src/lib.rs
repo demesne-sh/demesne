@@ -17,4 +17,4 @@ pub use ast::{
 };
 pub use error::{Error, Finding};
 pub use files::{SpecFiles, parse_files};
-pub use parser::{MAX_NESTING, parse, parse_bytes};
+pub use parser::{MAX_NESTING, parse, parse_bytes, rewrite_permission};
