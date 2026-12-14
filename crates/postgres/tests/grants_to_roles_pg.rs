@@ -47,34 +47,45 @@ INSERT INTO doc_acl VALUES
   ('doc', 'd_plain', 'role', NULL, 'write');
 ";
 
-fn install(db: &mut Client) {
-    install_spec(db, SPEC, false);
+struct Schemas {
+    rows: String,
+    auth: String,
 }
 
-fn install_spec(db: &mut Client, spec: &str, changelog: bool) {
-    let s = demesne_syntax::parse(spec).expect("the spec parses");
+fn install(db: &mut Client, tag: &str) -> Schemas {
+    install_spec(db, SPEC, tag, false)
+}
+
+fn install_spec(db: &mut Client, spec: &str, tag: &str, changelog: bool) -> Schemas {
+    let at = Schemas { rows: format!("gr_{tag}_rows"), auth: format!("gr_{tag}_auth") };
+    let spec = spec
+        .replace(r#"definers schema "gr_auth""#, &format!(r#"definers schema "{}""#, at.auth))
+        .replace(r#"tables schema "gr_rows""#, &format!(r#"tables schema "{}""#, at.rows));
+    let s = demesne_syntax::parse(&spec).expect("the spec parses");
     demesne_emit_sql::validate(&s).expect("the spec validates");
     let sql = demesne_emit_sql::Sql::new(&s);
     let defs = sql.emit_definers().expect("the definers compile");
     let rls = sql.emit_rls().expect("the policies compile");
-    db.batch_execute(
-        "DROP SCHEMA IF EXISTS gr_rows CASCADE; DROP SCHEMA IF EXISTS gr_auth CASCADE;
-         CREATE SCHEMA gr_rows; CREATE SCHEMA gr_auth;
+    let (rows, auth) = (&at.rows, &at.auth);
+    db.batch_execute(&format!(
+        "DROP SCHEMA IF EXISTS {rows} CASCADE; DROP SCHEMA IF EXISTS {auth} CASCADE;
+         CREATE SCHEMA {rows}; CREATE SCHEMA {auth};
          DO $$ BEGIN
            BEGIN CREATE ROLE gr_caller NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END;
-         END $$;",
-    )
+         END $$;"
+    ))
     .expect("fresh schemas");
-    db.batch_execute(&format!("SET search_path = gr_rows; {TABLES} RESET search_path;")).expect("tables and rows");
+    db.batch_execute(&format!("SET search_path = {rows}; {TABLES} RESET search_path;")).expect("tables and rows");
     let logged = if changelog { sql.changelog_sql() } else { String::new() };
     for stmt in [demesne_emit_sql::definers_sql(&defs), rls.enablement_sql(), rls.policy_sql("gr_caller"), logged] {
         db.batch_execute(&stmt).unwrap_or_else(|e| panic!("apply: {e}\n{stmt}"));
     }
-    db.batch_execute(
-        "GRANT USAGE ON SCHEMA gr_rows, gr_auth TO gr_caller;
-         GRANT SELECT, UPDATE, DELETE ON ALL TABLES IN SCHEMA gr_rows TO gr_caller;",
-    )
+    db.batch_execute(&format!(
+        "GRANT USAGE ON SCHEMA {rows}, {auth} TO gr_caller;
+         GRANT SELECT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {rows} TO gr_caller;"
+    ))
     .expect("grants");
+    at
 }
 
 type Case<'a> = (&'a str, &'a str, Option<&'a [&'a str]>, &'a str, [u64; 3]);
@@ -91,14 +102,15 @@ fn claims(member: &str, roles: Option<&[&str]>) -> String {
     format!(r#"{{"member_id":"{member}","tenant_id":"t1","project_id":"p1"{held}}}"#)
 }
 
-fn rows(db: &mut Client, doc: &str, member: &str, roles: Option<&[&str]>, verb: Verb) -> u64 {
+fn rows(db: &mut Client, at: &Schemas, doc: &str, member: &str, roles: Option<&[&str]>, verb: Verb) -> u64 {
+    let rows = &at.rows;
     let mut tx = db.transaction().expect("a transaction");
     tx.batch_execute("SET LOCAL ROLE gr_caller").expect("the caller role");
     tx.execute("SELECT set_config('request.jwt.claims', $1, true)", &[&claims(member, roles)]).expect("the claims");
     let n = match verb {
-        Verb::Read => tx.query("SELECT id FROM gr_rows.docs WHERE id = $1", &[&doc]).expect("the read").len() as u64,
-        Verb::Update => tx.execute("UPDATE gr_rows.docs SET status = 'edited' WHERE id = $1", &[&doc]).expect("the update"),
-        Verb::Delete => tx.execute("DELETE FROM gr_rows.docs WHERE id = $1", &[&doc]).expect("the delete"),
+        Verb::Read => tx.query(&format!("SELECT id FROM {rows}.docs WHERE id = $1"), &[&doc]).expect("the read").len() as u64,
+        Verb::Update => tx.execute(&format!("UPDATE {rows}.docs SET status = 'edited' WHERE id = $1"), &[&doc]).expect("the update"),
+        Verb::Delete => tx.execute(&format!("DELETE FROM {rows}.docs WHERE id = $1"), &[&doc]).expect("the delete"),
     };
     tx.rollback().expect("rollback");
     n
@@ -113,7 +125,7 @@ fn connect() -> Client {
 #[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
 fn a_grant_to_a_role_reaches_its_holders_and_a_grant_to_anyone_reaches_everyone_at_its_classes() {
     let mut db = connect();
-    install(&mut db);
+    let at = install(&mut db, "reach");
     let cases: [Case<'_>; 13] = [
         ("d_roles", "m_a", Some(&["r_write"]), "a holder of a role granted write reads and writes", [1, 1, 0]),
         ("d_roles", "m_a", Some(&["r_delete"]), "a holder of a role granted delete reads and deletes", [1, 0, 1]),
@@ -131,7 +143,7 @@ fn a_grant_to_a_role_reaches_its_holders_and_a_grant_to_anyone_reaches_everyone_
     ];
     let mut failures = Vec::new();
     for (doc, member, roles, what, want) in cases {
-        let got = [Verb::Read, Verb::Update, Verb::Delete].map(|v| rows(&mut db, doc, member, roles, v));
+        let got = [Verb::Read, Verb::Update, Verb::Delete].map(|v| rows(&mut db, &at, doc, member, roles, v));
         if got != want {
             failures.push(format!("{doc} {member} {roles:?}: {what}: read/update/delete gave {got:?}, want {want:?}"));
         }
@@ -143,19 +155,20 @@ fn a_grant_to_a_role_reaches_its_holders_and_a_grant_to_anyone_reaches_everyone_
 #[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
 fn the_role_definer_answers_for_the_claims_it_is_judged_under() {
     let mut db = connect();
-    install(&mut db);
+    let at = install(&mut db, "claims");
+    let auth = &at.auth;
     let mut tx = db.transaction().expect("a transaction");
     tx.execute("SELECT set_config('request.jwt.claims', $1, true)", &[&claims("m_a", Some(&["r_other"]))]).expect("the session claims");
     let admits = |tx: &mut postgres::Transaction<'_>, roles: &[&str]| -> bool {
         let given = claims("m_a", Some(roles));
-        tx.query_one("SELECT gr_auth.docs_admits('d_roles', $1::text::jsonb)", &[&given]).expect("the admits call").get(0)
+        tx.query_one(&format!("SELECT {auth}.docs_admits('d_roles', $1::text::jsonb)"), &[&given]).expect("the admits call").get(0)
     };
     assert!(admits(&mut tx, &["r_read"]), "the admits function judges the role the claims it is given hold");
     assert!(!admits(&mut tx, &["r_other"]), "and not one they don't");
-    let asked: bool = tx.query_one("SELECT gr_auth.doc_acl_grants_doc_to_role_or_anyone('d_roles', 'read')", &[]).expect("a direct call").get(0);
+    let asked: bool = tx.query_one(&format!("SELECT {auth}.doc_acl_grants_doc_to_role_or_anyone('d_roles', 'read')"), &[]).expect("a direct call").get(0);
     assert!(!asked, "called directly, the definer answers only for the roles the session holds");
     tx.execute("SELECT set_config('request.jwt.claims', $1, true)", &[&claims("m_a", Some(&["r_read"]))]).expect("the session claims");
-    let asked: bool = tx.query_one("SELECT gr_auth.doc_acl_grants_doc_to_role_or_anyone('d_roles', 'read')", &[]).expect("a direct call").get(0);
+    let asked: bool = tx.query_one(&format!("SELECT {auth}.doc_acl_grants_doc_to_role_or_anyone('d_roles', 'read')"), &[]).expect("a direct call").get(0);
     assert!(asked, "and admits a role the session holds");
     tx.rollback().expect("rollback");
 }
@@ -170,30 +183,33 @@ fn tracked(checked: bool) -> String {
 #[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
 fn a_tracked_grant_to_anyone_is_logged_with_an_empty_principal() {
     let mut db = connect();
-    install_spec(&mut db, &tracked(false), true);
-    db.batch_execute(
-        "INSERT INTO gr_rows.doc_acl VALUES ('doc', 'd_roles', 'anyone', NULL, 'delete');
-         DELETE FROM gr_rows.doc_acl WHERE doc_id = 'd_roles' AND principal_kind = 'anyone';",
-    )
+    let at = install_spec(&mut db, &tracked(false), "logged", true);
+    let (rows, auth) = (&at.rows, &at.auth);
+    db.batch_execute(&format!(
+        "INSERT INTO {rows}.doc_acl VALUES ('doc', 'd_roles', 'anyone', NULL, 'delete');
+         DELETE FROM {rows}.doc_acl WHERE doc_id = 'd_roles' AND principal_kind = 'anyone';"
+    ))
     .expect("a grant to anyone, given and taken away, is logged");
     let logged: Vec<(String, String)> = db
-        .query("SELECT principal_id, op FROM gr_auth._authz_changelog WHERE resource_id = 'd_roles' AND principal_kind = 'anyone' ORDER BY seq", &[])
+        .query(&format!("SELECT principal_id, op FROM {auth}._authz_changelog WHERE resource_id = 'd_roles' AND principal_kind = 'anyone' ORDER BY seq"), &[])
         .expect("the changelog")
         .iter()
         .map(|r| (r.get(0), r.get(1)))
         .collect();
     assert_eq!(logged, [(String::new(), "grant".to_string()), (String::new(), "revoke".to_string())]);
 
-    install_spec(&mut db, &tracked(true), true);
+    install_spec(&mut db, &tracked(true), "logged", true);
     let give = |db: &mut Client, access: &str, logged: bool| -> Result<(), postgres::Error> {
         let mut tx = db.transaction().expect("a transaction");
         if logged {
             tx.execute(
-                "INSERT INTO gr_auth._authz_changelog (rel, resource_id, principal_kind, principal_id, op) VALUES ('doc', 'd_roles', 'anyone', '', 'grant')",
+                &format!(
+                    "INSERT INTO {auth}._authz_changelog (rel, resource_id, principal_kind, principal_id, op) VALUES ('doc', 'd_roles', 'anyone', '', 'grant')"
+                ),
                 &[],
             )?;
         }
-        tx.execute("INSERT INTO gr_rows.doc_acl VALUES ('doc', 'd_roles', 'anyone', NULL, $1)", &[&access])?;
+        tx.execute(&format!("INSERT INTO {rows}.doc_acl VALUES ('doc', 'd_roles', 'anyone', NULL, $1)"), &[&access])?;
         tx.commit()
     };
     give(&mut db, "write", true).expect("a checked changelog takes a grant to anyone logged with an empty principal");
@@ -206,11 +222,12 @@ fn a_tracked_grant_to_anyone_is_logged_with_an_empty_principal() {
 fn a_grant_to_anyone_is_given_once_and_revoked_through_the_surface() {
     use demesne_model::SurfaceExt as _;
     let mut db = connect();
-    install(&mut db);
+    let at = install(&mut db, "surface");
+    let rows = &at.rows;
     let spec = demesne_syntax::parse(SPEC).expect("the spec parses");
     let surface = spec.conditional_resource_access_surface("doc").expect("the doc's access surface");
     assert!(surface.grant_kind_allowed("anyone") && surface.grant_kind_allowed("role"), "{:?}", surface.grant_kinds);
-    db.batch_execute("SET search_path = gr_rows").expect("the surface names its tables unqualified");
+    db.batch_execute(&format!("SET search_path = {rows}")).expect("the surface names its tables unqualified");
     let scope = ["t1".to_string(), "p1".to_string()];
     let run = |db: &mut Client, (sql, args): (String, Vec<Option<String>>)| -> Vec<postgres::Row> {
         let params: Vec<&(dyn postgres::types::ToSql + Sync)> = args.iter().map(|a| a as &(dyn postgres::types::ToSql + Sync)).collect();
@@ -222,7 +239,7 @@ fn a_grant_to_anyone_is_given_once_and_revoked_through_the_surface() {
     assert!(again.is_empty(), "and found standing the second time");
     let stored: (Option<String>, String, String) = {
         let r = db
-            .query_one("SELECT principal_id, tenant_id, project_id FROM gr_rows.doc_acl WHERE doc_id = 'd_roles' AND principal_kind = 'anyone'", &[])
+            .query_one(&format!("SELECT principal_id, tenant_id, project_id FROM {rows}.doc_acl WHERE doc_id = 'd_roles' AND principal_kind = 'anyone'"), &[])
             .expect("the one grant to anyone");
         (r.get(0), r.get(1), r.get(2))
     };
