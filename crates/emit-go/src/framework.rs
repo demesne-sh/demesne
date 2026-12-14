@@ -1,5 +1,5 @@
 use crate::error::Error;
-use crate::{Package, decode, header, strings};
+use crate::{GO_MODULE, Package, decode, header, strings};
 use demesne_emit_sql::Sql;
 use demesne_emit_ts::projections;
 use demesne_gocompat::{go_export, quote};
@@ -19,7 +19,7 @@ struct Gen<'a> {
     gates: Vec<(String, String)>,
 }
 
-/// Emits the typed Go framework package for a spec, over the Go module `github.com/foir-io/demesne/go`.
+/// Emits the typed Go framework package for a spec, over the Go module `demesne.sh/go`.
 ///
 /// # Errors
 ///
@@ -87,7 +87,7 @@ impl Gen<'_> {
         if !self.gates.is_empty() {
             head.push_str("\t\"errors\"\n");
         }
-        head.push_str("\t\"net/http\"\n\n\tdemesne \"github.com/foir-io/demesne/go\"\n)\n\n");
+        write!(head, "\t\"net/http\"\n\n\tdemesne \"{GO_MODULE}\"\n)\n\n").expect("fmt::Write for String never fails");
         head.push_str("type Decision = demesne.Decision\n\nconst (\n\tAllow       = demesne.Allow\n\tDeny        = demesne.Deny\n\tNotGoverned = demesne.NotGoverned\n)\n\n");
         head + &self.b
     }

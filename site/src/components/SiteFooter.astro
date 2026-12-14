@@ -1,0 +1,13 @@
+---
+import Brand from './Brand.astro';
+import {repositoryUrl} from '../site.ts';
+---
+<footer class="site-footer">
+  <Brand size={30} />
+  <span>Open source under Apache 2.0, by <a href="https://tinytiger.studio">Tiny Tiger Studio</a></span>
+  <div>
+    <a href={`${repositoryUrl}/blob/main/LICENSE`}>Apache 2.0</a>
+    <a href={repositoryUrl}>GitHub ↗</a>
+    <a href="https://foir.io">foir.io ↗</a>
+  </div>
+</footer>

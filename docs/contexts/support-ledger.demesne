@@ -1,0 +1,10 @@
+topology { level control virtual level estate parent control }
+
+grant support at estate via edge approvals(holder_id, estate_id)
+subject helper { anchor control; reach via grant support; identifies sub; roles none }
+
+object ledger {
+  table ledgers
+  scoped estate
+  // snippet
+}

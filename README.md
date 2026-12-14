@@ -35,15 +35,15 @@ From those, Demesne emits the RLS policies, the `SECURITY DEFINER` kernel, the v
 From the command line:
 
 ```sh
-npx @foir/demesne-cli validate authz.demesne               # parse and check the spec
-npx @foir/demesne-cli emit authz.demesne all > authz.sql   # policies, the SECURITY DEFINER kernel, triggers
-npx @foir/demesne-cli emit authz.demesne --target ts framework > src/authz.ts   # the typed TypeScript surface
-npx @foir/demesne-cli emit authz.demesne --target go framework authz > authz/authz.go   # the typed Go surface
+npx @demesne-sh/cli validate authz.demesne               # parse and check the spec
+npx @demesne-sh/cli emit authz.demesne all > authz.sql   # policies, the SECURITY DEFINER kernel, triggers
+npx @demesne-sh/cli emit authz.demesne --target ts framework > src/authz.ts   # the typed TypeScript surface
+npx @demesne-sh/cli emit authz.demesne --target go framework authz > authz/authz.go   # the typed Go surface
 ```
 
 A spec can also be split into several files, compiled as one model, with each
 file's share of the SQL emitted on its own (`emit <files> --file <file>`); see
-[GUIDE.md](GUIDE.md#a-spec-in-several-files).
+[A spec in several files](docs/multiple-files.md).
 
 Or from Rust:
 
@@ -58,9 +58,9 @@ let pdp = demesne_model::pdp::emit_pdp(&spec)?; // the capability map
 let claims = spec.claims_contract()?;         // the JWT claims the policies read (SpecExt)
 ```
 
-TypeScript applications use `@foir/demesne`, and Go applications the module [`github.com/foir-io/demesne/go`](go/README.md). Both run the same Rust runtime compiled to WebAssembly. The Go engine stays frozen at v0.93.1 on the `release/v0.93` branch.
+TypeScript applications use `@demesne-sh/runtime`, and Go applications the module [`demesne.sh/go`](go/README.md). Both run the same Rust runtime compiled to WebAssembly. The Go engine stays frozen at v0.93.1 on the `release/v0.93` branch.
 
-Adopting Demesne on an existing database is a short loop: introspect the schema, scaffold a starter spec, edit it, emit the SQL, apply it as a migration. [GUIDE.md](GUIDE.md) walks through it end to end.
+Adopting Demesne on an existing database is a short loop: introspect the schema, scaffold a starter spec, edit it, emit the SQL, apply it as a migration. The [guide](docs/README.md) walks through it end to end.
 
 ## The spec language
 
@@ -114,6 +114,23 @@ The patterns that are easy to get subtly wrong by hand are each a few lines of s
 
 `cargo test -p demesne-emit-sql --test canonical` runs them.
 
+## With a coding agent
+
+The Claude Code plugin in this repository teaches an agent the spec language
+and connects it to the Demesne MCP server, which validates, inspects and emits
+specs with the compiler:
+
+```
+/plugin marketplace add demesne-sh/demesne
+/plugin install demesne@demesne
+```
+
+With `DEMESNE_DATABASE_URL` set, the server also checks a spec against your
+database, over connections it opens read-only. For any other MCP client, see
+[`ts/packages/mcp`](ts/packages/mcp/README.md). The skill is
+[`plugins/demesne/skills/demesne/SKILL.md`](plugins/demesne/skills/demesne/SKILL.md),
+and the site serves the guide as `llms.txt` and `llms-full.txt`.
+
 ## How it compares
 
 Demesne is a Zanzibar-class relationship model, but it compiles into Postgres instead of running as a separate `Check` service. [CAPABILITIES.md](CAPABILITIES.md) has the full matrix and an honest comparison with Zanzibar, Ory Keto, OpenFGA, Cerbos, and Oso — including where each of those is the better fit.
@@ -136,4 +153,5 @@ scripts/build-runtime-wasm.sh && (cd ts && pnpm -r test)
 
 ## License
 
-Apache 2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Apache 2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE). Demesne is made by
+[Tiny Tiger Studio](https://tinytiger.studio).

@@ -1,4 +1,4 @@
-module github.com/foir-io/demesne/go
+module demesne.sh/go
 
 go 1.25.0
 

@@ -8,10 +8,10 @@ import (
 	"slices"
 	"testing"
 
-	demesne "github.com/foir-io/demesne/go"
-	"github.com/foir-io/demesne/go/example/docs"
-	"github.com/foir-io/demesne/go/example/notes"
-	"github.com/foir-io/demesne/go/example/projection"
+	demesne "demesne.sh/go"
+	"demesne.sh/go/example/docs"
+	"demesne.sh/go/example/notes"
+	"demesne.sh/go/example/projection"
 )
 
 const app = "../../ts/packages/example-app/"

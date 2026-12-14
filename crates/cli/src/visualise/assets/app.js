@@ -8,6 +8,7 @@ const el = (tag, text, className) => {
   return node;
 };
 async function api(path, body) {
+  if (globalThis.demesneAdapter) return globalThis.demesneAdapter.request(path, body);
   const response = await fetch(`/api/${path}`, {method: body ? 'POST' : 'GET', headers: {'X-Demesne':'1', ...(body ? {'Content-Type':'application/json'} : {})}, body: body ? JSON.stringify(body) : undefined});
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || response.statusText);
@@ -159,7 +160,7 @@ function visualEditor(object, permission) {
     try {
       const result=await api('edit',{...payload(),object:object.name,verb:permission.name,expected:permission.expression.text,replacement:ruleText(root)});
       if (sequence!==revision || before!==$('source').value) throw new Error('The source changed during this edit. Reopen the visual editor and try again.');
-      $('source').value=result.files[active].text; remember(); accept(result); status('Visual edit applied to draft · review & save when ready');
+      $('source').value=result.files[active].text; remember(); accept(result); status('Visual edit applied to draft');
     } catch(error) { message.textContent=error.message; }
     finally { busy=false; draw(); }
   };
@@ -279,7 +280,7 @@ function renderDetail() {
 function accept(result) {
   valid = Boolean(result.model);
   $('diagnostics').textContent = result.error || result.model?.warnings.join('\n') || '';
-  if (result.model) { model = result.model; if (!model.objects.some(o => o.name === selected)) selected = model.objects[0]?.name; renderMap(); renderDetail(); status(changed() ? 'Valid draft · unsaved preview' : 'Valid spec · watching files'); }
+  if (result.model) { model = result.model; if (!model.objects.some(o => o.name === selected)) selected = model.objects[0]?.name; renderMap(); renderDetail(); status(changed() ? 'Valid draft · unsaved preview' : (globalThis.demesneAdapter ? 'Valid spec' : 'Valid spec · watching files')); }
   else status('The spec has errors. The diagram shows the last valid model.',true);
   dirty();
 }
@@ -325,7 +326,7 @@ $('confirm').onclick = async () => {
 };
 window.addEventListener('beforeunload',event => { remember(); if (state && [...drafts].some(([p,t])=>state.files.find(f=>f.path===p)?.text!==t)) { event.preventDefault(); event.returnValue=''; } });
 setInterval(async () => {
-  if (!state || polling || document.hidden || $('review').open) return;
+  if (globalThis.demesneAdapter || !state || polling || document.hidden || $('review').open) return;
   polling=true;
   try {
     const diskRevision=await api('revision');
@@ -341,4 +342,9 @@ setInterval(async () => {
   } catch(error) { status(error.message,true); }
   finally { polling=false; }
 },2000);
+globalThis.demesneAdapter?.connect({
+  reload: load,
+  hasChanges: () => { remember(); return state && [...drafts].some(([path,text]) => state.files.find(file => file.path === path)?.text !== text); },
+  report: message => status(message,true),
+});
 load().catch(error=>status(error.message,true));

@@ -1,0 +1,18 @@
+topology { level estate level space parent estate }
+
+vocabulary staff {
+  permission folders:read
+  permission folders:write implies folders:read
+  preset folder_editor @ space = folders:write
+}
+
+rolestore staff {
+  assignments role_grants
+  subject     grantee_id
+  scope       estate_id space_id
+  rolejoin    role_id roles id key
+  permissions permissions
+}
+
+subject person { anchor space; reach self; identifies sub; roles configurable staff }
+subject robot  { anchor space; reach self; identifies sub; roles none }

@@ -1,6 +1,43 @@
 # Changelog
 
-## v10.2.0
+## v11.0.0
+
+### Breaking: Demesne moves to demesne-sh
+
+The repository is now `github.com/demesne-sh/demesne`, and every package moves
+with it:
+
+- `@foir/demesne` is `@demesne-sh/runtime`;
+- `@foir/demesne-cli` is `@demesne-sh/cli`, and its five platform packages are
+  `@demesne-sh/cli-<platform>`;
+- the Go module `github.com/foir-io/demesne/go` is `demesne.sh/go`, from
+  `go/v1.7.0`;
+- the VS Code extension is `demesne-sh.demesne`, and replaces
+  `eidestudio.demesne`;
+- the Claude Code marketplace is `demesne-sh/demesne`.
+
+Emitted TypeScript imports `@demesne-sh/runtime` and emitted Go imports
+`demesne.sh/go`, so regenerate after upgrading. demesne.sh serves the Go
+module's `go-import` tag, which names the module's directory in the repository:
+resolving it needs Go 1.25, which the module already required. The frozen Go
+engine keeps its path, `github.com/foir-io/demesne`.
+
+The guide is now `docs/`, one page per topic, listed in `docs/README.md`;
+`GUIDE.md` points there. Every `demesne` snippet in it compiles in CI, as a
+whole spec, an excerpt of a spec in the repository, or a part completed by a
+spec in `docs/contexts/`. Two examples that did not compile are fixed: the
+spec language overview's customer subject named a vocabulary the spec does not
+declare, and its record let a write grant edit rows it could not read; the
+first `require` example had lost its select permission.
+
+`@demesne-sh/mcp` is a Model Context Protocol server. It validates, inspects
+and emits specs with the compiler as WebAssembly, and serves the guide as
+resources. Given `DEMESNE_DATABASE_URL`, it runs `check`, `coverage`,
+`introspect`, `scaffold` and `explain` through the native CLI over connections
+it opens read-only; `diff` writes temporary objects, so it is not offered.
+
+The Claude Code plugin in `plugins/demesne` adds a skill for the spec language
+and connects the MCP server. `.claude-plugin/marketplace.json` lists it.
 
 `demesne visualise` opens a bundled local model explorer and visual rule editor. It
 shows topology, subjects, relations, permission trees, requirements, admissions

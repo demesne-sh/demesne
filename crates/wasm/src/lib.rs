@@ -136,3 +136,14 @@ pub fn version() -> String {
 pub fn live_commands() -> Vec<String> {
     LIVE_COMMANDS.iter().map(ToString::to_string).collect()
 }
+
+/// Replaces a permission expression using the same source-preserving rewrite as the visualiser.
+///
+/// # Errors
+///
+/// Returns a JavaScript error string if the declaration is ambiguous, has changed, contains
+/// comments within the expression, or the replacement is not a valid permission expression.
+#[wasm_bindgen]
+pub fn rewrite_permission(source: &str, line: u32, verb: &str, expected: &str, replacement: &str) -> Result<String, String> {
+    demesne_syntax::rewrite_permission(source, line as usize, verb, expected, replacement).map_err(|error| error.to_string())
+}

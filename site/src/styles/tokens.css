@@ -1,0 +1,21 @@
+@font-face {
+  font-family: system-mono;
+  src: local('SFMono-Regular'), local('Menlo'), local('Consolas');
+}
+
+:root {
+  color-scheme: dark;
+  --bg: #0c0c0e;
+  --panel: #111113;
+  --raised: #1a1a1d;
+  --control: #232326;
+  --line: #252529;
+  --line-strong: #3c3c3f;
+  --text: #e8e8eb;
+  --soft: #c6c6c9;
+  --muted: #95959f;
+  --dim: #676771;
+  --accent: #c3bbfa;
+  --font: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --mono: system-mono, ui-monospace, monospace;
+}

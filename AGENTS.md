@@ -7,7 +7,7 @@ Guide for an agent (or a human) working in this repository.
 Demesne is a compiler that turns one authorization spec (`.demesne`) into Postgres Row-Level
 Security (the enforcement floor) plus a typed application surface in TypeScript, Go and Rust.
 There is no running authorization service; enforcement lives in the database. The compiler,
-CLI and runtime are Rust; `@foir/demesne` and the Go module under `go/` run that runtime as
+CLI and runtime are Rust; `@demesne-sh/runtime` and the Go module under `go/` run that runtime as
 WebAssembly. The Go engine is frozen at v0.93.1 on the `release/v0.93` branch and is not on
 `main`.
 
@@ -17,7 +17,7 @@ WebAssembly. The Go engine is frozen at v0.93.1 on the `release/v0.93` branch an
   validation), `emit-sql`, `emit-ts`, `emit-go`, `emit-rust` (static tables from `build.rs`),
   `runtime` (no parser), `runtime-call` (the runtime's operations behind one JSON call, shared
   by both WebAssembly builds), `runtime-wasm` (the runtime as WebAssembly, for
-  `@foir/demesne`), `runtime-abi` (the runtime as plain WebAssembly exports, for the Go module;
+  `@demesne-sh/runtime`), `runtime-abi` (the runtime as plain WebAssembly exports, for the Go module;
   the one crate allowed unsafe code), `postgres`
   (live-database support), `cli` (the `demesne` binary, and a library of its pure commands),
   `wasm` (the compiler as WebAssembly, for editors), `gocompat` (the quoting, JSON escaping and
@@ -25,15 +25,15 @@ WebAssembly. The Go engine is frozen at v0.93.1 on the `release/v0.93` branch an
   `static-parity`.
 - `scripts/parity/`, `testdata/` — the differential harness against the frozen Go engine,
   built from a tag's archive, and the spec corpus every suite reads.
-- `npm/` — the `@foir/demesne-cli` launcher and the script that stages its platform packages
+- `npm/` — the `@demesne-sh/cli` launcher and the script that stages its platform packages
   from dist's archives.
 - `examples/` — worked `.demesne` specs, each pinned in full by the snapshots.
-- `ts/` — a pnpm workspace: `@foir/demesne` (the Rust runtime compiled to WebAssembly by
+- `ts/` — a pnpm workspace: `@demesne-sh/runtime` (the Rust runtime compiled to WebAssembly by
   `crates/runtime-wasm`, behind a thin TypeScript API; build it with
   `scripts/build-runtime-wasm.sh` before the TS tests) and an example app whose generated
   files are goldens.
 - `editors/vscode/` — the VS Code extension, which validates specs with `crates/wasm`.
-- `go/` — the Go module `github.com/foir-io/demesne/go`, tagged `go/vX.Y.Z`: a thin layer that
+- `go/` — the Go module `demesne.sh/go`, tagged `go/vX.Y.Z`: a thin layer that
   embeds `go/runtime.wasm` (built by `scripts/build-go-wasm.sh`; CI checks the committed file
   is that build) and runs it on wazero. `go/example` is a module of its own whose generated
   packages are goldens and whose tests run them against a throwaway Postgres.
@@ -74,7 +74,7 @@ WebAssembly. The Go engine is frozen at v0.93.1 on the `release/v0.93` branch an
    migration. Keep `emit <spec> manifest` beside it, and write the next migration with
    `emit <spec> migrate <manifest>`, which also drops what the spec stopped emitting.
 4. In a TypeScript application, generate the typed surface with
-   `demesne emit <spec> --target ts framework` and run its checks with `@foir/demesne`. A Rust
+   `demesne emit <spec> --target ts framework` and run its checks with `@demesne-sh/runtime`. A Rust
    application builds its surface from the crates, with `demesne-emit-rust` in `build.rs`.
 
 ## Conventions
@@ -104,6 +104,12 @@ WebAssembly. The Go engine is frozen at v0.93.1 on the `release/v0.93` branch an
 - Analysis and validation: `crates/model`
 - Enforcement: `crates/emit-sql` (`rls.rs`, `definers.rs`, `app_surface.rs`, `write_reach.rs`)
 - Codegen: `crates/emit-ts` (TypeScript), `crates/emit-rust` (Rust)
-- Runtime: `crates/runtime`, and `crates/runtime-wasm` for `@foir/demesne`
+- Runtime: `crates/runtime`, and `crates/runtime-wasm` for `@demesne-sh/runtime`
 - Deployment profiles: `crates/emit-sql/src/supabase.rs`
-- Adopter guide: `GUIDE.md`
+- Adopter guide: `docs/`, one page per topic, listed in `docs/README.md`
+  and ordered for the site by `site/src/docs/sidebar.ts`. Every `demesne` fence names how it
+  compiles (`spec`, `from=<files>`, `context=<name>` or `invalid`), and
+  `npm run --prefix site test` compiles each one; see `site/README.md`
+- Site, docs and playground: `site/` (Astro and Starlight)
+- Coding agents: the Claude Code plugin in `plugins/demesne` (the skill and the MCP config),
+  listed by `.claude-plugin/marketplace.json`; the MCP server is `ts/packages/mcp`

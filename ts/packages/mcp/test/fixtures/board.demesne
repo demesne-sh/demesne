@@ -1,0 +1,6 @@
+object board {
+  table boards
+  scoped tenant
+  relation keeper: member via keeper_id
+  permission view = keeper @rls maps select
+}

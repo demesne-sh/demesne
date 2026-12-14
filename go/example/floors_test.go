@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	demesne "github.com/foir-io/demesne/go"
-	"github.com/foir-io/demesne/go/example/floors"
+	demesne "demesne.sh/go"
+	"demesne.sh/go/example/floors"
 )
 
 func TestARequirementThroughACompositionAnswersAsLiveRLSDoes(t *testing.T) {

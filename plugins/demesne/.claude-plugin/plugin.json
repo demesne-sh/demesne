@@ -1,0 +1,12 @@
+{
+  "name": "demesne",
+  "description": "Write and check Demesne authorization specs, which compile to Postgres row-level security and typed application checks: a skill for the .demesne language, and the Demesne MCP server, which validates, inspects and emits specs and, given DEMESNE_DATABASE_URL, checks them against a live database over read-only connections.",
+  "author": {
+    "name": "Tiny Tiger Studio",
+    "url": "https://tinytiger.studio"
+  },
+  "homepage": "https://demesne.sh",
+  "repository": "https://github.com/demesne-sh/demesne",
+  "license": "Apache-2.0",
+  "keywords": ["authorization", "postgres", "rls", "rebac", "demesne"]
+}

@@ -1,6 +1,6 @@
 [package]
 name = "demesne-emit-ts"
-description = "Emits demesne's TypeScript surface: projections for @foir/demesne and the typed framework module."
+description = "Emits demesne's TypeScript surface: projections for @demesne-sh/runtime and the typed framework module."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

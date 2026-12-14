@@ -135,3 +135,23 @@ dialog p { font-size: 12px; color: var(--muted); }
 .tree-fold > summary small { color: var(--subtle); margin-left: 8px; font-size: 10px; }
 .visual-editor{border:1px solid var(--line);border-radius:8px;padding:0 12px;margin:16px 0}.rule-palette,.rule-toolbar{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}.rule-palette input{min-width:120px;flex:1}.rule-toolbar{justify-content:flex-end}.rule-toolbar button:last-child{background:#dedcf0;color:#19171e}.rule-canvas{overflow:auto;padding:8px 0}.rule-node{display:flex;gap:8px;align-items:center;min-height:38px;border:1px solid #35333c;border-radius:6px;background:#202026;padding:6px 8px;cursor:grab}.rule-node.picked{border-color:#8b7cc4}.rule-node.drop-target{background:#343044;border-color:#b9a7ff}.rule-label{flex:1;min-width:90px;overflow-wrap:anywhere;font-family:ui-monospace,monospace}.drag-handle{color:#77727f}.rule-controls{display:flex;gap:2px}.rule-controls button{padding:2px 5px;min-width:24px}.rule-children{margin:8px 0 8px 14px;border-left:1px solid #393540;padding-left:10px}.rule-branch{margin:6px 0}.rule-preview{max-height:130px;font-size:11px;overflow:auto}.rule-branch details{margin:0}.rule-branch summary{padding:8px;color:#a9a4b4}
 .relationships{border-bottom:1px solid #2d2b34;padding-bottom:10px}.relationships details{padding-left:12px}.relationships dl{display:grid;grid-template-columns:minmax(100px,1fr) 2fr;gap:8px;font-size:12px}.relationships dt{color:#8e8999}.relationships dd{margin:0;overflow-wrap:anywhere}.relationships button{margin:4px 6px 4px 0}
+.workspace-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.workspace-actions select { max-width: 150px; font-size: 11px; }
+@media (max-width: 1100px) {
+  header:has(.workspace-actions) .breadcrumb { display: none; }
+  header:has(.workspace-actions) { justify-content: end; }
+}
+@media (max-width: 600px) {
+  .shell { display: flex; flex-direction: column; }
+  .sidebar { position: static; height: auto; border-right: 0; }
+  .sidebar .brand { height: 48px; }
+  .workspace-label, .sidebar-footer { display: none; }
+  #map { max-height: 190px; }
+  header { min-height: 48px; padding: 8px; }
+  .workspace-actions { flex-wrap: wrap; }
+  .workspace-actions select { max-width: 125px; }
+  main { display: flex; flex-direction: column; }
+  .rule-controls { flex-wrap: wrap; }
+  .rule-node { flex-wrap: wrap; }
+  .rule-label { min-width: 60px; }
+}

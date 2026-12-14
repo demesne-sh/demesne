@@ -1,0 +1,5 @@
+topology {
+  level tenant
+}
+
+subject member { anchor tenant; reach self; identifies member_id; roles none; binds owner }

@@ -1,0 +1,26 @@
+topology { level estate level space parent estate }
+
+vocabulary staff {
+  permission docs:read
+  permission docs:write implies docs:read
+  preset doc_reader @ space = docs:read
+  preset doc_editor @ space = docs:write
+}
+
+rolestore staff {
+  assignments role_grants
+  subject     grantee_id
+  scope       estate_id space_id
+  rolejoin    role_id roles id key
+  permissions permissions
+  held claim held_verbs
+}
+
+subject staff { anchor estate; reach descendants; identifies sub; roles configurable staff }
+
+object doc {
+  table docs
+  scoped estate > space
+  permission view = @holds(docs:read)  @rls maps select
+  permission edit = @holds(docs:write) @rls maps update
+}

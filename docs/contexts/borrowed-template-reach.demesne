@@ -1,0 +1,10 @@
+topology { level estate level space parent estate level folder parent space }
+
+grant descendants at folder via edge paths(ancestor_id, descendant_id) confers select
+subject viewer { anchor folder; reach via grant descendants; identifies folder_id; roles none }
+
+object template_reach {
+  table templates
+  scoped estate > space > folder wildcard confers select
+  permission bound = @scoped @rls predicate
+}

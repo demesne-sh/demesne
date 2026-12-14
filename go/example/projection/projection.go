@@ -2,7 +2,7 @@
 
 package projection
 
-import demesne "github.com/foir-io/demesne/go"
+import demesne "demesne.sh/go"
 
 var Claims = demesne.MustDecode[demesne.Claims](`{
   "setting": "request.jwt.claims",

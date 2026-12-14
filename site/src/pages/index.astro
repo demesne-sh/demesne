@@ -1,0 +1,85 @@
+---
+import Brand from '../components/Brand.astro';
+import GithubStars from '../components/GithubStars.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+import {repositoryUrl as source} from '../site.ts';
+import '../styles/tokens.css';
+import '../styles/components.css';
+import '../styles/landing.css';
+
+const description = 'Demesne compiles an authorization spec into Postgres Row-Level Security and typed application checks in TypeScript, Go and Rust.';
+---
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0c0c0e">
+  <meta name="description" content={description}>
+  <title>Demesne | Authorization compiled to Postgres RLS</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="header wrap">
+    <Brand />
+    <nav aria-label="Main navigation"><a href="#how-it-works">How it works</a><a href="/docs/">Docs</a></nav>
+    <div class="header-actions"><GithubStars /><a class="button small" href="/playground/">Try the playground <span>↗</span></a></div>
+  </header>
+  <main id="main">
+    <section class="hero wrap" aria-labelledby="hero-title">
+      <h1 id="hero-title">An RLS-compiled ReBAC + topology authorization engine <span>- one spec → Postgres RLS + an app PDP</span></h1>
+      <p class="hero-description">Write your authorization rules in a spec file. Demesne generates the Row-Level Security policies that enforce them on every query, plus typed checks for your application.</p>
+      <div class="hero-actions"><a class="button primary" href="/playground/">Try the playground <span>→</span></a><a class="text-link" href="/docs/">Read the docs <span>→</span></a></div>
+      <p class="hero-note">Try an example: <a href="/playground/?example=canonical/rbac">Roles</a><a href="/playground/?example=canonical/groups">Groups</a><a href="/playground/?example=canonical/inheritance">Inheritance</a><a href="/playground/?example=canonical/boolean">Boolean rules</a></p>
+    </section>
+    <section class="principles wrap" aria-labelledby="principles-title">
+      <div class="section-heading"><h2 id="principles-title">A missed check shouldn't expose a row.</h2></div>
+      <p class="section-intro">Authorization in a handler only protects the paths that call it. Demesne puts row access rules in Postgres, so a background job or a raw query using the application role is filtered too.</p>
+      <div class="principle-grid">
+        <article><h3>The database enforces row access</h3><p>A spec describes your tenancy hierarchy and the relationships between users and tables. Demesne compiles ownership, roles, sharing and group membership into RLS policies and the SQL functions they call.</p></article>
+        <article><h3>Your application checks other actions</h3><p>Some permissions aren't about rows, such as whether a user can publish. The same spec generates a capability map to check at the request boundary, with typed APIs for TypeScript, Go and Rust.</p></article>
+      </div>
+    </section>
+    <section class="workflow wrap" id="how-it-works" aria-labelledby="workflow-title">
+      <div class="section-heading"><h2 id="workflow-title">Deploy the generated SQL as a migration.</h2></div>
+      <p class="section-intro">Keep the spec in your repository. When a rule changes, regenerate the SQL and application code together. Demesne can also compare a spec with a live database to find policies that have drifted.</p>
+      <div class="pipeline">
+        <div class="pipeline-source"><div><strong>authz.demesne</strong><span>Topology, relations and permissions</span></div></div>
+        <span class="pipeline-arrow">→</span>
+        <div class="pipeline-compiler"><strong>demesne emit</strong></div>
+        <span class="pipeline-arrow">→</span>
+        <div class="pipeline-outputs"><div><strong>Postgres RLS</strong><span>Policies and SQL functions</span></div><div><strong>Application code</strong><span>Claims and permission checks</span></div></div>
+      </div>
+      <div class="workflow-bottom"><a href="/docs/workflow/">Read the deployment guide <span>→</span></a></div>
+      <div class="questions">
+        <article><h3>What runs in production?</h3><p>Postgres enforces the generated policies. Demesne is a compiler and library; there is no separate authorization service or second datastore to operate.</p></article>
+        <article><h3>Can I keep my auth provider?</h3><p>Yes. Your provider signs users in and issues their session. Demesne reads the session claims to decide what they can access. It works alongside providers such as Clerk, BetterAuth and Supabase Auth.</p></article>
+      </div>
+    </section>
+    <section class="start wrap" id="get-started">
+      <div><h2>Use it in your project</h2><p>The guide walks through an existing database, from a starter spec to the first migration.</p></div>
+      <div class="install"><button id="copy-install" aria-label="Copy CLI command"><code><span>$</span> npx @demesne-sh/cli --help</code><span id="copy-label">⧉</span></button><div><a href="/docs/">Get started <span>→</span></a><a href={source}>View source <span>↗</span></a></div></div>
+    </section>
+  </main>
+  <div class="wrap footer-wrap"><SiteFooter /></div>
+  <script>
+    const command = 'npx @demesne-sh/cli --help';
+    const button = document.getElementById('copy-install');
+    const label = document.getElementById('copy-label');
+    if (button && label) {
+      button.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(command);
+          label.textContent = 'Copied';
+          setTimeout(() => {
+            label.textContent = '⧉';
+          }, 1800);
+        } catch {
+          label.textContent = 'Select to copy';
+        }
+      });
+    }
+  </script>
+</body>
+</html>

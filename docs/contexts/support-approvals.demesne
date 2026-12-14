@@ -1,0 +1,9 @@
+topology { level control virtual level estate parent control level space parent estate level folder parent space }
+
+grant support at estate
+  via edge approvals(holder_id, estate_id)
+  active ended_at expires expires_at
+  scope space  on space_id  missing deny
+  scope folder on folder_id missing allow
+
+subject helper { anchor control; reach via grant support; identifies sub; roles none }

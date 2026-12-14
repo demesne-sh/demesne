@@ -1,0 +1,33 @@
+topology {
+  level tenant
+  level project parent tenant
+}
+
+vocabulary admin {
+  permission members:read
+  permission members:write implies members:read
+  preset viewer @ project = members:read
+  preset owner  @ tenant  = *
+  rank owner > viewer
+}
+
+rolestore admin {
+  assignments role_assignments
+  kind        principal_kind = "admin"
+  subject     principal_id
+  scope       tenant_id project_id
+  rolejoin    role_id roles id key
+  revoked     revoked_at
+  permissions permissions
+}
+
+subject admin { anchor tenant; reach descendants; identifies sub; roles configurable admin; binds admin }
+
+object role {
+  table roles
+  // snippet
+  permission view   = @holds(members:read)  @rls maps select
+  permission create = @holds(members:write) @rls maps insert
+  permission edit   = @holds(members:write) @rls maps update
+  permission delete = @holds(members:write) @rls maps delete
+}

@@ -18,7 +18,7 @@ and the spec-to-enforcement workflow; this file is the short version of what mat
   directives survive. A comment belongs only when there is a firm, concrete reason; if it is a
   maybe, remove it and make the code clearer. Rustdoc on a published crate's public items is API
   documentation, not a comment: document them, with `# Errors` and `# Panics` where they apply.
-- The compiler, CLI and runtime are the Rust workspace under `crates/`, and `@foir/demesne` and
+- The compiler, CLI and runtime are the Rust workspace under `crates/`, and `@demesne-sh/runtime` and
   the Go module under `go/` run the Rust runtime as WebAssembly. The Go module is a thin layer:
   it never reimplements a runtime operation, and `go/runtime.wasm` is rebuilt with
   `scripts/build-go-wasm.sh`, never edited. The frozen Go engine (v0.93.x) lives on
@@ -29,9 +29,13 @@ and the spec-to-enforcement workflow; this file is the short version of what mat
   `Box::from_raw`. Each such item carries `#[expect(unsafe_code, reason = …)]` and each unsafe
   block a `SAFETY` comment; every other crate root has `#![forbid(unsafe_code)]`.
 - The root `go.mod` exists only to retract v0.94.0 and v1.0.0 through v1.999.999, because each
-  `vX.Y.Z` tag on `main` is also a version of the Go module `github.com/foir-io/demesne`. Without
-  the range, `go get -u` would move Go users onto a version with no Go code. Keep it. The Go
-  layer is the separate module `github.com/foir-io/demesne/go`, tagged `go/vX.Y.Z`.
+  `vX.Y.Z` tag on `main` is also a version of the Go module `github.com/foir-io/demesne`, the
+  frozen engine's path. Without the range, `go get -u` would move Go users onto a version with no
+  Go code. Keep it, and keep its module path: the repository moved to `demesne-sh/demesne`, and
+  the old path still resolves through GitHub's redirect, so `foir-io` must never hold a
+  repository named `demesne`. The Go layer is the separate module `demesne.sh/go`, in `go/` and
+  tagged `go/vX.Y.Z`. `site/src/pages/go/index.astro` serves the `go-import` tag that maps the
+  path to that directory, so the module resolves only while demesne.sh serves the site.
 - Keep every suite green. Regenerate the goldens with
   `UPDATE_ORACLE=1 cargo test -p demesne-parity --test goldens --test oracle_manifest`; never
   hand-edit a generated file.
@@ -54,8 +58,8 @@ and the spec-to-enforcement workflow; this file is the short version of what mat
 ## Cutting a release
 
 Releases of the Rust workspace come from `main`: the crates, the CLI archives, the npm
-packages `@foir/demesne`, `@foir/demesne-cli` and its five platform packages, and the Go module
-`github.com/foir-io/demesne/go`.
+packages `@demesne-sh/runtime`, `@demesne-sh/cli` and its five platform packages, and
+`@demesne-sh/mcp`, the Go module `demesne.sh/go`, and the site at demesne.sh.
 
 1. Set the version in the root `Cargo.toml` (`[workspace.package]` and every
    `[workspace.dependencies]` entry) and promote the CHANGELOG's `## Unreleased` heading to
@@ -68,14 +72,18 @@ packages `@foir/demesne`, `@foir/demesne-cli` and its five platform packages, an
    config and run `dist generate --mode ci`, never edit it. Tag the Go module on the same commit
    and push it too; that releases it, and starts no workflow. From v2.0.0 the Go module keeps
    its own version, which moves by the Go API's change alone: v2.0.0 is `go/v1.3.0`, since a
-   `go/v2` would need a `/v2` module path. A fix to the Go layer alone ships as a Go patch, with
+   `go/v2` would need a `/v2` module path. The module is `demesne.sh/go` from `go/v1.7.0`, and
+   `github.com/foir-io/demesne/go` before it. A fix to the Go layer alone ships as a Go patch, with
    the runtime unchanged.
 4. Publish the crates from the tag, into an empty target directory:
    `CARGO_TARGET_DIR="$(mktemp -d)" cargo publish --workspace`. Cargo reuses a compiled
    registry crate of the same name and version, so a target directory that holds an earlier dry
    run's build verifies each crate against that stale build and fails.
-5. Verify the release assets, `npx @foir/demesne-cli version`, each crate on crates.io, and the
-   Go module: `GOPROXY=direct go list -m github.com/foir-io/demesne/go@vX.Y.Z`.
+5. Deploy the site from the tag: `cd site && npm ci && npm run build && npx wrangler@4 deploy`.
+   `site/wrangler.json` serves `dist` at demesne.sh from the Tiny Tiger Studio Cloudflare account.
+   The build draws the docs' diagrams in the installed Google Chrome.
+6. Verify the release assets, `npx @demesne-sh/cli version`, each crate on crates.io, the site,
+   and the Go module: `GOPROXY=direct go list -m demesne.sh/go@vX.Y.Z`.
 
 `tag-namespace = "v"` keeps the release run to tags that start with `v`, so the Go module's
 `go/vX.Y.Z` tags and the Go engine's `pgx/vX.Y.Z` tags on `release/v0.93` start no run.

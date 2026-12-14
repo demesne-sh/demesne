@@ -97,7 +97,7 @@ fn obj(fields: Vec<(&str, Value)>) -> Value {
     Value::Struct(fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
 }
 
-/// Projects the spec's session and claims contract into the shape `@foir/demesne` reads.
+/// Projects the spec's session and claims contract into the shape `@demesne-sh/runtime` reads.
 ///
 /// # Errors
 ///

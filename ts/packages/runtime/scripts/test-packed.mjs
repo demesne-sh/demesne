@@ -10,7 +10,7 @@ import { chromium } from "playwright";
 const pkgDir = fileURLToPath(new URL("..", import.meta.url));
 const work = mkdtempSync(join(tmpdir(), "demesne-packed-"));
 
-const PROBE = `import { composeCan, Decision, mintClaimsValuesWithExtra, resolve, levelGrants } from "@foir/demesne";
+const PROBE = `import { composeCan, Decision, mintClaimsValuesWithExtra, resolve, levelGrants } from "@demesne-sh/runtime";
 const vocab = { name: "v", permissions: ["a:read"], presets: [{ name: "viewer", star: false, set: ["a:read"] }], rank: ["viewer"] };
 const resolver = { assignments: "ra", kindCol: "", kindVal: "", subjectCol: "s", scopeCols: ["t"], revokedCol: "", roleCol: "r", rolesTable: "roles", rolesId: "id", keyCol: "key", permsCol: "", vocab };
 const held = resolve(resolver, [{ scope: ["t1"], roleKey: "viewer", permissions: [] }], ["t1"]);
@@ -74,7 +74,7 @@ try {
     failed += ok ? 0 : 1;
     console.log(`${ok ? "ok  " : "FAIL"} ${name}: ${got}`);
   }
-  console.log(`packed @foir/demesne (${readFileSync(tarball).length} bytes): ${3 - failed} of 3 environments`);
+  console.log(`packed @demesne-sh/runtime (${readFileSync(tarball).length} bytes): ${3 - failed} of 3 environments`);
   process.exitCode = failed === 0 ? 0 : 1;
 } finally {
   rmSync(work, { recursive: true, force: true });

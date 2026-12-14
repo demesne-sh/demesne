@@ -1,4 +1,4 @@
-// Deprecated: demesne's Go engine is frozen at v0.93.1, and v1 and later are Rust. From Go, use v0.93.1; otherwise use the demesne CLI or @foir/demesne.
+// Deprecated: demesne's Go engine is frozen at v0.93.1, and v1 and later are Rust. From Go, use demesne.sh/go, or v0.93.1 for the frozen engine; otherwise use the demesne CLI or @demesne-sh/runtime.
 module github.com/foir-io/demesne
 
 go 1.26.1

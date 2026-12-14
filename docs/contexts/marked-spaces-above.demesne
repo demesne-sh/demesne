@@ -1,0 +1,20 @@
+topology { level estate level space parent estate }
+
+subject member { anchor space; reach self; identifies sub; roles none }
+
+object space {
+  table spaces
+  level space
+  scoped estate
+  marker made_by from claim job_id confines insert, update, delete
+  permission view = @scoped @rls maps select
+}
+
+object note {
+  table notes
+  scoped estate > space
+  permission view   = @scoped @rls maps select
+  permission create = @scoped @rls maps insert
+  permission edit   = @scoped @rls maps update
+  permission delete = @scoped @rls maps delete
+}

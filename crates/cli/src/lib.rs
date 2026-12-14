@@ -29,9 +29,9 @@ USAGE:
                                                             files (kind all, manifest or migrate)
                                                --no-transaction: migrate without BEGIN and COMMIT, for a
                                                             runner that wraps each migration itself
-                                               --target ts: emit TypeScript (@foir/demesne)
+                                               --target ts: emit TypeScript (@demesne-sh/runtime)
                                                             kind: claims|pdp|projections|framework|all
-                                               --target go: emit Go (github.com/foir-io/demesne/go)
+                                               --target go: emit Go (demesne.sh/go)
                                                             kind [pkg]: claims|pdp|projections|framework|all,
                                                             in package pkg (default authz)
                                                --profile supabase: emit the Supabase

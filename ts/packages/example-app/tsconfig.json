@@ -5,7 +5,7 @@
     "types": ["node"],
     "baseUrl": ".",
     "paths": {
-      "@foir/demesne": ["../runtime/src/index.ts"]
+      "@demesne-sh/runtime": ["../runtime/src/index.ts"]
     }
   },
   "include": ["src", "test", "generated"]

@@ -6,7 +6,7 @@ cli="${1:-$root/target/debug/demesne}"
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 
-printf 'module example.test/emitted\n\ngo 1.25.0\n\nrequire github.com/foir-io/demesne/go v0.0.0\n\nreplace github.com/foir-io/demesne/go => %s/go\n' "$root" > "$out/go.mod"
+printf 'module example.test/emitted\n\ngo 1.25.0\n\nrequire demesne.sh/go v0.0.0\n\nreplace demesne.sh/go => %s/go\n' "$root" > "$out/go.mod"
 cp "$root/go/go.sum" "$out/go.sum"
 
 specs=0
@@ -29,6 +29,12 @@ done < <(find "$root/testdata/corpus" "$root/examples" "$root/testdata/go" -name
 
 cd "$out"
 go mod tidy
+extra="$(comm -13 <(cd "$root/go" && go list -m -f '{{.Path}}' all | sort) <(go list -m -f '{{.Path}}' all | grep -v -x 'example.test/emitted' | sort))"
+if [ -n "$extra" ]; then
+  echo "emitted Go needs modules that $root/go does not:" >&2
+  echo "$extra" >&2
+  exit 1
+fi
 unformatted="$(gofmt -l .)"
 if [ -n "$unformatted" ]; then
   echo "emitted Go that gofmt would change:" >&2
