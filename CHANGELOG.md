@@ -1,6 +1,6 @@
 # Changelog
 
-## v11.1.0
+## v12.0.0
 
 ### Grants to a role and to anyone
 
@@ -32,7 +32,7 @@ A tracked grant table that any relation grants to anyone through logs a grant
 with no principal with an empty `principal_id`, as a visibility change is
 logged, since the changelog's column is NOT NULL.
 
-`demesne-syntax`'s `ViaGrant` gains the fields `role` and `anyone`, and
+**Breaking:** `demesne-syntax`'s `ViaGrant` gains the fields `role` and `anyone`, and
 `demesne-emit-sql`'s `ChangelogTrigger` the field `principal_when_none`, so
 code that builds either without `..Default::default()` must name them. A spec
 that uses neither clause compiles to the same SQL as before.
