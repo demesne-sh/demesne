@@ -51,3 +51,64 @@ fn an_admitted_class_widens_only_its_own_class_in_one_definer() {
     assert_eq!(head(definer), head(grant_definer(&plain)), "the definer keeps its signature and strictness");
     assert_eq!(wide.replacen(definer, grant_definer(&plain), 1), plain, "an admitted class changes the grant definer's body and nothing else");
 }
+
+fn definer<'s>(sql: &'s str, name: &str) -> &'s str {
+    let head = format!("CREATE OR REPLACE FUNCTION auth.{name}(");
+    let start = sql.find(&head).unwrap_or_else(|| panic!("no {name} in:\n{sql}"));
+    let end = sql[start..].find("$$;").map_or(sql.len(), |e| start + e);
+    &sql[start..end]
+}
+
+fn policy<'s>(sql: &'s str, cmd: &str) -> &'s str {
+    sql.split("CREATE POLICY").skip(1).find(|p| p.contains(&format!(" FOR {cmd} "))).unwrap_or_else(|| panic!("no {cmd} policy in:\n{sql}"))
+}
+
+const BOTH: &str = " role \"role\" held held_roles anyone \"anyone\" at write read admits write";
+
+const HELD: &str = "ARRAY(SELECT e FROM jsonb_array_elements_text((NULLIF(current_setting('request.jwt.claims', true), '')::json -> 'held_roles')::jsonb) e)";
+
+#[test]
+fn a_grant_to_a_role_or_to_anyone_is_judged_by_one_definer() {
+    let both = sql(BOTH);
+    let one = definer(&both, "doc_acl_grants_doc_to_role_or_anyone");
+    assert!(one.starts_with("CREATE OR REPLACE FUNCTION auth.doc_acl_grants_doc_to_role_or_anyone(p_doc_id text, p_access text)"), "{one}");
+    assert!(one.contains("STRICT"), "{one}");
+    let body = format!(
+        "doc_id = p_doc_id AND resource = 'doc' AND ((principal_kind = 'role' AND principal_id = ANY({HELD})) OR (principal_kind = 'anyone' AND principal_id IS NULL AND p_access IN ('write'))) AND (access = p_access OR (p_access = 'read' AND access IN ('write')))"
+    );
+    assert!(one.contains(&body), "{one}");
+}
+
+#[test]
+fn a_grant_to_anyone_alone_has_no_principal_and_no_role() {
+    let anyone = sql(" anyone \"anyone\"");
+    let to_anyone = definer(&anyone, "doc_acl_grants_doc_to_role_or_anyone");
+    assert!(
+        to_anyone.contains("doc_id = p_doc_id AND resource = 'doc' AND (principal_kind = 'anyone' AND principal_id IS NULL) AND access = p_access"),
+        "{to_anyone}"
+    );
+    assert!(!to_anyone.contains("ANY("), "{to_anyone}");
+    let role = sql(" role \"role\" held held_roles");
+    let to_role = definer(&role, "doc_acl_grants_doc_to_role_or_anyone");
+    assert!(to_role.contains(&format!("AND (principal_kind = 'role' AND principal_id = ANY({HELD})) AND access = p_access")), "{to_role}");
+    assert!(!to_role.contains("IS NULL"), "{to_role}");
+}
+
+#[test]
+fn each_grant_term_calls_the_definer_at_its_class_where_it_can_admit() {
+    let both = sql(BOTH);
+    let (view, edit) = (policy(&both, "SELECT"), policy(&both, "UPDATE"));
+    assert!(view.contains("auth.doc_acl_grants_doc_to_role_or_anyone(docs.id, 'read')"), "a role is asked at every class: {view}");
+    assert!(edit.contains("auth.doc_acl_grants_doc_to_role_or_anyone(docs.id, 'write')"), "{edit}");
+    let at_write = sql(" anyone \"anyone\" at write");
+    assert!(!policy(&at_write, "SELECT").contains("_to_role_or_anyone("), "a grant to anyone at write alone is not asked at read: {at_write}");
+    assert!(policy(&at_write, "UPDATE").contains("auth.doc_acl_grants_doc_to_role_or_anyone(docs.id, 'write')"), "{at_write}");
+    let everywhere = sql(" anyone \"anyone\"");
+    assert!(policy(&everywhere, "SELECT").contains("auth.doc_acl_grants_doc_to_role_or_anyone(docs.id, 'read')"), "{everywhere}");
+}
+
+#[test]
+fn a_grant_relation_without_the_clauses_emits_no_role_or_anyone_definer() {
+    let plain = sql(" read admits write");
+    assert!(!plain.contains("_to_role_or_anyone"), "{plain}");
+}

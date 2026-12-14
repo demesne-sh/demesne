@@ -71,6 +71,15 @@ impl ResourceAccessSurface {
 
     #[must_use]
     pub fn grant_insert(&self, scope: &[String], resource_id: &str, kind: &str, principal_id: &str, access: &str) -> (String, Vec<SqlArg>) {
+        self.grant_insert_for(scope, resource_id, kind, Some(principal_id), access)
+    }
+
+    /// Returns the insert of one grant, whose principal is `None` for a grant that names no one, such as a grant to anyone.
+    ///
+    /// A grant already standing is left as it is and returns no row. Finding a standing grant that names no one takes a unique
+    /// key on the grant table that treats nulls as equal (`NULLS NOT DISTINCT`).
+    #[must_use]
+    pub fn grant_insert_for(&self, scope: &[String], resource_id: &str, kind: &str, principal: Option<&str>, access: &str) -> (String, Vec<SqlArg>) {
         let mut cols: Vec<&str> = self.scope_cols.iter().map(std::convert::AsRef::as_ref).collect();
         let mut args: Vec<SqlArg> = scope.iter().enumerate().map(|(i, v)| self.scope_arg(i, v)).collect();
         if !self.discrim_col.is_empty() {
@@ -78,7 +87,7 @@ impl ResourceAccessSurface {
             args.push(Some(self.discrim_val.to_string()));
         }
         cols.extend([&*self.record_col, &*self.kind_col, &*self.principal_col, &*self.access_col]);
-        args.extend([resource_id, kind, principal_id, access].map(|s| Some(s.to_string())));
+        args.extend([Some(resource_id), Some(kind), principal, Some(access)].map(|s| s.map(str::to_string)));
         let ph: Vec<String> = (1..=cols.len()).map(|i| format!("${i}")).collect();
         let mut conflict: Vec<&str> = Vec::new();
         if !self.discrim_col.is_empty() {
@@ -97,20 +106,30 @@ impl ResourceAccessSurface {
 
     #[must_use]
     pub fn revoke_delete(&self, resource_id: &str, kind: &str, principal_id: &str, access: &str) -> (String, Vec<SqlArg>) {
+        self.revoke_delete_for(resource_id, kind, Some(principal_id), access)
+    }
+
+    /// Returns the delete of a principal's grants on one resource, of `access` alone unless it is empty, whose principal is
+    /// `None` for the grants that name no one.
+    #[must_use]
+    pub fn revoke_delete_for(&self, resource_id: &str, kind: &str, principal: Option<&str>, access: &str) -> (String, Vec<SqlArg>) {
         let mut conds = Vec::new();
         let mut args: Vec<SqlArg> = Vec::new();
-        let mut add = |col: &str, val: &str| {
+        let mut add = |conds: &mut Vec<String>, col: &str, val: &str| {
             args.push(Some(val.to_string()));
             conds.push(format!("{col} = ${}", args.len()));
         };
-        add(&self.record_col, resource_id);
+        add(&mut conds, &self.record_col, resource_id);
         if !self.discrim_col.is_empty() {
-            add(&self.discrim_col, &self.discrim_val);
+            add(&mut conds, &self.discrim_col, &self.discrim_val);
         }
-        add(&self.kind_col, kind);
-        add(&self.principal_col, principal_id);
+        add(&mut conds, &self.kind_col, kind);
+        match principal {
+            Some(principal_id) => add(&mut conds, &self.principal_col, principal_id),
+            None => conds.push(format!("{} IS NULL", self.principal_col)),
+        }
         if !access.is_empty() {
-            add(&self.access_col, access);
+            add(&mut conds, &self.access_col, access);
         }
         (format!("DELETE FROM {} WHERE {}", self.acl_table, conds.join(" AND ")), args)
     }

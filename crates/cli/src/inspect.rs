@@ -282,6 +282,18 @@ pub(crate) fn command(out: &mut crate::Out, files: &dyn Files, args: &[String]) 
 }
 
 fn grant_details(r: &demesne_syntax::ViaGrant) -> Vec<(&'static str, String)> {
+    let mut details = grant_columns(r);
+    if let Some(role) = &r.role {
+        details.extend([("Role kind", role.kind.clone()), ("Role claim", role.claim.clone())]);
+    }
+    if let Some(anyone) = &r.anyone {
+        let at = if anyone.at.is_empty() { "every class".to_string() } else { anyone.at.join(", ") };
+        details.extend([("Anyone kind", anyone.kind.clone()), ("Anyone at", at)]);
+    }
+    details
+}
+
+fn grant_columns(r: &demesne_syntax::ViaGrant) -> Vec<(&'static str, String)> {
     vec![
         ("Table", r.table.clone()),
         ("Record column", r.record_col.clone()),

@@ -161,3 +161,33 @@ fn a_claims_projection_names_its_own_setting_cast_and_role() {
     assert_eq!((s.setting.as_ref(), s.cast.as_ref(), s.role.as_ref()), ("app.claims", "jsonb", "app_user"));
     assert_eq!(s.session_setup_sql(demesne_runtime::SettingLifetime::Transaction), ["SET LOCAL ROLE app_user", "SELECT set_config('app.claims', $1, true)"]);
 }
+
+#[test]
+fn a_grant_that_names_no_one_binds_no_principal_and_its_revoke_asks_for_none() {
+    let surface = demesne_runtime::ResourceAccessSurface {
+        scope_cols: owned_list(["tenant_id"]),
+        acl_table: owned("acl"),
+        record_col: owned("doc_id"),
+        kind_col: owned("principal_kind"),
+        principal_col: owned("principal_id"),
+        access_col: owned("access"),
+        discrim_col: owned("resource"),
+        discrim_val: owned("doc"),
+        ..demesne_runtime::ResourceAccessSurface::default()
+    };
+    let scope = ["t1".to_string()];
+    let (sql, args) = surface.grant_insert_for(&scope, "d1", "anyone", None, "write");
+    assert_eq!(
+        sql,
+        "INSERT INTO acl (tenant_id, resource, doc_id, principal_kind, principal_id, access) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (resource, doc_id, principal_kind, principal_id, access) DO NOTHING RETURNING created_at"
+    );
+    assert_eq!(args, [Some("t1"), Some("doc"), Some("d1"), Some("anyone"), None, Some("write")].map(|a| a.map(str::to_string)));
+    assert_eq!(surface.grant_insert(&scope, "d1", "user", "u1", "write"), surface.grant_insert_for(&scope, "d1", "user", Some("u1"), "write"));
+    let (sql, args) = surface.revoke_delete_for("d1", "anyone", None, "");
+    assert_eq!(sql, "DELETE FROM acl WHERE doc_id = $1 AND resource = $2 AND principal_kind = $3 AND principal_id IS NULL");
+    assert_eq!(args, [Some("d1"), Some("doc"), Some("anyone")].map(|a| a.map(str::to_string)));
+    let (sql, args) = surface.revoke_delete_for("d1", "role", Some("r1"), "read");
+    assert_eq!(sql, "DELETE FROM acl WHERE doc_id = $1 AND resource = $2 AND principal_kind = $3 AND principal_id = $4 AND access = $5");
+    assert_eq!(args.len(), 5);
+    assert_eq!(surface.revoke_delete("d1", "role", "r1", "read"), (sql, args));
+}

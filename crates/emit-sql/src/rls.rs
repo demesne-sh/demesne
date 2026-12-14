@@ -5,7 +5,8 @@ use crate::{Asks, BORROWED, Binds, Borrow, CALL, Reads, Sql};
 use demesne_gocompat::{fmt_slice, quote};
 use demesne_model::SpecExt;
 use demesne_model::analysis::{
-    Rels, access_for, contains, grant_selector, is_perm_key_lit, object_grant_edge, op_to_cmd, rels_of, store_manage_name, term_ref,
+    Rels, access_for, contains, grant_role_or_anyone_definer_name, grant_selector, is_perm_key_lit, object_grant_edge, op_to_cmd, rels_of, store_manage_name,
+    term_ref,
 };
 use demesne_model::closure::{self, Direction};
 use demesne_model::conditional::{ELEMENT, SLOT, declared_columns, mode_row_sql, row_term_sql};
@@ -858,7 +859,7 @@ impl Sql<'_> {
         if let Some((rel_name, access)) = grant_selector(t.ident(), rels) {
             let r = rels[rel_name];
             let Repr::Grant(vg) = &r.repr else { unreachable!() };
-            return self.emit_grant_frags(obj, r, vg, access, cust_claim);
+            return self.emit_grant_relation_frags(obj, r, vg, access, cust_claim);
         }
         if let Some(res) = self.rls_emit_builtin(obj, pm, t, rels, cust_claim) {
             return res;
@@ -1318,6 +1319,13 @@ impl Sql<'_> {
                 .into_iter()
                 .map(|(claim, frag)| (all.iter().copied().filter(|t| self.s.subject_by_name(t).is_some_and(|sub| sub.identifies() == claim)).collect(), frag))
                 .collect(),
+            Repr::Grant(vg) if vg.role.is_some() || vg.anyone.is_some() => {
+                return Err(format!(
+                    "object {}: `@session({rel})` admits through grant relation {}, whose grants to a role or to anyone admit no subject a session names",
+                    quote(&obj.name),
+                    quote(rel)
+                ));
+            }
             Repr::Grant(_) => {
                 let frags = self.emit_term(obj, pm, &term_ref(rel), rels, cust_claim)?;
                 if frags.len() != all.len() {
@@ -1572,7 +1580,7 @@ impl Sql<'_> {
                 let call = format!("{}.{}({})", schema, vo.function_name(), vo.col);
                 Ok(vec![self.probed(&self.object_probe(obj, vo), call)])
             }
-            Repr::Grant(vg) => self.emit_grant_frags(obj, r, vg, access_for(pm.maps()), cust_claim),
+            Repr::Grant(vg) => self.emit_grant_relation_frags(obj, r, vg, access_for(pm.maps()), cust_claim),
             Repr::Conditions(c) => {
                 let element = if c.key.is_some() { format!("{ELEMENT}, ") } else { String::new() };
                 Ok(vec![format!("{}.{}({}.{}, {element}{})", schema, conditions_fn(obj, r), obj.table, c.on, self.claim_object(&c.claim))])
@@ -1723,6 +1731,19 @@ impl Sql<'_> {
             }
             frags.push(frag);
         }
+        Ok(frags)
+    }
+
+    fn emit_grant_principal_frags(&self, obj: &Object, vg: &ViaGrant, access: &str) -> Vec<String> {
+        if vg.role.is_none() && !vg.anyone.as_ref().is_some_and(|anyone| anyone.admits_at(access)) {
+            return Vec::new();
+        }
+        vec![format!("{}.{}({}.{}, {})", self.s.definer_schema(), grant_role_or_anyone_definer_name(obj, vg), obj.table, obj.pk(), quote_literal(access))]
+    }
+
+    fn emit_grant_relation_frags(&self, obj: &Object, r: &Relation, vg: &ViaGrant, access: &str, cust_claim: &str) -> R<Vec<String>> {
+        let mut frags = self.emit_grant_frags(obj, r, vg, access, cust_claim)?;
+        frags.extend(self.emit_grant_principal_frags(obj, vg, access));
         Ok(frags)
     }
 

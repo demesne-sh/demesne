@@ -1,11 +1,11 @@
 use crate::Error;
 use crate::ast::{
     Admit, ArgSrc, Beneath, Builtin, Changelog, ClaimsAccessor, Closure, ClosureBase, CompPath, Counted, DeclaredScope, DeclaredSource, ExportParameter,
-    Extension, External, ExternalArg, FieldRule, FieldScopeEntry, FieldScopes, Gate, Grant, GrantAdmits, GrantScope, GrantUse, Guard, GuardOp, Implication,
-    Level, Marker, MarkerClosure, Membership, Nearest, Object, Perm, PermNode, PermissionExport, PointCheck, Pos, Preset, Probe, ProbeAnswer, ProcEntry,
-    Procedures, Projection, Quantifier, Relation, RelationKind, Repr, Require, RoleForm, RoleStore, SessionRel, SomeScope, Spec, Subject, Template, Term,
-    TermKind, Topology, TrackOwner, UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant, ViaGroup, ViaMemberIn,
-    ViaObject, Vocabulary,
+    Extension, External, ExternalArg, FieldRule, FieldScopeEntry, FieldScopes, Gate, Grant, GrantAdmits, GrantAnyone, GrantRole, GrantScope, GrantUse, Guard,
+    GuardOp, Implication, Level, Marker, MarkerClosure, Membership, Nearest, Object, Perm, PermNode, PermissionExport, PointCheck, Pos, Preset, Probe,
+    ProbeAnswer, ProcEntry, Procedures, Projection, Quantifier, Relation, RelationKind, Repr, Require, RoleForm, RoleStore, SessionRel, SomeScope, Spec,
+    Subject, Template, Term, TermKind, Topology, TrackOwner, UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant,
+    ViaGroup, ViaMemberIn, ViaObject, Vocabulary,
 };
 use crate::lexer::{Tok, Token, is_plain_identifier, lex, lex_from};
 use demesne_gocompat::quote;
@@ -1162,6 +1162,16 @@ impl Parser {
             vg.group_edge = Some(edge);
             vg.group_edge_member = Some(edge_cols[0].clone());
             vg.group_edge_group = Some(edge_cols[1].clone());
+        }
+        if self.accept_kw("role") {
+            let kind = self.string()?;
+            self.expect_kw("held")?;
+            vg.role = Some(GrantRole { kind, claim: self.ident()? });
+        }
+        if self.accept_kw("anyone") {
+            let kind = self.string()?;
+            let at = if self.accept_kw("at") { self.ident_list()? } else { Vec::new() };
+            vg.anyone = Some(GrantAnyone { kind, at });
         }
         while self.peek() == Tok::Ident && self.next_is_kw("admits") {
             let access = self.ident()?;

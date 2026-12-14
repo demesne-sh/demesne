@@ -174,8 +174,10 @@ pub trait SurfaceExt: SpecExt {
             }
         }
         r.read_modes = rt::owned_list(read_modes);
-        if let Some((rel, _)) = grant_relation(obj) {
-            let kinds: std::collections::BTreeSet<String> = rel.types.iter().cloned().collect();
+        if let Some((rel, vg)) = grant_relation(obj) {
+            let mut kinds: std::collections::BTreeSet<String> = rel.types.iter().cloned().collect();
+            kinds.extend(vg.role.as_ref().map(|role| role.kind.clone()));
+            kinds.extend(vg.anyone.as_ref().map(|anyone| anyone.kind.clone()));
             r.grant_kinds = rt::owned_list(kinds);
         }
         Ok(r)

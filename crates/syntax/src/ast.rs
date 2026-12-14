@@ -850,6 +850,10 @@ pub struct ViaGrant {
     pub group_edge_member: Option<String>,
     pub group_edge_group: Option<String>,
     pub admits: Vec<GrantAdmits>,
+    /// `role "<kind>" held <claim>`: a grant row of this kind admits each caller whose set claim lists its principal.
+    pub role: Option<GrantRole>,
+    /// `anyone "<kind>" [at <class>, …]`: a grant row of this kind, with no principal, admits every caller.
+    pub anyone: Option<GrantAnyone>,
     pub tracked: bool,
     pub is_async: bool,
 }
@@ -858,6 +862,32 @@ pub struct ViaGrant {
 pub struct GrantAdmits {
     pub access: String,
     pub also: Vec<String>,
+}
+
+/// A `via grant` relation's grants to a role: rows of `kind` whose principal is a role the caller holds.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GrantRole {
+    /// The value of the grant table's kind column that marks a grant to a role.
+    pub kind: String,
+    /// The caller's claim that lists, as a JSON array, the roles the caller holds.
+    pub claim: String,
+}
+
+/// A `via grant` relation's grants to anyone: rows of `kind` whose principal is null.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GrantAnyone {
+    /// The value of the grant table's kind column that marks a grant to anyone.
+    pub kind: String,
+    /// The access classes at which such a grant admits every caller; empty for every class.
+    pub at: Vec<String>,
+}
+
+impl GrantAnyone {
+    /// Whether a grant to anyone is asked at the access class `access`.
+    #[must_use]
+    pub fn admits_at(&self, access: &str) -> bool {
+        self.at.is_empty() || self.at.iter().any(|a| a == access)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

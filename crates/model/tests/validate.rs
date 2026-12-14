@@ -376,3 +376,52 @@ fn rules_on_what_a_grant_term_admits() {
         ("two classes admitting one", admitting("read admits delete write admits delete"), "admits", false),
     ]);
 }
+
+#[test]
+fn a_grant_relation_may_name_grants_to_a_role_and_to_anyone() {
+    assert_eq!(admitting("role \"role\" held held_roles anyone \"anyone\" at write, delete read admits write"), [] as [String; 0]);
+    assert_eq!(admitting("anyone \"anyone\""), [] as [String; 0]);
+}
+
+#[test]
+fn rules_on_grants_to_a_role_and_to_anyone() {
+    let beside = |subject: &str, clause: &str| {
+        with(|b| {
+            let shared = b.replace(
+                "relation grantee: member via grant doc_acl(doc_id, principal_kind, principal_id, access)\n",
+                &format!("relation grantee: member | {subject} via grant doc_acl(doc_id, principal_kind, principal_id, access) {clause}\n"),
+            );
+            format!("{shared}subject {subject} {{ anchor project; reach self; identifies {subject}_id; roles none }}\n")
+        })
+    };
+    check(vec![
+        (
+            "a role kind a subject names",
+            admitting("role \"member\" held held_roles"),
+            "gives its `role` grants the kind \"member\", which already names a subject",
+            true,
+        ),
+        (
+            "one kind for both",
+            admitting("role \"shared\" held held_roles anyone \"shared\""),
+            "gives its `anyone` grants the kind \"shared\", which already marks a grant to a role",
+            true,
+        ),
+        ("an empty kind", admitting("anyone \"\""), "gives its `anyone` grants an empty kind", true),
+        ("a class listed twice", admitting("anyone \"anyone\" at write, write"), "names \"write\" twice in its `anyone ... at` list", true),
+        ("async", admitting("role \"role\" held held_roles tracked async"), "is `async` with grants to a role or to anyone", true),
+        (
+            "a subject sharing the role function",
+            beside("to_role_or_anyone", "role \"role\" held held_roles"),
+            "names the subject \"to_role_or_anyone\" beside grants to a role or to anyone",
+            true,
+        ),
+        (
+            "a subject sharing the anyone function",
+            beside("to_role_or_anyone", "anyone \"anyone\""),
+            "names the subject \"to_role_or_anyone\" beside grants to a role or to anyone",
+            true,
+        ),
+        ("a subject of that name without the clauses", beside("to_role_or_anyone", ""), "names the subject", false),
+    ]);
+}

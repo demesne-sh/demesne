@@ -57,3 +57,20 @@ fn a_checked_changelog_only_refuses_at_commit() {
     let lacking: Vec<&String> = wanted.iter().filter(|w| !sql.contains(w.as_str())).collect();
     assert!(lacking.is_empty(), "lacks {lacking:#?}:\n{sql}");
 }
+
+#[test]
+fn a_grant_to_anyone_is_logged_with_an_empty_principal() {
+    let anyone = SPEC.replace("principal_id, access) tracked", "principal_id, access) anyone \"anyone\" at write tracked");
+    assert_ne!(anyone, SPEC, "the spec names the tracked grant relation");
+    let written = changelog(&anyone);
+    for wanted in [
+        "VALUES ('doc_acl', NEW.doc_id, NEW.principal_kind, COALESCE(NEW.principal_id, ''), 'grant');",
+        "VALUES ('doc_acl', OLD.doc_id, OLD.principal_kind, COALESCE(OLD.principal_id, ''), 'revoke');",
+        "'principal_id', COALESCE(NEW.principal_id, ''), 'op', 'grant')",
+    ] {
+        assert!(written.contains(wanted), "lacks {wanted:?}:\n{written}");
+    }
+    let checked = changelog(&format!("changelog checked\n{anyone}"));
+    assert!(checked.contains("AND principal_id = (COALESCE(NEW.principal_id, ''))::text AND op = 'grant'"), "{checked}");
+    assert!(!changelog(SPEC).contains("COALESCE(NEW.principal_id"), "a table no relation grants to anyone logs its principal as it is");
+}

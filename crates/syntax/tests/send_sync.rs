@@ -49,6 +49,8 @@ fn every_public_type_is_send_and_sync() {
     send_sync::<demesne_syntax::ViaComposition>();
     send_sync::<demesne_syntax::ViaEdge>();
     send_sync::<demesne_syntax::ViaGrant>();
+    send_sync::<demesne_syntax::GrantRole>();
+    send_sync::<demesne_syntax::GrantAnyone>();
     send_sync::<demesne_syntax::ViaGroup>();
     send_sync::<demesne_syntax::ViaMemberIn>();
     send_sync::<demesne_syntax::ViaObject>();

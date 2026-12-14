@@ -1,7 +1,7 @@
 use crate::SpecExt;
 use crate::analysis::{
-    ORDERED_TABLE_OPS, Rels, contains, go_type_name, grant_relation, grant_selector, is_perm_key_lit, mapped_perm, object_grant_edge, object_uses_store_manage,
-    op_to_cmd,
+    GRANT_TO_ROLE_OR_ANYONE, ORDERED_TABLE_OPS, Rels, contains, go_type_name, grant_relation, grant_selector, is_perm_key_lit, mapped_perm, object_grant_edge,
+    object_uses_store_manage, op_to_cmd,
 };
 use crate::closure;
 use crate::conditional::{declared_columns, is_row_leaf};
@@ -617,6 +617,7 @@ fn check_object_relations<'a>(s: &Spec, o: &'a Object) -> (Rels<'a>, Vec<Finding
         }
         if let Repr::Grant(g) = &r.repr {
             errs.extend(check_grant_admits(o, r, g));
+            errs.extend(check_grant_principals(o, r, g));
         }
         errs.extend(check_transient_relation(s, o, r));
     }
@@ -644,6 +645,47 @@ fn check_grant_admits(o: &Object, r: &Relation, g: &ViaGrant) -> Vec<Finding> {
                 )));
             }
         }
+    }
+    errs
+}
+
+fn check_grant_principals(o: &Object, r: &Relation, g: &ViaGrant) -> Vec<Finding> {
+    let at = |msg: String| Finding::at(r.pos.line, format!("object {} relation {} {msg}", quote(&o.name), quote(&r.name)));
+    let mut errs = Vec::new();
+    let mut kinds: Vec<(&str, &str)> = r.types.iter().map(|t| (t.as_str(), "names a subject")).collect();
+    kinds.extend(g.group_kind_val.as_deref().map(|k| (k, "marks a grant to a group")));
+    let clauses = [
+        ("role", g.role.as_ref().map(|role| role.kind.as_str()), "marks a grant to a role"),
+        ("anyone", g.anyone.as_ref().map(|anyone| anyone.kind.as_str()), "marks a grant to anyone"),
+    ];
+    for (clause, kind, marks) in clauses {
+        let Some(kind) = kind else { continue };
+        if kind.is_empty() {
+            errs.push(at(format!("gives its `{clause}` grants an empty kind — name the value of {} that marks them", quote(&g.kind_col))));
+        } else if let Some((_, what)) = kinds.iter().find(|(taken, _)| *taken == kind) {
+            errs.push(at(format!(
+                "gives its `{clause}` grants the kind {}, which already {what} — each kind of grant needs its own value of {}",
+                quote(kind),
+                quote(&g.kind_col)
+            )));
+        }
+        kinds.push((kind, marks));
+    }
+    if let Some(anyone) = &g.anyone {
+        for (i, class) in anyone.at.iter().enumerate() {
+            if anyone.at[..i].contains(class) {
+                errs.push(at(format!("names {} twice in its `anyone ... at` list", quote(class))));
+            }
+        }
+    }
+    if (g.role.is_some() || g.anyone.is_some()) && r.types.iter().skip(1).any(|t| t == GRANT_TO_ROLE_OR_ANYONE) {
+        errs.push(at(format!(
+            "names the subject {} beside grants to a role or to anyone — their functions would share a name; rename the subject",
+            quote(GRANT_TO_ROLE_OR_ANYONE)
+        )));
+    }
+    if g.is_async && (g.role.is_some() || g.anyone.is_some()) {
+        errs.push(at("is `async` with grants to a role or to anyone — the async index answers one principal's rows, and these grants name none".into()));
     }
     errs
 }
