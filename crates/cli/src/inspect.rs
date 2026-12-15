@@ -46,7 +46,10 @@ fn representation(repr: &Repr) -> String {
         Repr::Composition(r) => format!("composition {} ({} → {})", r.table, r.child_col, r.parent_col),
         Repr::Closure(r) => format!("closure {} on {}", r.closure, r.col),
         Repr::Group(r) => format!("group {} through {}", r.closure, r.edge),
-        Repr::Object(r) => format!("object {}.{} on {}", r.object, r.verb, r.col),
+        Repr::Object(r) => match &r.admits {
+            Some(op) => format!("object {} admits {op} on {}", r.object, r.col),
+            None => format!("object {}.{} on {}", r.object, r.verb, r.col),
+        },
         Repr::MemberIn(r) => format!("memberin {}", r.level),
         Repr::Grant(r) => format!("grant {}", r.table),
         Repr::Conditions(r) => format!("conditions {}", r.table),
@@ -104,6 +107,7 @@ fn relation_details(repr: &Repr) -> Value {
         Repr::Object(r) => vec![
             ("Object", r.object.clone()),
             ("Permission", r.verb.clone()),
+            ("Admits", r.admits.clone().unwrap_or_default()),
             ("Row column", r.col.clone()),
             ("Operation", r.op.clone().unwrap_or_default()),
             ("Pinned", r.pinned.to_string()),
@@ -186,7 +190,15 @@ fn inspected_object(files: &SpecFiles, o: &Object, policies: &[Policy]) -> Resul
             Value::Array(
                 o.admits
                     .iter()
-                    .map(|a| Ok(object([("operations", Value::strings(&a.ops)), ("expression", expression(&a.tree, 0)?), ("source", position(files, a.pos))])))
+                    .map(|a| {
+                        let level = a.at.as_deref().map(|level| ("level", Value::str(level)));
+                        Ok(object(
+                            [("operations", Value::strings(&a.ops))]
+                                .into_iter()
+                                .chain(level)
+                                .chain([("expression", expression(&a.tree, 0)?), ("source", position(files, a.pos))]),
+                        ))
+                    })
                     .collect::<Result<Vec<_>, String>>()?,
             ),
         ),

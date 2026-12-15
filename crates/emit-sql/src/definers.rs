@@ -1107,7 +1107,7 @@ impl Sql<'_> {
             if cov {
                 return (true, String::new());
             }
-            return (false, format!("relation {} borrows {}->{}, not soundly enumerable ({})", quote(ident), vo.object, vo.verb, reason));
+            return (false, format!("relation {} borrows {}, not soundly enumerable ({})", quote(ident), vo.borrowed(), reason));
         }
         if !accessor_repr_covered(&r.repr) {
             return (false, format!("relation {} ({}) has no accessor branch yet (reverse builder is WS1)", quote(ident), go_type_name(&r.repr)));
@@ -1120,6 +1120,17 @@ impl Sql<'_> {
             return (false, format!("borrowed object {} not found", quote(&vo.object)));
         };
         let read_verb = object_select_perm(other).map_or("", |p| p.verb.as_str());
+        if vo.admits.is_some() {
+            return (
+                false,
+                format!(
+                    "an admission takes in {}'s admit arms and its requires, which name no readers to list; a listed permission borrows {}->{}",
+                    quote(&vo.object),
+                    vo.object,
+                    if read_verb.is_empty() { "<its select verb>" } else { read_verb }
+                ),
+            );
+        }
         if read_verb.is_empty() || vo.verb != read_verb {
             return (false, format!("only a read borrow is reversible ({} is not {}'s select verb)", quote(&vo.verb), quote(&vo.object)));
         }
@@ -1356,7 +1367,11 @@ impl Sql<'_> {
             let sig = render(&params, self.s.id_type());
             let key = format!("{}.{} = p_{}_id", other.table, other.pk(), vo.object);
             let strict = binds_every(&sig, &[std::slice::from_ref(&key)]);
-            if let Some(body) = self.dispatched_borrow(&call, other, &vo.verb, vo.op.as_deref(), &key, virt)? {
+            if let Some(op) = &vo.admits {
+                let pred = call.object_admission_for(other, op, virt)?;
+                let body = call.call_body(&grant_edge_exists(&other.table, &[key, format!("({pred})")]), None);
+                defs.fns.push(GenFn { name, params, body, strict, ..Default::default() });
+            } else if let Some(body) = self.dispatched_borrow(&call, other, &vo.verb, vo.op.as_deref(), &key, virt)? {
                 defs.fns.push(GenFn { name, params, body, strict, language: Language::Plpgsql, raw_body: true, ..Default::default() });
             } else {
                 let pred = call.object_verb_predicate_for(other, &vo.verb, vo.op.as_deref().unwrap_or(""), virt)?;
@@ -1769,7 +1784,7 @@ impl Sql<'_> {
             Repr::Object(vo) => {
                 let (ok, reason) = self.via_object_covered(vo, &mut HashSet::new());
                 if !ok {
-                    return Err(format!("relation {} borrows {}->{}, not soundly enumerable ({})", quote(name), vo.object, vo.verb, reason));
+                    return Err(format!("relation {} borrows {}, not soundly enumerable ({})", quote(name), vo.borrowed(), reason));
                 }
                 let Some(other) = self.s.object_by_name(&vo.object) else {
                     return Err(format!("relation {} borrows unknown object {}", quote(name), quote(&vo.object)));

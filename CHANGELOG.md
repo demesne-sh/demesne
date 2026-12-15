@@ -12,6 +12,39 @@ that lacks the claim, and `validate` refuses it there as it refuses `@row`. The
 accessor listing leaves it out of a conditional row, as it leaves out a negated
 claim, so the row may name more callers than the policy admits, never fewer.
 
+### An admit arm that binds its own level
+
+`admit <ops> at <level> = <expression>` is an arm whose terms bind the object's
+innermost level themselves. It compiles to the object's containment without the
+conjunct for `<level>` (that level's injected reaches go with it), beside the
+arm's terms. Every other level's conjunct stays, and the object's permissions,
+its other arms and its `require` keep every one. `validate` refuses the arm
+unless `<level>` is the innermost of the object's scope, a level above it stays,
+the object isn't the level's own entity, and every branch of the expression, in
+disjunctive normal form, carries an unpinned borrow, outside any `not`, from the
+level's own object on the object's column for that level. `inspect` lists the
+arm's `level`.
+
+`Admit` gains `at: Option<String>`.
+
+### A borrow of an object's admission
+
+`via object <object> admits <op> on <column>` asks whether the other table's
+policies for `<op>` admit the row the column names: the permission that maps
+`<op>`, the object's arms for `<op>`, and that permission's `require`, as its
+point checks and exports answer. `via object <object>-><verb>` still lends the
+permission alone, and compiles as before. The borrow calls a `STRICT` definer,
+`<object>_admission_for_<op>`, and is never read through the other table's rows.
+`validate` refuses it `pinned` or with `for`, for an operation no `@rls`
+permission of the object maps, and in a select permission the accessor listing
+enumerates, since the arms and the `require` name no readers. The write proof
+holds that an admission for `update` or `delete` implies the admission for
+`select` where the borrowed write isn't `blind`. An arm `at <level>` may be
+bound by such a borrow. `inspect` lists the operation as `Admits`.
+
+`ViaObject` gains `admits: Option<String>`, and `borrowed()`, which renders what
+a relation borrows; its `verb` is empty for an admission.
+
 ## v12.0.1
 
 A grant to a role reads the caller's held-roles claim in a scalar subquery of

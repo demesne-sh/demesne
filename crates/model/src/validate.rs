@@ -11,7 +11,7 @@ use crate::topology;
 use crate::vocab::to_runtime;
 use demesne_gocompat::{fmt_slice, quote};
 use demesne_syntax::{
-    ArgSrc, DeclaredSource, Finding, Grant, GrantUse, Level, Marker, MarkerClosure, Object, Perm, PermNode, PermissionExport, PointCheck, ProbeAnswer,
+    Admit, ArgSrc, DeclaredSource, Finding, Grant, GrantUse, Level, Marker, MarkerClosure, Object, Perm, PermNode, PermissionExport, PointCheck, ProbeAnswer,
     Relation, Repr, Require, Spec, Subject, Term, TrackOwner, ViaClosure, ViaComposition, ViaGrant, ViaMemberIn, ViaObject, Vocabulary,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -599,7 +599,10 @@ fn check_object_relations<'a>(s: &Spec, o: &'a Object) -> (Rels<'a>, Vec<Finding
                 ),
             )),
             Repr::Closure(c) => errs.extend(check_closure_relation(s, o, r, c)),
-            Repr::Object(vo) => errs.extend(validate_borrow_operation(s, r, vo)),
+            Repr::Object(vo) => {
+                errs.extend(validate_borrow_operation(s, r, vo));
+                errs.extend(validate_admission_borrow(s, r, vo));
+            }
             Repr::Role => errs.extend(check_via_role(s, o, r)),
             _ => {}
         }
@@ -1676,8 +1679,43 @@ fn validate_admits(s: &Spec, o: &Object, rels: &Rels) -> Vec<Finding> {
         let pm = a.perm("");
         errs.extend(check_perm_polarity(o, &pm));
         errs.extend(check_perm_terms(s, o, &pm, rels));
+        if let Some(level) = &a.at {
+            errs.extend(check_admit_level(s, o, a, level, rels));
+        }
     }
     errs
+}
+
+fn check_admit_level(s: &Spec, o: &Object, a: &Admit, level: &str, rels: &Rels) -> Option<Finding> {
+    let refuse = |what: String| Some(Finding::at(a.pos.line, format!("object {} admit {} at {}: {what}", quote(&o.name), a.ops.join(", "), quote(level))));
+    if o.scoped.last().map(String::as_str) != Some(level) {
+        return refuse(format!("an arm may name only the innermost level of the object's scope {}, whose containment it drops", fmt_slice(&o.scoped)));
+    }
+    if o.is_level_entity() && o.level() == level {
+        return refuse("the object is the level's own entity, whose containment holds no column at it".to_string());
+    }
+    if !o.scoped.iter().any(|l| l != level && s.level_by_name(l).is_some_and(|lvl| !lvl.is_virtual)) {
+        return refuse("the object is scoped at no level above it, so the arm would hold the row to no scope at all".to_string());
+    }
+    let Some(entity) = s.objects.iter().find(|x| x.is_level_entity() && x.level() == level) else {
+        return refuse(format!("no object is the level's own entity (`level {level}`), so no borrow can bind it"));
+    };
+    let col = s.scope_col(o, level);
+    let binds = |t: &Term| {
+        t.walk_verb().is_empty()
+            && rels.get(t.ident()).is_some_and(|r| matches!(&r.repr, Repr::Object(vo) if vo.object == entity.name && vo.col == col && !vo.pinned))
+    };
+    unbound_branch(&a.tree, &binds)
+        .and_then(|branch| refuse(format!("the branch `{branch}` binds no {level}: each branch must borrow, unpinned, from {} on {col}", quote(&entity.name))))
+}
+
+fn unbound_branch(n: &PermNode, binds: &dyn Fn(&Term) -> bool) -> Option<String> {
+    match n {
+        PermNode::Leaf(t) => (!binds(t)).then(|| t.display()),
+        PermNode::Not(_) => Some(n.display()),
+        PermNode::Or(kids) => kids.iter().find_map(|k| unbound_branch(k, binds)),
+        PermNode::And(kids) => kids.iter().map(|k| unbound_branch(k, binds)).collect::<Option<Vec<String>>>().map(|parts| parts.join(" and ")),
+    }
 }
 
 fn check_field_access(o: &Object) -> Vec<Finding> {
@@ -2096,6 +2134,25 @@ fn validate_borrow_operation(s: &Spec, r: &Relation, vo: &ViaObject) -> Vec<Find
                 ),
             )];
         }
+    }
+    Vec::new()
+}
+
+fn validate_admission_borrow(s: &Spec, r: &Relation, vo: &ViaObject) -> Vec<Finding> {
+    let Some(op) = &vo.admits else { return Vec::new() };
+    let refuse = |why: String| vec![Finding::at(r.pos.line, format!("relation {} borrows {}: {why}", quote(&r.name), vo.borrowed()))];
+    if op_to_cmd(op).is_empty() {
+        return refuse(format!("{} is not an operation; name select, insert, update or delete", quote(op)));
+    }
+    if vo.pinned {
+        return refuse("an admission is asked of the row the column names, so it cannot be `pinned` to a claim".to_string());
+    }
+    if vo.op.is_some() {
+        return refuse("`for` picks the operation of a predicate-only permission, and `admits` names its operation itself".to_string());
+    }
+    let Some(other) = s.object_by_name(&vo.object) else { return Vec::new() };
+    if !other.perms.iter().any(|pm| pm.has_layer("rls") && !pm.predicate_only && pm.maps() == op) {
+        return refuse(format!("no @rls permission of {} maps {op}, so it has no policy to ask", quote(&vo.object)));
     }
     Vec::new()
 }

@@ -816,19 +816,34 @@ pub struct ViaGroup {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ViaObject {
     pub object: String,
+    /// The borrowed permission's verb, empty where the borrow asks the object's admission instead.
     pub verb: String,
     pub col: String,
     pub op: Option<String>,
     /// `pinned`: the object's containment holds `col` equal to the caller's claim, so the borrow is asked once, at the claim.
     pub pinned: bool,
+    /// `admits <op>`: the borrow asks whether the object's policies for the operation admit the row, its admit arms and its `require` included.
+    pub admits: Option<String>,
 }
 
 impl ViaObject {
     #[must_use]
     pub fn function_name(&self) -> String {
+        if let Some(op) = &self.admits {
+            return format!("{}_admission_for_{op}", self.object);
+        }
         match &self.op {
             Some(op) => format!("{}_can_{}_for_{}", self.object, self.verb, op),
             None => format!("{}_can_{}", self.object, self.verb),
+        }
+    }
+
+    /// Renders what the relation borrows as a spec writes it: `<object>-><verb>`, or `<object> admits <op>`.
+    #[must_use]
+    pub fn borrowed(&self) -> String {
+        match &self.admits {
+            Some(op) => format!("{} admits {op}", self.object),
+            None => format!("{}->{}", self.object, self.verb),
         }
     }
 }
@@ -1647,6 +1662,8 @@ impl Term {
 pub struct Admit {
     pub ops: Vec<String>,
     pub tree: PermNode,
+    /// `at <level>`: the level the arm's own terms bind, whose containment the arm drops.
+    pub at: Option<String>,
     pub pos: Pos,
 }
 
@@ -1725,7 +1742,7 @@ impl Projection {
     /// Returns the projection's expression as the select arm it is compiled as.
     #[must_use]
     pub fn admit(&self) -> Admit {
-        Admit { ops: vec!["select".to_string()], tree: self.tree.clone(), pos: self.pos }
+        Admit { ops: vec!["select".to_string()], tree: self.tree.clone(), at: None, pos: self.pos }
     }
 }
 

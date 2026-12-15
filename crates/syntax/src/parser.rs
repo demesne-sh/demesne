@@ -1103,11 +1103,15 @@ impl Parser {
 
     fn parse_repr_object(&mut self) -> PResult<Repr> {
         let object = self.ident()?;
-        self.expect(Tok::Arrow)?;
-        let verb = self.ident()?;
+        let (verb, admits) = if self.accept_kw("admits") {
+            (String::new(), Some(self.ident()?))
+        } else {
+            self.expect(Tok::Arrow)?;
+            (self.ident()?, None)
+        };
         self.expect_kw("on")?;
         let col = self.ident()?;
-        let mut v = ViaObject { object, verb, col, op: None, pinned: false };
+        let mut v = ViaObject { object, verb, col, op: None, pinned: false, admits };
         if self.accept_kw("for") {
             v.op = Some(self.ident()?);
         }
@@ -1908,9 +1912,10 @@ impl Parser {
         let pos = self.pos();
         self.advance();
         let ops = self.ident_list()?;
+        let at = if self.accept_kw("at") { Some(self.ident()?) } else { None };
         self.expect(Tok::Eq)?;
         let tree = self.parse_perm_union()?;
-        o.admits.push(Admit { ops, tree, pos });
+        o.admits.push(Admit { ops, tree, at, pos });
         Ok(())
     }
 
