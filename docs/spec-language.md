@@ -111,8 +111,8 @@ A row whose kind is `role` admits each caller whose `held_roles` claim, a JSON
 array, lists the row's principal. A row whose kind is `anyone` and whose
 principal is null admits every caller, at the classes `at` lists, or at every
 class when it lists none. Together they compile to one more definer beside the
-subject's, `<table>_grants_to_role_or_anyone`, which reads the claim itself, so
-no caller can ask about roles it doesn't hold. Every grant term calls it once,
+subject's, `<table>_grants_to_role_or_anyone`, which reads the claim itself,
+once per statement, so no caller can ask about roles it doesn't hold. Every grant term calls it once,
 at its class, where either can admit there.
 
 Leaving `read` out of `at` keeps a read a column check: here the application

@@ -65,7 +65,8 @@ fn policy<'s>(sql: &'s str, cmd: &str) -> &'s str {
 
 const BOTH: &str = " role \"role\" held held_roles anyone \"anyone\" at write read admits write";
 
-const HELD: &str = "ARRAY(SELECT e FROM jsonb_array_elements_text((NULLIF(current_setting('request.jwt.claims', true), '')::json -> 'held_roles')::jsonb) e)";
+const HELD: &str =
+    "ARRAY(SELECT e FROM jsonb_array_elements_text((SELECT (NULLIF(current_setting('request.jwt.claims', true), '')::json -> 'held_roles')::jsonb)) e)";
 
 #[test]
 fn a_grant_to_a_role_or_to_anyone_is_judged_by_one_definer() {
@@ -111,4 +112,33 @@ fn each_grant_term_calls_the_definer_at_its_class_where_it_can_admit() {
 fn a_grant_relation_without_the_clauses_emits_no_role_or_anyone_definer() {
     let plain = sql(" read admits write");
     assert!(!plain.contains("_to_role_or_anyone"), "{plain}");
+}
+
+#[test]
+fn the_held_claim_is_read_in_a_scalar_subquery_of_its_own_once_per_statement() {
+    let role = sql(" role \"role\" held held_roles");
+    let to_role = definer(&role, "doc_acl_grants_doc_to_role_or_anyone");
+    assert_eq!(to_role.matches("current_setting(").count(), 1, "{to_role}");
+    let read = to_role.find("current_setting(").unwrap_or_else(|| panic!("no claim read in:\n{to_role}"));
+    let open = to_role[..read].rfind("(SELECT ").unwrap_or_else(|| panic!("the claim is read outside a subquery:\n{to_role}"));
+    let mut depth = 0;
+    let close = to_role[open..]
+        .char_indices()
+        .find_map(|(i, c)| {
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(open + i);
+                    }
+                }
+                _ => {}
+            }
+            None
+        })
+        .unwrap_or_else(|| panic!("the claim's subquery never closes:\n{to_role}"));
+    let subquery = &to_role[open..=close];
+    assert!(!subquery.contains(" FROM "), "the claim's subquery reads more than the setting: {subquery}");
+    assert!(to_role[..open].ends_with('('), "the claim's subquery sits under ARRAY, EXISTS or IN, where it is read once a row: {to_role}");
 }

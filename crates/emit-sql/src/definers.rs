@@ -1013,7 +1013,7 @@ impl Sql<'_> {
     fn held_set(&self, key: &str) -> String {
         let (setting, cast) = self.claims_setting();
         format!(
-            "ARRAY(SELECT e{} FROM jsonb_array_elements_text((NULLIF(current_setting({}, true), '')::{cast} -> {})::jsonb) e)",
+            "ARRAY(SELECT e{} FROM jsonb_array_elements_text((SELECT (NULLIF(current_setting({}, true), '')::{cast} -> {})::jsonb)) e)",
             self.s.id_cast(),
             quote_literal(setting),
             quote_literal(key)
