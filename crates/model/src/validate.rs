@@ -1754,12 +1754,16 @@ fn check_admit_level(s: &Spec, o: &Object, a: &Admit, level: &str, rels: &Rels) 
     if let Some(branch) = unbound_branch(&a.tree, &|t: &Term| binding(t).is_some()) {
         return refuse(format!("the branch `{branch}` binds no {level}: each branch must borrow, unpinned, from {} on {col}", quote(&entity.name)));
     }
+    let bound = bound_level(s, entity, level);
     a.tree.leaves().into_iter().filter_map(|t| binding(t).map(|vo| (t, vo))).find_map(|(t, vo)| {
-        borrowed_nameless(s, vo, 0).and_then(|branch| {
+        borrowed_nameless(s, vo, 0, bound.as_ref()).and_then(|branch| {
+            let claim = bound.as_ref().map_or_else(|| format!("{level}_id"), |b| b.claim.clone());
             refuse(format!(
-                "the borrow `{}` asks {}, whose branch `{branch}` names nobody, so it holds at every {level} the request's other claims reach: a borrow binds the level only where every branch of what it asks names the caller, through a relation to a principal, a grant, @holds or @self, within {MAX_BORROW_DEPTH} borrows",
+                "the borrow `{}` asks {}, whose branch `{branch}` names nobody, so it holds at every {level} the request's other claims reach: a borrow binds the level only where every branch of what it asks names the caller, through a relation to a principal, a grant, @holds or @self, or through a closure from the caller's own claim {} on {}'s key or the parent edge its closure walks down, beside @within for every level above {level}, within {MAX_BORROW_DEPTH} borrows",
                 t.display(),
-                vo.borrowed()
+                vo.borrowed(),
+                quote(&claim),
+                quote(&entity.name)
             ))
         })
     })
@@ -1767,7 +1771,49 @@ fn check_admit_level(s: &Spec, o: &Object, a: &Admit, level: &str, rels: &Rels) 
 
 const MAX_BORROW_DEPTH: usize = 16;
 
-fn borrowed_nameless(s: &Spec, vo: &ViaObject, depth: usize) -> Option<String> {
+struct BoundLevel<'a> {
+    claim: String,
+    entity: &'a Object,
+    above: Vec<&'a str>,
+}
+
+impl BoundLevel<'_> {
+    fn bound_by(&self, s: &Spec, c: &ViaClosure, held: &[&str]) -> bool {
+        if c.from_column.is_some() || c.claim.as_deref() != Some(self.claim.as_str()) || !self.above.iter().all(|l| held.contains(l)) {
+            return false;
+        }
+        let Some(edge) = closure::edge(s, &c.closure) else {
+            return false;
+        };
+        let Some(direction) = edge.relation_direction(c) else {
+            return false;
+        };
+        let key = self.entity.pk();
+        c.col == key
+            || (direction == closure::Direction::Down && edge.base.is_some_and(|b| b.table == self.entity.table && b.id_col == key && b.parent_col == c.col))
+    }
+}
+
+fn bound_level<'a>(s: &'a Spec, entity: &'a Object, level: &str) -> Option<BoundLevel<'a>> {
+    let lvl = s.level_by_name(level)?;
+    let mut seen = vec![lvl.name.as_str()];
+    let mut todo: Vec<&str> = lvl.parents.iter().map(String::as_str).collect();
+    let mut above = Vec::new();
+    while let Some(name) = todo.pop() {
+        if seen.contains(&name) {
+            continue;
+        }
+        seen.push(name);
+        let parent = s.level_by_name(name)?;
+        if !parent.is_virtual {
+            above.push(parent.name.as_str());
+        }
+        todo.extend(parent.parents.iter().map(String::as_str));
+    }
+    Some(BoundLevel { claim: lvl.claim_key(), entity, above })
+}
+
+fn borrowed_nameless(s: &Spec, vo: &ViaObject, depth: usize, bound: Option<&BoundLevel>) -> Option<String> {
     let other = s.objects.iter().find(|x| x.name == vo.object)?;
     if depth >= MAX_BORROW_DEPTH {
         return Some(vo.borrowed());
@@ -1783,10 +1829,11 @@ fn borrowed_nameless(s: &Spec, vo: &ViaObject, depth: usize) -> Option<String> {
             .chain(other.admits.iter().filter(|a| a.ops.contains(op)).map(|a| &a.tree))
             .collect(),
     };
-    asked.into_iter().find_map(|tree| unbound_branch(tree, &|t: &Term| names_the_caller(s, &theirs, t, depth)))
+    let bound = bound.filter(|b| b.entity.name == other.name);
+    asked.into_iter().find_map(|tree| unbound_branch_held(tree, &[], &|t: &Term, held: &[&str]| names_the_caller(s, &theirs, t, held, depth, bound)))
 }
 
-fn names_the_caller(s: &Spec, rels: &Rels, t: &Term, depth: usize) -> bool {
+fn names_the_caller(s: &Spec, rels: &Rels, t: &Term, held: &[&str], depth: usize, bound: Option<&BoundLevel>) -> bool {
     if matches!(t.builtin(), "self" | "holds" | "holds_every") || !t.grant_ref().is_empty() || grant_selector(t.ident(), rels).is_some() {
         return true;
     }
@@ -1794,19 +1841,35 @@ fn names_the_caller(s: &Spec, rels: &Rels, t: &Term, depth: usize) -> bool {
         return false;
     }
     rels.get(t.ident()).is_some_and(|r| match &r.repr {
-        Repr::Closure(c) => c.claim.is_none() && c.from_column.is_none(),
+        Repr::Closure(c) => (c.claim.is_none() && c.from_column.is_none()) || bound.is_some_and(|b| b.bound_by(s, c, held)),
         Repr::Conditions(_) => false,
-        Repr::Object(vo) => borrowed_nameless(s, vo, depth + 1).is_none(),
+        Repr::Object(vo) => borrowed_nameless(s, vo, depth + 1, None).is_none(),
         Repr::Column(_) | Repr::Edge(_) | Repr::Role | Repr::Composition(_) | Repr::Group(_) | Repr::MemberIn(_) | Repr::Grant(_) => true,
     })
 }
 
 fn unbound_branch(n: &PermNode, binds: &dyn Fn(&Term) -> bool) -> Option<String> {
+    unbound_branch_held(n, &[], &|t: &Term, _: &[&str]| binds(t))
+}
+
+fn unbound_branch_held(n: &PermNode, held: &[&str], binds: &dyn Fn(&Term, &[&str]) -> bool) -> Option<String> {
     match n {
-        PermNode::Leaf(t) => (!binds(t)).then(|| t.display()),
+        PermNode::Leaf(t) => (!binds(t, held)).then(|| t.display()),
         PermNode::Not(_) => Some(n.display()),
-        PermNode::Or(kids) => kids.iter().find_map(|k| unbound_branch(k, binds)),
-        PermNode::And(kids) => kids.iter().map(|k| unbound_branch(k, binds)).collect::<Option<Vec<String>>>().map(|parts| parts.join(" and ")),
+        PermNode::Or(kids) => kids.iter().find_map(|k| unbound_branch_held(k, held, binds)),
+        PermNode::And(kids) => {
+            let mut inner = held.to_vec();
+            inner.extend(kids.iter().flat_map(held_levels));
+            kids.iter().map(|k| unbound_branch_held(k, &inner, binds)).collect::<Option<Vec<String>>>().map(|parts| parts.join(" and "))
+        }
+    }
+}
+
+fn held_levels(n: &PermNode) -> Vec<&str> {
+    match n {
+        PermNode::Leaf(t) if t.builtin() == "within" && !t.within_nullable() && !t.within_exact() => vec![t.within_level()],
+        PermNode::And(kids) => kids.iter().flat_map(held_levels).collect(),
+        PermNode::Leaf(_) | PermNode::Or(_) | PermNode::Not(_) => Vec::new(),
     }
 }
 

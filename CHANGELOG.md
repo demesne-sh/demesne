@@ -1,5 +1,23 @@
 # Changelog
 
+## v13.1.0
+
+### A closure from the caller's own claim binds the level
+
+An `admit <ops> at <level>` arm's borrow names the caller through a closure from
+a claim where the claim is the caller's own at `<level>`, which containment
+already trusts. The closure's relation must read the level's own object on its
+key, or on the parent edge its closure is kept from, walking down. Its branch
+must also hold the row with a plain `@within` at every level above `<level>`.
+A row at or beneath the caller's node, or one whose parent is, sits beneath the
+caller and never beside it, so the branch binds the level. `missing allow` and
+`missing deny` are both accepted: a caller with no claim at the level stands
+above it, held by the `@within`. A closure from any other claim still names
+nobody, as does one on any other column, one that reads the parent edge upward,
+one whose branch's `@within` is missing, `nullable` or inside a union, and one
+reached through a further borrow. `validate` accepts more specs than 13.0.0 did
+and refuses none it accepted, and every spec emits what it did.
+
 ## v13.0.0
 
 ### An absent claim narrows a permission or an arm
