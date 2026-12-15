@@ -57,8 +57,11 @@ fn the_lookup_answers_only_for_pairs_in_the_callers_own_part_of_the_closure() {
         "the pair must lie in the caller's space, and a strict lookup leaves a node out of its own subtree"
     );
     assert!(lookup.strict);
-    let reach = definer(&defs, "lineage_reachable");
-    assert!(reach.body.contains("(false OR false)"), "a relation between two columns names no caller to the per-caller lookup: {}", reach.body);
+    assert_eq!(
+        defs.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(),
+        ["lineage_descends"],
+        "a relation between two columns names no caller, so no per-caller lookup over the closure is emitted"
+    );
 }
 
 #[test]

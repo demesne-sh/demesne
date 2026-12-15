@@ -20,8 +20,9 @@ object note {
   table notes
   scoped estate > space
   relation writer: member via object space->edit on space_id
+  relation author: member via author_id
   permission view = @self(author_id) @rls maps select
-  permission add  = @self(author_id) @rls maps insert
+  permission add  = author @rls maps insert
   permission edit = @self(author_id) @rls maps update
   admit select, insert, update at space = writer
   admit insert = @kind(\"robot\")
