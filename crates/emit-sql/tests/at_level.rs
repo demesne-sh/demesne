@@ -218,7 +218,7 @@ fn chain(links: usize, last: &str) -> String {
         "  relation owner: member via owner_id\n",
         "  relation owner: member via owner_id\n  relation next: member via object link1->see on next_id\n",
     );
-    let objects: String = (1..=links)
+    let objects: Vec<String> = (1..=links)
         .map(|i| {
             let body = if i == links {
                 format!("  relation owner: member via owner_id\n  permission see = {last} @rls predicate")
@@ -228,7 +228,7 @@ fn chain(links: usize, last: &str) -> String {
             format!("object link{i} {{\n  table link{i}s\n  scoped estate\n{body}\n}}\n")
         })
         .collect();
-    head + &objects
+    head + &objects.concat()
 }
 
 #[test]
