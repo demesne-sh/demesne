@@ -124,3 +124,115 @@ object note {
     let headless = spec("  admit insert at space = writer").replace("  level space\n", "");
     assert!(refusal(&headless).contains("no object is the level's own entity"), "{}", refusal(&headless));
 }
+
+const NAMES_NOBODY: &str = "names nobody";
+
+fn with_space(space_extra: &str, relation: &str, arm: &str) -> String {
+    spec(&format!("  {arm}"))
+        .replace("  permission edit = owner @rls maps update\n}", &format!("  permission edit = owner @rls maps update\n{space_extra}\n}}"))
+        .replace("  relation pinned_writer:", &format!("  relation {relation}\n  relation pinned_writer:"))
+}
+
+fn validation(src: &str) -> String {
+    let s = demesne_syntax::parse(src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    validate(&s).err().map(|e| e.to_string()).unwrap_or_default()
+}
+
+const SEER: &str = "seer: member via object space->seen on space_id";
+const SPACE_ADMITS: &str = "space_admits: member via object space admits update on space_id";
+
+#[test]
+fn a_borrow_binds_the_level_only_where_what_it_asks_names_the_caller() {
+    let refused = [
+        (
+            "a borrowed verb that tests only claims",
+            with_space("  permission seen = @kind(\"robot\") @rls predicate", SEER, "admit insert at space = seer"),
+            "the borrow `seer` asks space->seen, whose branch `@kind(\"robot\")` names nobody",
+        ),
+        (
+            "an arm for the operation that names nobody",
+            with_space("  admit select, update = @kind(\"robot\")", SPACE_ADMITS, "admit insert at space = space_admits"),
+            "the borrow `space_admits` asks space admits update, whose branch `@kind(\"robot\")` names nobody",
+        ),
+        (
+            "the permission mapping the operation, naming nobody",
+            with_space("", SPACE_ADMITS, "admit insert at space = space_admits")
+                .replace("permission edit = owner @rls maps update", "permission edit = @scoped @rls maps update"),
+            "the borrow `space_admits` asks space admits update, whose branch `@scoped` names nobody",
+        ),
+        (
+            "a closure from a claim",
+            with_space(
+                "  relation inside: member via closure lineage(anc, des) on id from claim space_id missing deny\n  permission seen = inside @rls predicate",
+                SEER,
+                "admit insert at space = seer",
+            ),
+            "the borrow `seer` asks space->seen, whose branch `inside` names nobody",
+        ),
+    ];
+    for (what, src, want) in refused {
+        let err = validation(&src);
+        assert!(err.contains(want), "{what}: {err}");
+    }
+    let admitted = [
+        (
+            "an arm that names the caller",
+            with_space("  admit select, update = @kind(\"robot\") and owner", SPACE_ADMITS, "admit insert at space = space_admits"),
+        ),
+        ("a verb that names the caller", with_space("  permission seen = @kind(\"robot\") and owner @rls predicate", SEER, "admit insert at space = seer")),
+        (
+            "a verb that names the caller as the row's column",
+            with_space("  permission seen = @self(owner_id) @rls predicate", SEER, "admit insert at space = seer"),
+        ),
+        (
+            "an admission beside a permission for another operation that names nobody",
+            with_space("", SPACE_ADMITS, "admit insert at space = space_admits")
+                .replace("permission view = owner @rls maps select", "permission view = @scoped @rls maps select"),
+        ),
+    ];
+    for (what, src) in admitted {
+        let err = validation(&src);
+        assert!(!err.contains(NAMES_NOBODY), "{what}: {err}");
+    }
+}
+
+#[test]
+fn a_borrow_must_come_from_the_levels_own_object_on_its_column_and_name_no_verb() {
+    let room = "object room {\n  table rooms\n  scoped estate > space\n  relation owner: member via owner_id\n  permission edit = owner @rls maps update\n}\n";
+    let other_object = format!("{}{room}", with_space("", "room_writer: member via object room->edit on space_id", "admit insert at space = room_writer"));
+    let walked = spec("  admit insert at space = writer->edit");
+    for (what, src, want) in [
+        ("a borrow from another object", other_object, "the branch `room_writer` binds no space"),
+        ("a verb walked through the borrow", walked, "the branch `writer->edit` binds no space"),
+    ] {
+        let err = validation(&src);
+        assert!(err.contains(want), "{what}: {err}");
+    }
+}
+
+fn chain(links: usize, last: &str) -> String {
+    let mut src = with_space("  permission seen = next @rls predicate", SEER, "admit insert at space = seer").replace(
+        "  relation owner: member via owner_id\n",
+        "  relation owner: member via owner_id\n  relation next: member via object link1->see on next_id\n",
+    );
+    for i in 1..=links {
+        let body = if i == links {
+            format!("  relation owner: member via owner_id\n  permission see = {last} @rls predicate")
+        } else {
+            format!("  relation next: member via object link{}->see on next_id\n  permission see = next @rls predicate", i + 1)
+        };
+        src.push_str(&format!("object link{i} {{\n  table link{i}s\n  scoped estate\n{body}\n}}\n"));
+    }
+    src
+}
+
+#[test]
+fn a_chain_of_borrows_is_followed_to_what_it_names_within_sixteen_borrows() {
+    let nameless = "the borrow `seer` asks space->seen, whose branch `next` names nobody";
+    let named = chain(15, "owner");
+    assert!(!validation(&named).contains(NAMES_NOBODY), "the last link names the caller: {}", validation(&named));
+    for (what, src) in [("a last link naming nobody", chain(1, "@kind(\"robot\")")), ("a chain deeper than the limit", chain(16, "owner"))] {
+        let err = validation(&src);
+        assert!(err.contains(nameless), "{what}: {err}");
+    }
+}

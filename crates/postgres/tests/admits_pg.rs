@@ -410,9 +410,17 @@ fn absent_claim_failures(db: &mut Client) -> Vec<String> {
     let bare = read(r#"{"kind":"robot","tenant_id":"t1","project_id":"p1"}"#);
     let carrying = read(r#"{"kind":"robot","tenant_id":"t1","project_id":"p1","tier":"gold"}"#);
     let other = read(r#"{"kind":"courier","tenant_id":"t1","project_id":"p1"}"#);
+    let null = read(r#"{"kind":"robot","tenant_id":"t1","project_id":"p1","tier":null}"#);
+    let empty = read(r#"{"kind":"robot","tenant_id":"t1","project_id":"p1","tier":""}"#);
     let mut failures = Vec::new();
     if bare != BTreeSet::from(["d1".to_string()]) {
         failures.push(format!("absent: a robot carrying no tier reads {bare:?}, not its project's d1 alone"));
+    }
+    if null != bare {
+        failures.push(format!("absent: a robot whose tier is JSON null reads {null:?}, not what a robot carrying none reads, {bare:?}"));
+    }
+    if !empty.is_empty() {
+        failures.push(format!("absent: a robot whose tier is the empty string carries one, and reads {empty:?}"));
     }
     if !carrying.is_empty() {
         failures.push(format!("absent: a robot carrying a tier reads {carrying:?}"));

@@ -96,11 +96,46 @@ fn a_comparison_that_could_admit_alone_or_be_listed_is_refused() {
                 .replace("permission view = @scoped", "permission view = grantee:read and beneath"),
             "relation \"beneath\" compares the row's \"team_id\" with its \"holder_id\" in the closure, which names no principal to enumerate",
         ),
+        (
+            "negated beside a term that grants",
+            spec(LINEAGE, BENEATH, "  permission add = @scoped and not beneath @rls maps insert"),
+            "so `not beneath` would admit there",
+        ),
+        (
+            "negated in a require",
+            spec(LINEAGE, ABOVE, "  permission add = @scoped @rls maps insert\n  require add = @row(state, \"open\") and not above"),
+            "so `not above` would admit there",
+        ),
+        (
+            "negated in an arm",
+            spec(LINEAGE, BENEATH, "  permission add = @scoped @rls maps insert\n  admit insert = @kind(\"robot\") and not beneath"),
+            "so `not beneath` would admit there",
+        ),
     ];
     for (what, src, want) in cases {
         let err = refusal(&src);
         assert!(err.contains(want), "{what}: {err}");
     }
+}
+
+#[test]
+fn a_comparison_inside_a_none_is_negated_and_inside_an_every_is_not() {
+    let negated = "so `not beneath` would admit there";
+    let inside = |quantifier: &str| {
+        let src = spec(
+            LINEAGE,
+            BENEATH,
+            &format!(
+                "  permission add = @scoped and some r in rules_live ({quantifier} s in rule_slots(rule_id) (@slot(kind, \"edge\") and beneath)) @rls maps insert"
+            ),
+        );
+        let s = demesne_syntax::parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        validate(&s).err().map(|e| e.to_string()).unwrap_or_default()
+    };
+    let none = inside("none");
+    assert!(none.contains(negated), "a `none` admits where its brackets are false: {none}");
+    let every = inside("every");
+    assert!(!every.contains(negated), "an `every` refuses where its brackets are false: {every}");
 }
 
 #[test]

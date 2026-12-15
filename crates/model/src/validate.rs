@@ -12,7 +12,7 @@ use crate::vocab::to_runtime;
 use demesne_gocompat::{fmt_slice, quote};
 use demesne_syntax::{
     Admit, ArgSrc, DeclaredSource, Finding, Grant, GrantUse, Level, Marker, MarkerClosure, Object, Perm, PermNode, PermissionExport, PointCheck, ProbeAnswer,
-    Relation, Repr, Require, Spec, Subject, Term, TrackOwner, ViaClosure, ViaComposition, ViaGrant, ViaMemberIn, ViaObject, Vocabulary,
+    Quantifier, Relation, Repr, Require, Spec, Subject, Term, TrackOwner, ViaClosure, ViaComposition, ViaGrant, ViaMemberIn, ViaObject, Vocabulary,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -722,7 +722,13 @@ fn check_closure_relation(s: &Spec, o: &Object, r: &Relation, c: &ViaClosure) ->
         }
     }
     if let Some(other) = &c.from_column {
-        errs.extend(check_closure_between(s, c, other, edge.as_ref()).into_iter().map(at));
+        errs.extend(check_closure_between(s, c, other, edge.as_ref()).into_iter().map(&at));
+        if negates_relation(o, &r.name) {
+            errs.push(at(format!(
+                "it is negated, or inside the brackets of a `none`, and its lookup is false outside the caller's own part of the closure {}, so `not {}` would admit there: write it only positively, in a `require` or beside a term that grants",
+                c.closure, r.name
+            )));
+        }
         return errs;
     }
     let Some(claim) = &c.claim else {
@@ -747,6 +753,20 @@ fn check_closure_relation(s: &Spec, o: &Object, r: &Relation, c: &ViaClosure) ->
         )));
     }
     errs
+}
+
+fn negates_relation(o: &Object, name: &str) -> bool {
+    fn under_not(n: &PermNode, name: &str, negated: bool) -> bool {
+        match n {
+            PermNode::Leaf(t) => {
+                let flips = t.declared_scope().is_some_and(|d| d.quantifier == Quantifier::None);
+                (negated && t.ident() == name) || t.bracketed().is_some_and(|b| under_not(b, name, negated != flips))
+            }
+            PermNode::Not(k) => under_not(k, name, true),
+            PermNode::And(kids) | PermNode::Or(kids) => kids.iter().any(|k| under_not(k, name, negated)),
+        }
+    }
+    o.perms.iter().map(|p| &p.tree).chain(o.requires.iter().map(|r| &r.tree)).chain(o.admits.iter().map(|a| &a.tree)).any(|t| under_not(t, name, false))
 }
 
 fn check_closure_between(s: &Spec, c: &ViaClosure, other: &str, edge: Option<&closure::Edge<'_>>) -> Vec<String> {
@@ -1727,12 +1747,58 @@ fn check_admit_level(s: &Spec, o: &Object, a: &Admit, level: &str, rels: &Rels) 
         return refuse(format!("no object is the level's own entity (`level {level}`), so no borrow can bind it"));
     };
     let col = s.scope_col(o, level);
-    let binds = |t: &Term| {
-        t.walk_verb().is_empty()
-            && rels.get(t.ident()).is_some_and(|r| matches!(&r.repr, Repr::Object(vo) if vo.object == entity.name && vo.col == col && !vo.pinned))
+    let binding = |t: &Term| match rels.get(t.ident()).map(|r| &r.repr) {
+        Some(Repr::Object(vo)) if t.walk_verb().is_empty() && vo.object == entity.name && vo.col == col && !vo.pinned => Some(vo),
+        _ => None,
     };
-    unbound_branch(&a.tree, &binds)
-        .and_then(|branch| refuse(format!("the branch `{branch}` binds no {level}: each branch must borrow, unpinned, from {} on {col}", quote(&entity.name))))
+    if let Some(branch) = unbound_branch(&a.tree, &|t: &Term| binding(t).is_some()) {
+        return refuse(format!("the branch `{branch}` binds no {level}: each branch must borrow, unpinned, from {} on {col}", quote(&entity.name)));
+    }
+    a.tree.leaves().into_iter().filter_map(|t| binding(t).map(|vo| (t, vo))).find_map(|(t, vo)| {
+        borrowed_nameless(s, vo, 0).and_then(|branch| {
+            refuse(format!(
+                "the borrow `{}` asks {}, whose branch `{branch}` names nobody, so it holds at every {level} the request's other claims reach: a borrow binds the level only where every branch of what it asks names the caller, through a relation to a principal, a grant, @holds or @self, within {MAX_BORROW_DEPTH} borrows",
+                t.display(),
+                vo.borrowed()
+            ))
+        })
+    })
+}
+
+const MAX_BORROW_DEPTH: usize = 16;
+
+fn borrowed_nameless(s: &Spec, vo: &ViaObject, depth: usize) -> Option<String> {
+    let other = s.objects.iter().find(|x| x.name == vo.object)?;
+    if depth >= MAX_BORROW_DEPTH {
+        return Some(vo.borrowed());
+    }
+    let theirs = crate::analysis::rels_of(other);
+    let asked: Vec<&PermNode> = match &vo.admits {
+        None => other.perms.iter().filter(|p| p.verb == vo.verb).map(|p| &p.tree).collect(),
+        Some(op) => other
+            .perms
+            .iter()
+            .filter(|p| p.has_layer("rls") && p.maps() == op)
+            .map(|p| &p.tree)
+            .chain(other.admits.iter().filter(|a| a.ops.contains(op)).map(|a| &a.tree))
+            .collect(),
+    };
+    asked.into_iter().find_map(|tree| unbound_branch(tree, &|t: &Term| names_the_caller(s, &theirs, t, depth)))
+}
+
+fn names_the_caller(s: &Spec, rels: &Rels, t: &Term, depth: usize) -> bool {
+    if matches!(t.builtin(), "self" | "holds" | "holds_every") || !t.grant_ref().is_empty() || grant_selector(t.ident(), rels).is_some() {
+        return true;
+    }
+    if !t.walk_verb().is_empty() {
+        return false;
+    }
+    rels.get(t.ident()).is_some_and(|r| match &r.repr {
+        Repr::Closure(c) => c.claim.is_none() && c.from_column.is_none(),
+        Repr::Conditions(_) => false,
+        Repr::Object(vo) => borrowed_nameless(s, vo, depth + 1).is_none(),
+        Repr::Column(_) | Repr::Edge(_) | Repr::Role | Repr::Composition(_) | Repr::Group(_) | Repr::MemberIn(_) | Repr::Grant(_) => true,
+    })
 }
 
 fn unbound_branch(n: &PermNode, binds: &dyn Fn(&Term) -> bool) -> Option<String> {

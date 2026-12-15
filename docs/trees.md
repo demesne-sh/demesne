@@ -176,7 +176,9 @@ object assignment {
 Like `@row`, such a relation tests the row and names nobody, so it only
 narrows: write it in a `require`, or in an `and` beside a term that grants.
 Alone or as a branch of a union it is refused, and an accessor listing cannot
-enumerate it.
+enumerate it. It is refused under `not`, and inside the brackets of a `none`,
+too: its lookup is false for a pair outside the caller's part of the closure,
+so either would admit there.
 
 ## The nearest declaration
 

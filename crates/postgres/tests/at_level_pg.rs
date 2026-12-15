@@ -13,8 +13,10 @@ object space {
   level space
   scoped estate
   relation owner: member via owner_id
+  relation keeper: member via keeper_id
   permission view = owner @rls maps select
   permission edit = owner @rls maps update
+  admit select, update = @kind(\"robot\") and keeper
 }
 object note {
   table notes
@@ -27,6 +29,14 @@ object note {
   admit select, insert, update at space = writer
   admit insert = @kind(\"robot\")
 }
+object memo {
+  table memos
+  scoped estate > space
+  relation space_admits: member via object space admits update on space_id
+  permission view = @self(author_id) @rls maps select
+  permission add  = @self(author_id) @rls maps insert
+  admit insert at space = space_admits
+}
 ";
 
 const ANN_AT_THE_ESTATE: &str = r#"{"sub":"ann","estate_id":"e1"}"#;
@@ -35,6 +45,7 @@ const BOB_AT_THE_ESTATE: &str = r#"{"sub":"bob","estate_id":"e1"}"#;
 const BOB_AT_S3: &str = r#"{"sub":"bob","estate_id":"e1","space_id":"s3"}"#;
 const CAT_AT_S3: &str = r#"{"sub":"cat","estate_id":"e1","space_id":"s3"}"#;
 const ROBOT_AT_S1: &str = r#"{"sub":"r1","kind":"robot","estate_id":"e1","space_id":"s1"}"#;
+const ROBOT_AT_THE_ESTATE: &str = r#"{"sub":"r1","kind":"robot","estate_id":"e1"}"#;
 
 fn install(db: &mut Client) {
     let s = demesne_syntax::parse(&format!("definers schema \"{AUTH}\"\ntables schema \"{ROWS}\"\n{SPEC}")).expect("the spec parses");
@@ -46,7 +57,8 @@ fn install(db: &mut Client) {
         "DROP SCHEMA IF EXISTS {ROWS} CASCADE; DROP SCHEMA IF EXISTS {AUTH} CASCADE; CREATE SCHEMA {ROWS}; CREATE SCHEMA {AUTH};
          DO $$ BEGIN CREATE ROLE {CALLER} NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$;
          SET search_path = {ROWS};
-         CREATE TABLE spaces (id text PRIMARY KEY, estate_id text, owner_id text);
+         CREATE TABLE spaces (id text PRIMARY KEY, estate_id text, owner_id text, keeper_id text);
+         CREATE TABLE memos (id text PRIMARY KEY, estate_id text, space_id text, author_id text);
          CREATE TABLE notes (id text PRIMARY KEY, estate_id text, space_id text, author_id text, body text);
          RESET search_path;"
     ))
@@ -56,7 +68,7 @@ fn install(db: &mut Client) {
     }
     db.batch_execute(&format!(
         "GRANT USAGE ON SCHEMA {ROWS}, {AUTH} TO {CALLER}; GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA {ROWS} TO {CALLER}; SET search_path = {ROWS};
-         INSERT INTO spaces VALUES ('s1', 'e1', 'ann'), ('s2', 'e1', 'ann'), ('s3', 'e1', 'bob'), ('s4', 'e2', 'ann');
+         INSERT INTO spaces VALUES ('s1', 'e1', 'ann', 'r1'), ('s2', 'e1', 'ann', NULL), ('s3', 'e1', 'bob', NULL), ('s4', 'e2', 'ann', 'r1');
          INSERT INTO notes VALUES ('n1', 'e1', 's1', 'zed', 'first'), ('n2', 'e1', 's2', 'zed', 'first'), ('n3', 'e1', 's3', 'zed', 'first'), ('n4', 'e2', 's4', 'zed', 'first');
          RESET search_path;"
     ))
@@ -89,6 +101,19 @@ fn change_name(change: &Change<'_>) -> String {
     match change {
         Change::Insert { estate, space, author } => format!("insert at {estate}/{space:?} by {author}"),
         Change::Update { id, set } => format!("update {id} set {set}"),
+    }
+}
+
+fn inserts_memo(db: &mut Client, claims: &str, estate: &str, space: &str) -> bool {
+    let mut tx = db.transaction().expect("a transaction");
+    tx.batch_execute(&format!("SET LOCAL ROLE {CALLER}; SET LOCAL search_path = {ROWS}")).expect("the caller role");
+    tx.execute("SELECT set_config('request.jwt.claims', $1, true)", &[&claims]).expect("the claims");
+    let done = tx.execute("INSERT INTO memos (id, estate_id, space_id, author_id) VALUES ('new', $1, $2, 'zed')", &[&estate, &space]);
+    tx.rollback().expect("rollback");
+    match done {
+        Ok(_) => true,
+        Err(e) if e.code() == Some(&SqlState::INSUFFICIENT_PRIVILEGE) => false,
+        Err(e) => panic!("{claims} memo at {estate}/{space}: {e}"),
     }
 }
 
@@ -141,6 +166,19 @@ fn an_arm_at_a_level_admits_where_its_borrow_binds_the_level_and_nowhere_else() 
         let got = attempt(&mut db, claims, &Change::Update { id, set });
         if got != want {
             failures.push(format!("{what}: update {id} set {set} by {claims} gave {got:?}, want {want:?}"));
+        }
+    }
+    let memos = [
+        ("a space whose update the caller's permission admits", ANN_AT_THE_ESTATE, "e1", "s2", true),
+        ("a space whose update the robot's arm admits, as its keeper", ROBOT_AT_THE_ESTATE, "e1", "s1", true),
+        ("a sibling space the robot keeps nothing of", ROBOT_AT_THE_ESTATE, "e1", "s2", false),
+        ("a space of another estate the robot keeps, on a row naming the caller's estate", ROBOT_AT_THE_ESTATE, "e1", "s4", false),
+        ("a space whose update nothing admits to the caller", BOB_AT_THE_ESTATE, "e1", "s2", false),
+    ];
+    for (what, claims, estate, space, want) in memos {
+        let got = inserts_memo(&mut db, claims, estate, space);
+        if got != want {
+            failures.push(format!("memo through the space's admission, {what}: {estate}/{space} by {claims} admitted {got}, want {want}"));
         }
     }
     let own = |ids: &[&str]| -> BTreeSet<String> { ids.iter().map(|i| (*i).to_string()).collect() };

@@ -107,7 +107,8 @@ object ledger {
   It follows the rules of `@row`, so in a `permission` it narrows another term
   and never stands alone.
 - `@claim("<key>", null)` is true of a request that carries no value for the
-  claim: the key is missing from the claims, or is JSON `null`. It compiles to
+  claim: the key is missing from the claims, or is JSON `null`. An empty string
+  is a value, so it is not absent. It compiles to
   `<claim> IS NULL`. Above, a request confined to a folder never reads a private
   draft, and a request confined to none reads them all. Like `@row`, in a
   `permission` or an `admit` arm it narrows another term and never stands alone.

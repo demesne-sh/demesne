@@ -53,6 +53,9 @@ fn a_borrow_of_an_admission_asks_the_permission_its_arms_and_its_require() {
     assert!(admission.contains("'spaces_write'"), "{admission}");
     assert!(admission.contains("'locked'"), "the require holds: {admission}");
     assert!(admission.contains("owner_id"), "the permission admits: {admission}");
+    let defs = definers(&src);
+    let strict = defs.iter().find(|d| d.name == "space_admission_for_update").map(|d| d.strict);
+    assert_eq!(strict, Some(true), "a row naming no space is admitted by none of the admission, under `not` too");
     let s = demesne_syntax::parse(&src).expect("the spec parses");
     let check = Sql::new(&s).emit_rls().expect("the policies compile").policies.into_iter().find(|p| p.name == "notes_insert").expect("an insert policy").check;
     assert!(check.contains("space_admission_for_update(space_id)"), "{check}");

@@ -250,8 +250,14 @@ The compiler refuses an arm at a level unless the level is the innermost of the
 object's scope, a level above it stays to contain the row, and every branch of
 the expression borrows, unpinned, from the level's own object on the object's
 column for that level, a verb or an admission. A pinned borrow is asked at the claim, which the arm no
-longer holds the row to. A branch that binds nothing would admit a row at any
-space:
+longer holds the row to. What the borrow asks must also name the caller on
+every branch, through a relation to a principal, a grant, `@holds` or `@self`:
+a borrowed permission that tests only claims, such as `@scoped`,
+`@kind("robot")` or a closure from a claim, holds at every space the request's
+estate reaches. For an admission that means the permission and each of the
+object's arms for the operation. A borrow inside what is asked is followed in
+turn, to a depth of 16 borrows. A branch that binds nothing would admit a row
+at any space:
 
 ```demesne invalid context=folder-people-and-tokens
 object space {

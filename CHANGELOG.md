@@ -22,8 +22,13 @@ its other arms and its `require` keep every one. `validate` refuses the arm
 unless `<level>` is the innermost of the object's scope, a level above it stays,
 the object isn't the level's own entity, and every branch of the expression, in
 disjunctive normal form, carries an unpinned borrow, outside any `not`, from the
-level's own object on the object's column for that level. `inspect` lists the
-arm's `level`.
+level's own object on the object's column for that level. It also refuses the
+arm unless what each such borrow asks names the caller on every branch, through
+a relation to a principal, a grant, `@holds` or `@self`: for a verb, the
+permission; for an admission, the permission and each of the object's arms for
+the operation, through any borrow they make in turn, to a depth of 16 borrows.
+A borrowed permission that tests only claims, a closure from a claim among
+them, would hold at every row of the level. `inspect` lists the arm's `level`.
 
 `Admit` gains `at: Option<String>`.
 
@@ -59,7 +64,9 @@ holds that column for, so a caller cannot learn how nodes outside its own part
 of the tree are related. `validate` refuses the relation over a closure not
 declared with such a `base` and `scope`, with `<other>` the same column as
 `<column>`, and, since it names nobody, alone or as a branch of a union, as it
-refuses `@row`; the accessor listing refuses to enumerate it. Relations between
+refuses `@row`, and under `not` or inside a `none`, since its lookup is false
+outside the caller's part, where either would admit; the accessor listing
+refuses to enumerate it. Relations between
 two columns name no caller to `<closure>_reachable` and its sets. `inspect`
 lists `From column` and `Strict`.
 
