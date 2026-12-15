@@ -162,19 +162,23 @@ fn an_exact_level_is_one_whose_column_can_be_null() {
 }
 
 #[test]
-fn a_claim_absent_or_exact_level_test_belongs_in_a_require() {
+fn a_claim_absent_test_narrows_and_an_exact_level_test_belongs_in_a_require() {
     let perm = |term: &str| with_object("estate > space", &format!("  permission view = @scoped and {term} @rls maps select"));
+    let view = |expr: &str| with_object("estate > space", &format!("  permission view = {expr} @rls maps select"));
     let admit =
         |term: &str| with_object("estate > space", &format!("  permission view = @scoped @rls maps select\n  admit select = @kind(\"robot\") and {term}"));
+    let arm = |expr: &str| with_object("estate > space", &format!("  permission view = @scoped @rls maps select\n  admit select = {expr}"));
     let require = |expr: &str| with_object("estate > space", &format!("  permission view = @scoped @rls maps select\n  require view = {expr}"));
+    let alone = "uses @claim(\"folder_id\", null) where it would admit a caller by itself — a test that a claim is absent names nobody";
     check(&[
-        (
-            "claim absent in a permission",
-            perm("@claim(\"folder_id\", null)"),
-            "uses @claim(\"folder_id\", null) — a test that a claim is absent names nobody",
-            true,
-        ),
-        ("claim absent in an admit arm", admit("@claim(\"folder_id\", null)"), "may appear only in a `require` clause", true),
+        ("claim absent beside a granting term in a permission", perm("@claim(\"folder_id\", null)"), "@claim(\"folder_id\", null)", false),
+        ("claim absent beside a kind in an admit arm", admit("@claim(\"folder_id\", null)"), "@claim(\"folder_id\", null)", false),
+        ("claim absent negated beside a kind in an admit arm", admit("not @claim(\"folder_id\", null)"), "@claim(\"folder_id\", null)", false),
+        ("claim absent alone in a permission", view("@claim(\"folder_id\", null)"), alone, true),
+        ("claim absent as a branch of a permission", view("@scoped + @claim(\"folder_id\", null)"), alone, true),
+        ("claim absent alone in an admit arm", arm("@claim(\"folder_id\", null)"), alone, true),
+        ("claim absent beside only a row test in an admit arm", arm("@row(kind, \"note\") and @claim(\"folder_id\", null)"), alone, true),
+        ("claim absent beside only a negation in an admit arm", arm("not @kind(\"robot\") and @claim(\"folder_id\", null)"), alone, true),
         ("claim absent in a require", require("@claim(\"folder_id\", null)"), "require", false),
         (
             "exact level in a permission",

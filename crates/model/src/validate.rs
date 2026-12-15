@@ -1072,7 +1072,7 @@ fn require_positive(n: &PermNode) -> bool {
 }
 
 fn narrows_only(n: &PermNode) -> bool {
-    is_row_leaf(n) || matches!(n, PermNode::Leaf(t) if matches!(t.builtin(), "slot_held" | "element_held"))
+    is_row_leaf(n) || matches!(n, PermNode::Leaf(t) if matches!(t.builtin(), "slot_held" | "element_held") || t.claim_absent())
 }
 
 fn narrowing_tree(n: &PermNode, rels: &Rels) -> bool {
@@ -1184,10 +1184,11 @@ fn check_perm_polarity(o: &Object, pm: &Perm) -> Option<Finding> {
         ));
     }
     if let Some(t) = row_term_admitting(&pm.tree, &crate::analysis::rels_of(o)) {
+        let what = if t.claim_absent() { "a test that a claim is absent names nobody" } else { "a row term tests the row and names nobody" };
         return Some(Finding::at(
             pm.pos.line,
             format!(
-                "permission {}.{} uses {} where it would admit a caller by itself — a row term tests the row and names nobody, so it only narrows another term: write it inside an `and`, beside a term that grants",
+                "permission {}.{} uses {} where it would admit a caller by itself — {what}, so it only narrows another term: write it inside an `and`, beside a term that grants",
                 o.name,
                 pm.verb,
                 t.display()
@@ -1473,10 +1474,12 @@ fn check_builtin_term(s: &Spec, o: &Object, pm: &Perm, t: &Term, rels: &Rels, ha
             }
         }
         "claim" if t.claim_absent() => {
-            errs.push(at(&format!(
-                "uses {} — a test that a claim is absent names nobody a permission could admit, so it may appear only in a `require` clause",
-                t.display()
-            )));
+            if t.claim_key().is_empty() {
+                errs.push(at("uses @claim with an empty key — `@claim(\"<key>\", null)`"));
+            }
+            if !has_rls {
+                errs.push(at("uses @claim but is not @rls — a claim is a row-layer test and the decision point cannot read it"));
+            }
         }
         "claim" => {
             if t.claim_key().is_empty() || t.claim_val().is_empty() {

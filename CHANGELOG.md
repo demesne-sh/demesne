@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### An absent claim narrows a permission or an arm
+
+`@claim("<key>", null)` may stand beside a term that admits, in a `permission`
+or an `admit` arm, where before it was written only in a `require`. It still
+compiles to `<claim> IS NULL`, and it only narrows: written alone, as a branch
+of a union, or beside nothing but other tests, it would admit every request
+that lacks the claim, and `validate` refuses it there as it refuses `@row`. The
+accessor listing leaves it out of a conditional row, as it leaves out a negated
+claim, so the row may name more callers than the policy admits, never fewer.
+
 ## v12.0.1
 
 A grant to a role reads the caller's held-roles claim in a scalar subquery of

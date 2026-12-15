@@ -135,6 +135,32 @@ operations, contained like the permission. It is not part of the permission: a
 listing for `folders` lists people rather than tokens. The `Can<Verb>` point
 checks and exports do include it, because they answer for the table.
 
+An arm can ask that a claim is absent, beside the terms that admit. Here a token
+confined to no folder reads its space's settings, and one confined to a folder
+reads none:
+
+```demesne context=folder-people-and-tokens
+object space_settings {
+  table space_settings
+  scoped estate > space
+  permission view = @holds(folders:read) @rls maps select
+  admit select = @kind("robot") and @within(estate) and @within(space) and @claim("folder_id", null)
+}
+```
+
+The test compiles to `<claim> IS NULL` and only narrows. Written alone, or
+beside nothing but other tests, it would admit every request that lacks the
+claim, so it is refused there:
+
+```demesne invalid context=folder-people-and-tokens
+object space_settings {
+  table space_settings
+  scoped estate > space
+  permission view = @holds(folders:read) @rls maps select
+  admit select = @claim("folder_id", null)
+}
+```
+
 `export <verb> as <name>(<column> <type> [as <parameter>], ...)` emits the
 operation's whole predicate (the permission, its admit arms and its `require`)
 as a boolean function over parameters in place of the row's columns. A

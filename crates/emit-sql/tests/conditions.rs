@@ -92,6 +92,7 @@ fn stored_conditions_only_narrow_and_keyed_ones_need_an_element() {
     let cases = [
         ("alone", spec("", "owner + fits"), "uses fits where it would admit a caller by itself — stored conditions hold for a row that stores none"),
         ("beside only a row test", spec("", "owner + (fits and @row(kind, \"note\"))"), "uses fits where it would admit a caller by itself"),
+        ("beside only an absent claim", spec("", "owner + (fits and @claim(\"scope\", null))"), "uses fits where it would admit a caller by itself"),
         ("negated and alone", spec("", "owner + (not fits)"), "is not positively gated"),
         ("alone in a some", spec("", "owner + some r in rules_live (matches)"), "uses `some r` in which matches would admit a caller by itself"),
         ("keyed outside a some", spec("", "owner + (@kind(\"member\") and matches)"), "uses keyed relation \"matches\" outside a `some`"),
