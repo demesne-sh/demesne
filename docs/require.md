@@ -40,9 +40,9 @@ Four properties are worth knowing before you reach for it:
   `via grant` — are rejected in a `require`. The rest of the term vocabulary
   (relations, `@holds`, `@within`, `@kind`, `@self`, `@session`, `mode`, and the
   boolean algebra above) composes as usual.
-  Three tests are written only here: `@row(<column>, null)` as a branch of its
-  own, `@claim("<key>", null)` and `@within(<level> exact)`. See "Tests of the
-  row and the request in a `require`" below.
+  Three tests stand as a branch of their own only here: `@row(<column>, null)`,
+  `@claim("<key>", null)` and `@within(<level> exact)`, and the last is written
+  only here. See "Tests of the row and the request in a `require`" below.
 - **It reaches every surface.** The narrowing is ANDed into the same compiled
   predicate the app surface runs, so `CanEdit` / `canEdit`, `@check`
   point-checks, and a verb borrowed through `via object <Other>-><verb>` all
@@ -107,9 +107,11 @@ object ledger {
   It follows the rules of `@row`, so in a `permission` it narrows another term
   and never stands alone.
 - `@claim("<key>", null)` is true of a request that carries no value for the
-  claim: the key is missing from the claims, or is JSON `null`. It compiles to
+  claim: the key is missing from the claims, or is JSON `null`. An empty string
+  is a value, so it is not absent. It compiles to
   `<claim> IS NULL`. Above, a request confined to a folder never reads a private
-  draft, and a request confined to none reads them all.
+  draft, and a request confined to none reads them all. Like `@row`, in a
+  `permission` or an `admit` arm it narrows another term and never stands alone.
 - `@within(<level> exact)` is true when the row's column at the level is not
   distinct from the request's claim there. A row with a NULL column passes for a
   request that names nothing at the level, and for no other. It compiles to
@@ -119,11 +121,11 @@ object ledger {
 
 In a `require`, a row test may be a branch of a union by itself, negated or not:
 `require view = owner + @row(folder_id, null)` exempts the rows that name no
-folder from the floor. A `permission` still refuses that shape, because there
-the branch would admit every caller. `@claim("<key>", null)` and
-`@within(<level> exact)` are refused in a `permission` and in an `admit` arm for
-the same reason. To contain a whole object by the exact rule, scope it
-`<level> exact` instead.
+folder from the floor. A `permission` still refuses that shape, and refuses
+`@claim("<key>", null)` as a branch too, because there the branch would admit
+every caller. `@within(<level> exact)` is refused in a `permission` and in an
+`admit` arm for the same reason, even inside an `and`. To contain a whole object by the
+exact rule, scope it `<level> exact` instead.
 
 ## A composition in a `require`
 

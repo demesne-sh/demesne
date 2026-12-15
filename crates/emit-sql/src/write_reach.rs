@@ -196,6 +196,9 @@ fn composition_implications(schema: &str, obj: &Object, rel: &str) -> Vec<(Strin
 
 fn borrow_implications(s: &Spec, vo: &ViaObject) -> Vec<(String, String)> {
     let Some(other) = s.object_by_name(&vo.object).filter(|_| vo.op.is_none()) else { return Vec::new() };
+    if let Some(op) = &vo.admits {
+        return admission_implications(s, other, vo, op);
+    }
     let Some(borrowed) = other.perms.iter().find(|p| p.verb == vo.verb) else { return Vec::new() };
     let call = |f: &str| format!("{}.{}_can_{f}({})", s.definer_schema(), vo.object, vo.col);
     if borrowed.maps.is_none() {
@@ -203,6 +206,14 @@ fn borrow_implications(s: &Spec, vo: &ViaObject) -> Vec<(String, String)> {
     }
     match select_perm(other) {
         Some(sel) if write_op(borrowed).is_some() && !borrowed.blind => vec![(call(&vo.verb), call(&sel.verb))],
+        _ => Vec::new(),
+    }
+}
+
+fn admission_implications(s: &Spec, other: &Object, vo: &ViaObject, op: &str) -> Vec<(String, String)> {
+    let call = |op: &str| format!("{}.{}_admission_for_{op}({})", s.definer_schema(), vo.object, vo.col);
+    match other.perms.iter().find(|p| write_op(p) == Some(op)) {
+        Some(write) if !write.blind && select_perm(other).is_some() => vec![(call(op), call("select"))],
         _ => Vec::new(),
     }
 }

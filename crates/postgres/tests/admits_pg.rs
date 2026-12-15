@@ -53,7 +53,7 @@ const fn obj(name: &'static str, view: &'static str) -> Obj {
     Obj { name, wildcard: false, view, extra: "" }
 }
 
-const OBJECTS: [Obj; 22] = [
+const OBJECTS: [Obj; 23] = [
     obj("plain", "owner + grantee:read"),
     obj("byrole", "owner + editor + grantee:read"),
     obj("held", "owner + @holds(docs:read) + grantee:read"),
@@ -80,6 +80,12 @@ const OBJECTS: [Obj; 22] = [
         wildcard: false,
         view: "owner + grantee:read",
         extra: "admit select = @kind(\"robot\") and @within(project)\n  admit select = @kind(\"courier\") and not owner",
+    },
+    Obj {
+        name: "absent",
+        wildcard: false,
+        view: "owner + grantee:read",
+        extra: "admit select = @kind(\"robot\") and @within(project) and @claim(\"tier\", null)",
     },
 ];
 
@@ -278,6 +284,7 @@ fn admits_is_exact_and_the_listing_never_names_fewer() {
     failures.extend(listing_failures(&mut db));
     failures.extend(narrowing_failures(&mut db));
     failures.extend(candidate_failures(&mut db));
+    failures.extend(absent_claim_failures(&mut db));
     failures.extend(privilege_failures(&mut db));
     assert!(failures.is_empty(), "{} failures, first 20:\n{}", failures.len(), failures.iter().take(20).cloned().collect::<Vec<_>>().join("\n"));
 }
@@ -394,6 +401,32 @@ fn candidate_failures(db: &mut Client) -> Vec<String> {
     }
     if !admits(db, "condonly", "d2", &auditor_at("p2")) {
         failures.push("condonly/d2: refuses the auditor its conditional row lists".into());
+    }
+    failures
+}
+
+fn absent_claim_failures(db: &mut Client) -> Vec<String> {
+    let mut read = |claims: &str| -> BTreeSet<String> { visible(db, claims).into_iter().filter(|(t, _)| t == "absent").map(|(_, id)| id).collect() };
+    let bare = read(r#"{"kind":"robot","tenant_id":"t1","project_id":"p1"}"#);
+    let carrying = read(r#"{"kind":"robot","tenant_id":"t1","project_id":"p1","tier":"gold"}"#);
+    let other = read(r#"{"kind":"courier","tenant_id":"t1","project_id":"p1"}"#);
+    let null = read(r#"{"kind":"robot","tenant_id":"t1","project_id":"p1","tier":null}"#);
+    let empty = read(r#"{"kind":"robot","tenant_id":"t1","project_id":"p1","tier":""}"#);
+    let mut failures = Vec::new();
+    if bare != BTreeSet::from(["d1".to_string()]) {
+        failures.push(format!("absent: a robot carrying no tier reads {bare:?}, not its project's d1 alone"));
+    }
+    if null != bare {
+        failures.push(format!("absent: a robot whose tier is JSON null reads {null:?}, not what a robot carrying none reads, {bare:?}"));
+    }
+    if !empty.is_empty() {
+        failures.push(format!("absent: a robot whose tier is the empty string carries one, and reads {empty:?}"));
+    }
+    if !carrying.is_empty() {
+        failures.push(format!("absent: a robot carrying a tier reads {carrying:?}"));
+    }
+    if !other.is_empty() {
+        failures.push(format!("absent: a courier carrying no tier reads {other:?}"));
     }
     failures
 }

@@ -428,7 +428,7 @@ impl Sql<'_> {
         if terms.is_empty() {
             return Err(format!("object {} admit {}: no emittable term", quote(&obj.name), op));
         }
-        let block = branches.beside_the_scope(self.rls_containment_block(obj, obj_leaf, &branches.inject, op)?);
+        let block = branches.beside_the_scope(self.containment_without(obj, obj_leaf, &branches.inject, op, a.at.as_deref())?);
         if block.is_empty() {
             return Ok(terms.join(" OR "));
         }
@@ -603,14 +603,21 @@ impl Sql<'_> {
     }
 
     pub(crate) fn rls_containment_block(&self, obj: &Object, obj_leaf: &str, inject: &Inject, op: &str) -> R<String> {
+        self.containment_without(obj, obj_leaf, inject, op, None)
+    }
+
+    fn containment_without(&self, obj: &Object, obj_leaf: &str, inject: &Inject, op: &str, dropped: Option<&str>) -> R<String> {
         let paths = topology::ancestor_paths(self.s, obj_leaf).map_err(|e| e.to_string())?;
         let mut path_preds = Vec::new();
         for path in &paths {
             let cols: Vec<String> = path
                 .iter()
-                .filter(|lvl| !(lvl.is_virtual || (obj.is_level_entity() && lvl.name == obj.level())))
+                .filter(|lvl| !(lvl.is_virtual || (obj.is_level_entity() && lvl.name == obj.level()) || dropped == Some(lvl.name.as_str())))
                 .map(|lvl| self.containment_col_pred(obj, lvl, inject, op))
                 .collect();
+            if let Some(level) = dropped.filter(|_| cols.is_empty()) {
+                return Err(format!("object {}: an arm at {} keeps no level above it to contain the row", quote(&obj.name), quote(level)));
+            }
             path_preds.push(cols.join(" AND "));
         }
         if path_preds.len() == 1
@@ -717,6 +724,13 @@ impl Sql<'_> {
 
     fn claim_reach_predicate(&self, g: &Grant) -> String {
         format!("{} = {}", self.claim(g.claim_key()), quote_literal(g.claim_value()))
+    }
+
+    pub(crate) fn object_admission_for(&self, obj: &Object, op: &str, virt: &Virtual) -> R<String> {
+        let Some(pm) = obj.perms.iter().find(|pm| pm.has_layer("rls") && !pm.predicate_only && pm.maps() == op) else {
+            return Err(format!("object {} has no @rls permission that maps {} for a borrow of its admission", quote(&obj.name), quote(op)));
+        };
+        self.admission_with_require(obj, pm, self.s.owner_subject(leaf(obj)), virt)
     }
 
     pub(crate) fn object_verb_predicate(&self, obj: &Object, verb: &str, virt: &Virtual) -> R<String> {
@@ -1375,6 +1389,23 @@ impl Sql<'_> {
         }])
     }
 
+    fn closure_between(&self, c: &ViaClosure, other: &str) -> R<String> {
+        let edge = closure::edge(self.s, &c.closure).ok_or_else(|| format!("closure {} has no edge", quote(&c.closure)))?;
+        let direction = edge.relation_direction(c).ok_or_else(|| {
+            format!(
+                "closure {}({}, {}) matches no edge of the closure, which is ({}, {})",
+                c.closure, c.ancestor_col, c.descendant_col, edge.ancestor_col, edge.descendant_col
+            )
+        })?;
+        let (ancestor, descendant) = match direction {
+            Direction::Down => (other, c.col.as_str()),
+            Direction::Up => (c.col.as_str(), other),
+        };
+        let call = format!("{}.{}_descends({ancestor}, {descendant}, {})", self.s.definer_schema(), edge.definer_base(), c.strict);
+        let known = format!("{} IS NOT NULL AND {call}", c.col);
+        Ok(if c.missing.as_deref() == Some("allow") { format!("({other} IS NULL OR ({known}))") } else { format!("({other} IS NOT NULL AND {known})") })
+    }
+
     fn closure_lookup(&self, c: &ViaClosure, caller: &str) -> R<String> {
         let schema = self.s.definer_schema();
         let edge = closure::edge(self.s, &c.closure).ok_or_else(|| format!("closure {} has no edge", quote(&c.closure)))?;
@@ -1478,6 +1509,9 @@ impl Sql<'_> {
     }
 
     fn rls_closure_frag(&self, obj: &Object, r: &Relation, c: &ViaClosure, cust_claim: &str) -> R<Vec<String>> {
+        if let Some(other) = &c.from_column {
+            return Ok(vec![self.closure_between(c, other)?]);
+        }
         let Some(claim) = &c.claim else {
             let form = |keys: &[&str]| {
                 let base = c
@@ -1675,7 +1709,7 @@ impl Sql<'_> {
     }
 
     pub(crate) fn borrowed_by_its_rows(&self, vo: &ViaObject) -> Option<&Object> {
-        if self.borrow != Borrow::ByRows || self.definer_body || self.reads_per_call() {
+        if self.borrow != Borrow::ByRows || self.definer_body || self.reads_per_call() || vo.admits.is_some() {
             return None;
         }
         let other = self.s.object_by_name(&vo.object)?;

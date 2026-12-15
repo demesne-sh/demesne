@@ -11,8 +11,8 @@ use crate::topology;
 use crate::vocab::to_runtime;
 use demesne_gocompat::{fmt_slice, quote};
 use demesne_syntax::{
-    ArgSrc, DeclaredSource, Finding, Grant, GrantUse, Level, Marker, MarkerClosure, Object, Perm, PermNode, PermissionExport, PointCheck, ProbeAnswer,
-    Relation, Repr, Require, Spec, Subject, Term, TrackOwner, ViaClosure, ViaComposition, ViaGrant, ViaMemberIn, ViaObject, Vocabulary,
+    Admit, ArgSrc, DeclaredSource, Finding, Grant, GrantUse, Level, Marker, MarkerClosure, Object, Perm, PermNode, PermissionExport, PointCheck, ProbeAnswer,
+    Quantifier, Relation, Repr, Require, Spec, Subject, Term, TrackOwner, ViaClosure, ViaComposition, ViaGrant, ViaMemberIn, ViaObject, Vocabulary,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -599,7 +599,10 @@ fn check_object_relations<'a>(s: &Spec, o: &'a Object) -> (Rels<'a>, Vec<Finding
                 ),
             )),
             Repr::Closure(c) => errs.extend(check_closure_relation(s, o, r, c)),
-            Repr::Object(vo) => errs.extend(validate_borrow_operation(s, r, vo)),
+            Repr::Object(vo) => {
+                errs.extend(validate_borrow_operation(s, r, vo));
+                errs.extend(validate_admission_borrow(s, r, vo));
+            }
             Repr::Role => errs.extend(check_via_role(s, o, r)),
             _ => {}
         }
@@ -718,6 +721,16 @@ fn check_closure_relation(s: &Spec, o: &Object, r: &Relation, c: &ViaClosure) ->
             )));
         }
     }
+    if let Some(other) = &c.from_column {
+        errs.extend(check_closure_between(s, c, other, edge.as_ref()).into_iter().map(&at));
+        if negates_relation(o, &r.name) {
+            errs.push(at(format!(
+                "it is negated, or inside the brackets of a `none`, and its lookup is false outside the caller's own part of the closure {}, so `not {}` would admit there: write it only positively, in a `require` or beside a term that grants",
+                c.closure, r.name
+            )));
+        }
+        return errs;
+    }
     let Some(claim) = &c.claim else {
         let declared_base = edge.is_some_and(|e| e.declared.is_some() && e.base.is_some());
         if c.base.is_none() && !declared_base {
@@ -738,6 +751,38 @@ fn check_closure_relation(s: &Spec, o: &Object, r: &Relation, c: &ViaClosure) ->
             quote(claim),
             quote(missing)
         )));
+    }
+    errs
+}
+
+fn negates_relation(o: &Object, name: &str) -> bool {
+    fn under_not(n: &PermNode, name: &str, negated: bool) -> bool {
+        match n {
+            PermNode::Leaf(t) => {
+                let flips = t.declared_scope().is_some_and(|d| d.quantifier == Quantifier::None);
+                (negated && t.ident() == name) || t.bracketed().is_some_and(|b| under_not(b, name, negated != flips))
+            }
+            PermNode::Not(k) => under_not(k, name, true),
+            PermNode::And(kids) | PermNode::Or(kids) => kids.iter().any(|k| under_not(k, name, negated)),
+        }
+    }
+    o.perms.iter().map(|p| &p.tree).chain(o.requires.iter().map(|r| &r.tree)).chain(o.admits.iter().map(|a| &a.tree)).any(|t| under_not(t, name, false))
+}
+
+fn check_closure_between(s: &Spec, c: &ViaClosure, other: &str, edge: Option<&closure::Edge<'_>>) -> Vec<String> {
+    let mut errs = Vec::new();
+    if other == c.col {
+        errs.push(format!("closure {} compares {} with itself — `from column` names the row's other column", c.closure, quote(other)));
+    }
+    let missing = c.missing.as_deref().unwrap_or("");
+    if missing != "allow" && missing != "deny" {
+        errs.push(format!("closure {} from column {}: missing must be allow or deny, got {}", c.closure, quote(other), quote(missing)));
+    }
+    if edge.and_then(|e| closure::scope_level(s, e)).is_none() {
+        errs.push(format!(
+            "closure {} compares two of the row's columns, and its function answers only for pairs in the caller's own part of the closure: declare `closure {}(…)` with `base` and a `scope` column that the base object holds at one of its levels",
+            c.closure, c.closure
+        ));
     }
     errs
 }
@@ -1071,31 +1116,35 @@ fn require_positive(n: &PermNode) -> bool {
     }
 }
 
-fn narrows_only(n: &PermNode) -> bool {
-    is_row_leaf(n) || matches!(n, PermNode::Leaf(t) if matches!(t.builtin(), "slot_held" | "element_held"))
+fn narrows_only(n: &PermNode, rels: &Rels) -> bool {
+    is_row_leaf(n) || matches!(n, PermNode::Leaf(t) if matches!(t.builtin(), "slot_held" | "element_held") || t.claim_absent() || compares_row_columns(t, rels))
+}
+
+fn compares_row_columns(t: &Term, rels: &Rels) -> bool {
+    t.walk_verb().is_empty() && rels.get(t.ident()).is_some_and(|r| matches!(&r.repr, Repr::Closure(c) if c.from_column.is_some()))
 }
 
 fn narrowing_tree(n: &PermNode, rels: &Rels) -> bool {
     match n {
-        PermNode::Leaf(_) => narrows_only(n) || conditions_leaf(n, rels).is_some(),
+        PermNode::Leaf(_) => narrows_only(n, rels) || conditions_leaf(n, rels).is_some(),
         PermNode::Not(k) => narrowing_tree(k, rels),
         PermNode::And(kids) | PermNode::Or(kids) => !kids.is_empty() && kids.iter().all(|k| narrowing_tree(k, rels)),
     }
 }
 
-fn first_test(n: &PermNode) -> Option<&Term> {
+fn first_test<'a>(n: &'a PermNode, rels: &Rels) -> Option<&'a Term> {
     match n {
-        PermNode::Leaf(t) => narrows_only(n).then_some(t),
-        PermNode::Not(k) => first_test(k),
-        PermNode::And(kids) | PermNode::Or(kids) => kids.iter().find_map(first_test),
+        PermNode::Leaf(t) => narrows_only(n, rels).then_some(t),
+        PermNode::Not(k) => first_test(k, rels),
+        PermNode::And(kids) | PermNode::Or(kids) => kids.iter().find_map(|k| first_test(k, rels)),
     }
 }
 
 fn row_term_admitting<'a>(n: &'a PermNode, rels: &Rels) -> Option<&'a Term> {
     match n {
-        PermNode::Leaf(t) => narrows_only(n).then_some(t),
+        PermNode::Leaf(t) => narrows_only(n, rels).then_some(t),
         PermNode::Not(k) => {
-            if narrows_only(k) {
+            if narrows_only(k, rels) {
                 return k.term();
             }
             row_term_admitting(k, rels)
@@ -1109,7 +1158,7 @@ fn row_term_admitting_conjunction<'a>(kids: &'a [PermNode], rels: &Rels) -> Opti
     let mut row_term: Option<&Term> = None;
     let mut grants = false;
     for k in kids {
-        if let Some(leaf) = first_test(k).filter(|_| narrowing_tree(k, rels)) {
+        if let Some(leaf) = first_test(k, rels).filter(|_| narrowing_tree(k, rels)) {
             row_term = Some(leaf);
             continue;
         }
@@ -1184,10 +1233,11 @@ fn check_perm_polarity(o: &Object, pm: &Perm) -> Option<Finding> {
         ));
     }
     if let Some(t) = row_term_admitting(&pm.tree, &crate::analysis::rels_of(o)) {
+        let what = if t.claim_absent() { "a test that a claim is absent names nobody" } else { "a row term tests the row and names nobody" };
         return Some(Finding::at(
             pm.pos.line,
             format!(
-                "permission {}.{} uses {} where it would admit a caller by itself — a row term tests the row and names nobody, so it only narrows another term: write it inside an `and`, beside a term that grants",
+                "permission {}.{} uses {} where it would admit a caller by itself — {what}, so it only narrows another term: write it inside an `and`, beside a term that grants",
                 o.name,
                 pm.verb,
                 t.display()
@@ -1473,10 +1523,12 @@ fn check_builtin_term(s: &Spec, o: &Object, pm: &Perm, t: &Term, rels: &Rels, ha
             }
         }
         "claim" if t.claim_absent() => {
-            errs.push(at(&format!(
-                "uses {} — a test that a claim is absent names nobody a permission could admit, so it may appear only in a `require` clause",
-                t.display()
-            )));
+            if t.claim_key().is_empty() {
+                errs.push(at("uses @claim with an empty key — `@claim(\"<key>\", null)`"));
+            }
+            if !has_rls {
+                errs.push(at("uses @claim but is not @rls — a claim is a row-layer test and the decision point cannot read it"));
+            }
         }
         "claim" => {
             if t.claim_key().is_empty() || t.claim_val().is_empty() {
@@ -1673,8 +1725,89 @@ fn validate_admits(s: &Spec, o: &Object, rels: &Rels) -> Vec<Finding> {
         let pm = a.perm("");
         errs.extend(check_perm_polarity(o, &pm));
         errs.extend(check_perm_terms(s, o, &pm, rels));
+        if let Some(level) = &a.at {
+            errs.extend(check_admit_level(s, o, a, level, rels));
+        }
     }
     errs
+}
+
+fn check_admit_level(s: &Spec, o: &Object, a: &Admit, level: &str, rels: &Rels) -> Option<Finding> {
+    let refuse = |what: String| Some(Finding::at(a.pos.line, format!("object {} admit {} at {}: {what}", quote(&o.name), a.ops.join(", "), quote(level))));
+    if o.scoped.last().map(String::as_str) != Some(level) {
+        return refuse(format!("an arm may name only the innermost level of the object's scope {}, whose containment it drops", fmt_slice(&o.scoped)));
+    }
+    if o.is_level_entity() && o.level() == level {
+        return refuse("the object is the level's own entity, whose containment holds no column at it".to_string());
+    }
+    if !o.scoped.iter().any(|l| l != level && s.level_by_name(l).is_some_and(|lvl| !lvl.is_virtual)) {
+        return refuse("the object is scoped at no level above it, so the arm would hold the row to no scope at all".to_string());
+    }
+    let Some(entity) = s.objects.iter().find(|x| x.is_level_entity() && x.level() == level) else {
+        return refuse(format!("no object is the level's own entity (`level {level}`), so no borrow can bind it"));
+    };
+    let col = s.scope_col(o, level);
+    let binding = |t: &Term| match rels.get(t.ident()).map(|r| &r.repr) {
+        Some(Repr::Object(vo)) if t.walk_verb().is_empty() && vo.object == entity.name && vo.col == col && !vo.pinned => Some(vo),
+        _ => None,
+    };
+    if let Some(branch) = unbound_branch(&a.tree, &|t: &Term| binding(t).is_some()) {
+        return refuse(format!("the branch `{branch}` binds no {level}: each branch must borrow, unpinned, from {} on {col}", quote(&entity.name)));
+    }
+    a.tree.leaves().into_iter().filter_map(|t| binding(t).map(|vo| (t, vo))).find_map(|(t, vo)| {
+        borrowed_nameless(s, vo, 0).and_then(|branch| {
+            refuse(format!(
+                "the borrow `{}` asks {}, whose branch `{branch}` names nobody, so it holds at every {level} the request's other claims reach: a borrow binds the level only where every branch of what it asks names the caller, through a relation to a principal, a grant, @holds or @self, within {MAX_BORROW_DEPTH} borrows",
+                t.display(),
+                vo.borrowed()
+            ))
+        })
+    })
+}
+
+const MAX_BORROW_DEPTH: usize = 16;
+
+fn borrowed_nameless(s: &Spec, vo: &ViaObject, depth: usize) -> Option<String> {
+    let other = s.objects.iter().find(|x| x.name == vo.object)?;
+    if depth >= MAX_BORROW_DEPTH {
+        return Some(vo.borrowed());
+    }
+    let theirs = crate::analysis::rels_of(other);
+    let asked: Vec<&PermNode> = match &vo.admits {
+        None => other.perms.iter().filter(|p| p.verb == vo.verb).map(|p| &p.tree).collect(),
+        Some(op) => other
+            .perms
+            .iter()
+            .filter(|p| p.has_layer("rls") && p.maps() == op)
+            .map(|p| &p.tree)
+            .chain(other.admits.iter().filter(|a| a.ops.contains(op)).map(|a| &a.tree))
+            .collect(),
+    };
+    asked.into_iter().find_map(|tree| unbound_branch(tree, &|t: &Term| names_the_caller(s, &theirs, t, depth)))
+}
+
+fn names_the_caller(s: &Spec, rels: &Rels, t: &Term, depth: usize) -> bool {
+    if matches!(t.builtin(), "self" | "holds" | "holds_every") || !t.grant_ref().is_empty() || grant_selector(t.ident(), rels).is_some() {
+        return true;
+    }
+    if !t.walk_verb().is_empty() {
+        return false;
+    }
+    rels.get(t.ident()).is_some_and(|r| match &r.repr {
+        Repr::Closure(c) => c.claim.is_none() && c.from_column.is_none(),
+        Repr::Conditions(_) => false,
+        Repr::Object(vo) => borrowed_nameless(s, vo, depth + 1).is_none(),
+        Repr::Column(_) | Repr::Edge(_) | Repr::Role | Repr::Composition(_) | Repr::Group(_) | Repr::MemberIn(_) | Repr::Grant(_) => true,
+    })
+}
+
+fn unbound_branch(n: &PermNode, binds: &dyn Fn(&Term) -> bool) -> Option<String> {
+    match n {
+        PermNode::Leaf(t) => (!binds(t)).then(|| t.display()),
+        PermNode::Not(_) => Some(n.display()),
+        PermNode::Or(kids) => kids.iter().find_map(|k| unbound_branch(k, binds)),
+        PermNode::And(kids) => kids.iter().map(|k| unbound_branch(k, binds)).collect::<Option<Vec<String>>>().map(|parts| parts.join(" and ")),
+    }
 }
 
 fn check_field_access(o: &Object) -> Vec<Finding> {
@@ -2093,6 +2226,25 @@ fn validate_borrow_operation(s: &Spec, r: &Relation, vo: &ViaObject) -> Vec<Find
                 ),
             )];
         }
+    }
+    Vec::new()
+}
+
+fn validate_admission_borrow(s: &Spec, r: &Relation, vo: &ViaObject) -> Vec<Finding> {
+    let Some(op) = &vo.admits else { return Vec::new() };
+    let refuse = |why: String| vec![Finding::at(r.pos.line, format!("relation {} borrows {}: {why}", quote(&r.name), vo.borrowed()))];
+    if op_to_cmd(op).is_empty() {
+        return refuse(format!("{} is not an operation; name select, insert, update or delete", quote(op)));
+    }
+    if vo.pinned {
+        return refuse("an admission is asked of the row the column names, so it cannot be `pinned` to a claim".to_string());
+    }
+    if vo.op.is_some() {
+        return refuse("`for` picks the operation of a predicate-only permission, and `admits` names its operation itself".to_string());
+    }
+    let Some(other) = s.object_by_name(&vo.object) else { return Vec::new() };
+    if !other.perms.iter().any(|pm| pm.has_layer("rls") && !pm.predicate_only && pm.maps() == op) {
+        return refuse(format!("no @rls permission of {} maps {op}, so it has no policy to ask", quote(&vo.object)));
     }
     Vec::new()
 }

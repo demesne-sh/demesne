@@ -65,7 +65,7 @@ interface Model {
       readonly expression: Expression;
     } & Located)[];
     readonly requires: readonly ({ readonly verb: string; readonly expression: Expression } & Located)[];
-    readonly admissions: readonly ({ readonly operations: readonly string[]; readonly expression: Expression } & Located)[];
+    readonly admissions: readonly ({ readonly operations: readonly string[]; readonly level?: string; readonly expression: Expression } & Located)[];
     readonly policies: readonly { readonly name: string; readonly operation: string; readonly restrictive: boolean; readonly using: string; readonly check: string }[];
   } & Located)[];
   readonly warnings: readonly string[];
@@ -102,7 +102,7 @@ function renderModel(model: Model): string {
       out.push(`  require ${r.verb} = ${r.expression.text}${at(r)}`);
     }
     for (const a of o.admissions) {
-      out.push(`  admit ${a.operations.join(", ")} = ${a.expression.text}${at(a)}`);
+      out.push(`  admit ${a.operations.join(", ")}${a.level === undefined ? "" : ` at ${a.level}`} = ${a.expression.text}${at(a)}`);
     }
     for (const p of o.policies) {
       out.push(`  policy ${p.name}: ${p.operation} ${p.restrictive ? "restrictive" : "permissive"}`);

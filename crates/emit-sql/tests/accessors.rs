@@ -155,6 +155,18 @@ fn a_borrow_of_an_object_with_a_select_arm_lists_the_borrowed_permissions_reader
 }
 
 #[test]
+fn an_absent_claim_beside_an_arm_s_terms_is_left_out_of_its_listed_row() {
+    let src = swap(&borrowed_arm(), &[("admit select = @kind(\"service\")", "admit select = @kind(\"service\") and @claim(\"tier\", null)")]);
+    let listing = accessor(&src, "teams_accessors_conditional");
+    assert!(listing.contains("SELECT 'admit'::text"), "{listing}");
+    assert!(listing.contains("'service'"), "{listing}");
+    assert!(!listing.contains("'tier'"), "the row asks for no tier claim, so it lists every caller the arm may admit:\n{listing}");
+    let s = demesne_syntax::parse(&src).expect("the spec parses");
+    let using = Sql::new(&s).emit_rls().expect("the policies compile").policies.into_iter().find(|p| p.name == "teams_select").expect("a select policy").using;
+    assert!(using.contains("->> 'tier') IS NULL"), "{using}");
+}
+
+#[test]
 fn a_borrow_of_a_permission_that_lists_conditionally_is_refused() {
     let src = swap(&borrowed_arm(), &[(TEAM_VIEW, "permission view = grantee:read + @kind(\"auditor\") @rls maps select")]);
     let s = demesne_syntax::parse(&src).expect("the spec parses");

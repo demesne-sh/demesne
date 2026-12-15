@@ -230,6 +230,9 @@ fn check_relation_refs(b: &mut Binder, o: &Object, r: &Relation) {
         }
         Repr::Closure(c) => {
             b.req_col(&o.table, &c.col, &rc);
+            if let Some(other) = &c.from_column {
+                b.req_col(&o.table, other, &rc);
+            }
             if b.req_table(&c.closure, &rc) {
                 b.req_col(&c.closure, &c.ancestor_col, &rc);
                 b.req_col(&c.closure, &c.descendant_col, &rc);

@@ -89,7 +89,7 @@ pub trait ConditionalExt: SpecExt {
             }
             return Some(bare_some(scope));
         }
-        if t.builtin() == "claim" {
+        if t.builtin() == "claim" && !t.claim_absent() {
             return Some(ConditionalAdmission {
                 source: "claim".into(),
                 claims: vec![ClaimMatch::literal(t.claim_key(), t.claim_val())],
@@ -199,7 +199,7 @@ pub trait ConditionalExt: SpecExt {
         }
         match &r.repr {
             Repr::Column(_) | Repr::Grant(_) | Repr::Group(_) => true,
-            Repr::Closure(c) => c.claim.is_none(),
+            Repr::Closure(c) => c.claim.is_none() && c.from_column.is_none(),
             _ => false,
         }
     }

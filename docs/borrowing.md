@@ -135,6 +135,151 @@ operations, contained like the permission. It is not part of the permission: a
 listing for `folders` lists people rather than tokens. The `Can<Verb>` point
 checks and exports do include it, because they answer for the table.
 
+An arm can ask that a claim is absent, beside the terms that admit. Here a token
+confined to no folder reads its space's settings, and one confined to a folder
+reads none:
+
+```demesne context=folder-people-and-tokens
+object space_settings {
+  table space_settings
+  scoped estate > space
+  permission view = @holds(folders:read) @rls maps select
+  admit select = @kind("robot") and @within(estate) and @within(space) and @claim("folder_id", null)
+}
+```
+
+The test compiles to `<claim> IS NULL` and only narrows. Written alone, or
+beside nothing but other tests, it would admit every request that lacks the
+claim, so it is refused there:
+
+```demesne invalid context=folder-people-and-tokens
+object space_settings {
+  table space_settings
+  scoped estate > space
+  permission view = @holds(folders:read) @rls maps select
+  admit select = @claim("folder_id", null)
+}
+```
+
+## Borrowing an admission
+
+`via object <object>-><verb>` lends the permission alone. `via object <object>
+admits <op> on <column>` asks instead whether the other table's policies for
+`<op>` admit its row: the permission that maps `<op>`, the arms for `<op>`, and
+that permission's `require`, as the point checks and exports answer. A token
+that may edit a folder through its arm then writes that folder's notes too:
+
+```demesne context=folder-people-and-tokens
+object folder {
+  table folders
+  scoped estate > space
+  relation confined: robot via closure paths(ancestor_id, descendant_id) on id from claim folder_id missing allow
+  permission view = @holds(folders:read)  @rls maps select
+  permission edit = @holds(folders:write) @rls maps update
+  admit select, update = @kind("robot") and @within(estate) and @within(space) and confined
+}
+
+object folder_note {
+  table folder_notes
+  scoped estate > space
+  relation folder_writer: person via object folder admits update on folder_id
+  permission view   = @holds(folders:read) @rls maps select
+  permission create = folder_writer        @rls maps insert
+}
+```
+
+The borrow calls `folder_admission_for_update(folder_id)`, a definer that
+answers as the folder's update policy would, and is `STRICT`, so a row with no
+folder is admitted by none of it. A policy never reads the folder's row in its
+place, as it may for a borrowed verb. The compiler refuses `pinned` and `for`
+beside `admits`, an operation no `@rls` permission of the object maps, and a
+borrow of an admission in a select permission that the accessor listing
+enumerates: the arms and the `require` name no readers to list.
+
+```demesne invalid context=folder-people-and-tokens
+object folder {
+  table folders
+  scoped estate > space
+  permission view = @holds(folders:read)  @rls maps select
+  permission edit = @holds(folders:write) @rls maps update
+}
+
+object folder_note {
+  table folder_notes
+  scoped estate > space
+  relation folder_writer: person via object folder admits update on folder_id for update
+  permission view   = @holds(folders:read) @rls maps select
+  permission create = folder_writer        @rls maps insert
+}
+```
+
+## An arm that binds its own level
+
+An arm is contained like the permission: the row's column at each level of its
+scope is held to the request's claim there. `admit <ops> at <level> = <expression>`
+drops that hold at the object's innermost level, for that arm alone, because
+its terms bind the level themselves. Here a person standing at the estate, with
+no space claim, writes a note at any space they may edit:
+
+```demesne context=folder-people-and-tokens
+object space {
+  table spaces
+  level space
+  scoped estate
+  permission view = @holds(folders:read)  @rls maps select
+  permission edit = @holds(folders:write) @rls maps update
+}
+
+object space_note {
+  table space_notes
+  scoped estate > space
+  relation space_writer: person via object space->edit on space_id
+  permission view   = @holds(folders:read)  @rls maps select
+  permission create = @holds(folders:write) @rls maps insert
+  admit insert at space = space_writer
+}
+```
+
+The arm compiles to the estate's conjunct and its terms, with no conjunct on
+`space_id`. The borrow asks the space's own row, which the space's rule holds to
+the request's estate, so a note lands only at a space the caller may edit there.
+Its function is `STRICT`, so a row with no space is admitted by none of it. The
+permission, the object's other arms and its `require` keep every conjunct.
+
+The compiler refuses an arm at a level unless the level is the innermost of the
+object's scope, a level above it stays to contain the row, and every branch of
+the expression borrows, unpinned, from the level's own object on the object's
+column for that level, a verb or an admission. A pinned borrow is asked at the claim, which the arm no
+longer holds the row to. What the borrow asks must also name the caller on
+every branch, through a relation to a principal, a grant, `@holds` or `@self`:
+a borrowed permission that tests only claims, such as `@scoped`,
+`@kind("robot")` or a closure from a claim, holds at every space the request's
+estate reaches. For an admission that means the permission and each of the
+object's arms for the operation. A borrow inside what is asked is followed in
+turn, to a depth of 16 borrows. A branch that binds nothing would admit a row
+at any space:
+
+```demesne invalid context=folder-people-and-tokens
+object space {
+  table spaces
+  level space
+  scoped estate
+  permission view = @holds(folders:read)  @rls maps select
+  permission edit = @holds(folders:write) @rls maps update
+}
+
+object space_note {
+  table space_notes
+  scoped estate > space
+  relation space_writer: person via object space->edit on space_id
+  permission view   = @holds(folders:read)  @rls maps select
+  permission create = @holds(folders:write) @rls maps insert
+  admit insert at space = space_writer + @kind("robot")
+}
+```
+
+## Exporting a permission
+
 `export <verb> as <name>(<column> <type> [as <parameter>], ...)` emits the
 operation's whole predicate (the permission, its admit arms and its `require`)
 as a boolean function over parameters in place of the row's columns. A

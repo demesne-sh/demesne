@@ -1,7 +1,7 @@
 use crate::{Files, need, spec_args};
 use demesne_emit_sql::{Policy, Sql};
 use demesne_gocompat::json::{self, Value};
-use demesne_syntax::{Finding, Object, PermNode, Pos, Repr, SpecFiles};
+use demesne_syntax::{Admit, Finding, Object, PermNode, Pos, Repr, SpecFiles};
 
 const MAX_EXPRESSION_DEPTH: usize = 128;
 
@@ -44,9 +44,15 @@ fn representation(repr: &Repr) -> String {
         Repr::Edge(r) => format!("edge {}", r.table),
         Repr::Role => "role".into(),
         Repr::Composition(r) => format!("composition {} ({} → {})", r.table, r.child_col, r.parent_col),
-        Repr::Closure(r) => format!("closure {} on {}", r.closure, r.col),
+        Repr::Closure(r) => match &r.from_column {
+            Some(other) => format!("closure {} on {} from column {other}", r.closure, r.col),
+            None => format!("closure {} on {}", r.closure, r.col),
+        },
         Repr::Group(r) => format!("group {} through {}", r.closure, r.edge),
-        Repr::Object(r) => format!("object {}.{} on {}", r.object, r.verb, r.col),
+        Repr::Object(r) => match &r.admits {
+            Some(op) => format!("object {} admits {op} on {}", r.object, r.col),
+            None => format!("object {}.{} on {}", r.object, r.verb, r.col),
+        },
         Repr::MemberIn(r) => format!("memberin {}", r.level),
         Repr::Grant(r) => format!("grant {}", r.table),
         Repr::Conditions(r) => format!("conditions {}", r.table),
@@ -85,6 +91,8 @@ fn relation_details(repr: &Repr) -> Value {
             ("Descendant column", r.descendant_col.clone()),
             ("Row column", r.col.clone()),
             ("Claim", r.claim.clone().unwrap_or_default()),
+            ("From column", r.from_column.clone().unwrap_or_default()),
+            ("Strict", if r.strict { "true".to_string() } else { String::new() }),
             ("Base table", r.base.clone().unwrap_or_default()),
             ("Base key", r.base_id.clone().unwrap_or_default()),
             ("Base parent", r.base_parent.clone().unwrap_or_default()),
@@ -104,6 +112,7 @@ fn relation_details(repr: &Repr) -> Value {
         Repr::Object(r) => vec![
             ("Object", r.object.clone()),
             ("Permission", r.verb.clone()),
+            ("Admits", r.admits.clone().unwrap_or_default()),
             ("Row column", r.col.clone()),
             ("Operation", r.op.clone().unwrap_or_default()),
             ("Pinned", r.pinned.to_string()),
@@ -128,6 +137,13 @@ fn argument(argument: &demesne_syntax::ArgSrc) -> String {
     }
 }
 
+fn inspected_admission(files: &SpecFiles, a: &Admit) -> Result<Value, String> {
+    let level = a.at.as_deref().map(|level| ("level", Value::str(level)));
+    Ok(object(
+        [("operations", Value::strings(&a.ops))].into_iter().chain(level).chain([("expression", expression(&a.tree, 0)?), ("source", position(files, a.pos))]),
+    ))
+}
+
 fn inspected_object(files: &SpecFiles, o: &Object, policies: &[Policy]) -> Result<Value, String> {
     let permissions = o
         .perms
@@ -149,6 +165,7 @@ fn inspected_object(files: &SpecFiles, o: &Object, policies: &[Policy]) -> Resul
         .iter()
         .map(|r| Ok(object([("verb", Value::str(&r.verb)), ("expression", expression(&r.tree, 0)?), ("source", position(files, r.pos))])))
         .collect::<Result<Vec<_>, String>>()?;
+    let admissions = o.admits.iter().map(|a| inspected_admission(files, a)).collect::<Result<Vec<_>, String>>()?;
     Ok(object([
         ("name", Value::str(&o.name)),
         ("table", Value::str(&o.table)),
@@ -181,15 +198,7 @@ fn inspected_object(files: &SpecFiles, o: &Object, policies: &[Policy]) -> Resul
         ),
         ("permissions", Value::Array(permissions)),
         ("requires", Value::Array(requires)),
-        (
-            "admissions",
-            Value::Array(
-                o.admits
-                    .iter()
-                    .map(|a| Ok(object([("operations", Value::strings(&a.ops)), ("expression", expression(&a.tree, 0)?), ("source", position(files, a.pos))])))
-                    .collect::<Result<Vec<_>, String>>()?,
-            ),
-        ),
+        ("admissions", Value::Array(admissions)),
         (
             "policies",
             Value::Array(

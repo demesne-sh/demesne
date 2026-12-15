@@ -1,5 +1,77 @@
 # Changelog
 
+## v13.0.0
+
+### An absent claim narrows a permission or an arm
+
+`@claim("<key>", null)` may stand beside a term that admits, in a `permission`
+or an `admit` arm, where before it was written only in a `require`. It still
+compiles to `<claim> IS NULL`, and it only narrows: written alone, as a branch
+of a union, or beside nothing but other tests, it would admit every request
+that lacks the claim, and `validate` refuses it there as it refuses `@row`. The
+accessor listing leaves it out of a conditional row, as it leaves out a negated
+claim, so the row may name more callers than the policy admits, never fewer.
+
+### An admit arm that binds its own level
+
+`admit <ops> at <level> = <expression>` is an arm whose terms bind the object's
+innermost level themselves. It compiles to the object's containment without the
+conjunct for `<level>` (that level's injected reaches go with it), beside the
+arm's terms. Every other level's conjunct stays, and the object's permissions,
+its other arms and its `require` keep every one. `validate` refuses the arm
+unless `<level>` is the innermost of the object's scope, a level above it stays,
+the object isn't the level's own entity, and every branch of the expression, in
+disjunctive normal form, carries an unpinned borrow, outside any `not`, from the
+level's own object on the object's column for that level. It also refuses the
+arm unless what each such borrow asks names the caller on every branch, through
+a relation to a principal, a grant, `@holds` or `@self`: for a verb, the
+permission; for an admission, the permission and each of the object's arms for
+the operation, through any borrow they make in turn, to a depth of 16 borrows.
+A borrowed permission that tests only claims, a closure from a claim among
+them, would hold at every row of the level. `inspect` lists the arm's `level`.
+
+`Admit` gains `at: Option<String>`.
+
+### A borrow of an object's admission
+
+`via object <object> admits <op> on <column>` asks whether the other table's
+policies for `<op>` admit the row the column names: the permission that maps
+`<op>`, the object's arms for `<op>`, and that permission's `require`, as its
+point checks and exports answer. `via object <object>-><verb>` still lends the
+permission alone, and compiles as before. The borrow calls a `STRICT` definer,
+`<object>_admission_for_<op>`, and is never read through the other table's rows.
+`validate` refuses it `pinned` or with `for`, for an operation no `@rls`
+permission of the object maps, and in a select permission the accessor listing
+enumerates, since the arms and the `require` name no readers. The write proof
+holds that an admission for `update` or `delete` implies the admission for
+`select` where the borrowed write isn't `blind`. An arm `at <level>` may be
+bound by such a borrow. `inspect` lists the operation as `Admits`.
+
+`ViaObject` gains `admits: Option<String>`, and `borrowed()`, which renders what
+a relation borrows; its `verb` is empty for an admission.
+
+### A closure between two of the row's columns
+
+`via closure <closure>(<first>, <second>) on <column> from column <other>
+[strict] missing allow|deny` relates two of the row's columns through the
+closure, `<other>` on the caller's side of the order: ancestor first, `<column>`
+must sit at or beneath `<other>`; descendant first, at or above it. `strict`
+leaves a node out of its own subtree. `missing` speaks for `<other>` being NULL;
+a NULL `<column>` fails either way. It compiles to a new `STRICT` definer,
+`<closure>_descends(ancestor, descendant, strict)`, which answers only for a
+pair whose `scope` column is the caller's claim at the level the base object
+holds that column for, so a caller cannot learn how nodes outside its own part
+of the tree are related. `validate` refuses the relation over a closure not
+declared with such a `base` and `scope`, with `<other>` the same column as
+`<column>`, and, since it names nobody, alone or as a branch of a union, as it
+refuses `@row`, and under `not` or inside a `none`, since its lookup is false
+outside the caller's part, where either would admit; the accessor listing
+refuses to enumerate it. Relations between
+two columns name no caller to `<closure>_reachable` and its sets. `inspect`
+lists `From column` and `Strict`.
+
+`ViaClosure` gains `from_column: Option<String>` and `strict: bool`.
+
 ## v12.0.1
 
 A grant to a role reads the caller's held-roles claim in a scalar subquery of
