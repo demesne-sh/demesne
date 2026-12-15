@@ -253,9 +253,9 @@ column for that level, a verb or an admission. A pinned borrow is asked at the c
 longer holds the row to. What the borrow asks must also name the caller on
 every branch, through a relation to a principal, a grant, `@holds` or `@self`:
 a borrowed permission that tests only claims, such as `@scoped`,
-`@kind("robot")` or a closure from a claim, holds at every space the request's
-estate reaches. For an admission that means the permission and each of the
-object's arms for the operation. A borrow inside what is asked is followed in
+`@kind("robot")` or a closure from some other claim, holds at every space the
+request's estate reaches. For an admission that means the permission and each of
+the object's arms for the operation. A borrow inside what is asked is followed in
 turn, to a depth of 16 borrows. A branch that binds nothing would admit a row
 at any space:
 
@@ -277,6 +277,44 @@ object space_note {
   admit insert at space = space_writer + @kind("robot")
 }
 ```
+
+A closure from the caller's own claim at the level does name the caller, under
+two conditions. Its relation reads the level's own object on its key, or on the
+parent edge its closure is kept from, walking down. And the same branch holds
+the row with a plain `@within` at every level above, so the row stays in the
+request's own estate. A space whose parent is at or beneath the caller's own
+space sits beneath it, never beside it. Here a robot records the making of a
+space it may make. That is a space beneath its own, or, for a robot standing at
+the estate with no space claim, any space of its estate:
+
+```demesne context=folder-people-and-tokens
+closure space_tree(ancestor_id, descendant_id)
+  base spaces(id, parent_id)
+
+object space {
+  table spaces
+  level space
+  scoped estate
+  relation made_beneath: robot via closure space_tree(ancestor_id, descendant_id) on parent_id from claim space_id missing allow
+  permission view   = @holds(folders:read)  @rls maps select
+  permission create = @holds(folders:write) @rls maps insert
+  admit insert = @kind("robot") and @within(estate) and made_beneath
+}
+
+object space_note {
+  table space_notes
+  scoped estate > space
+  relation space_maker: robot via object space admits insert on space_id
+  permission view   = @holds(folders:read)  @rls maps select
+  permission create = @holds(folders:write) @rls maps insert
+  admit insert at space = space_maker
+}
+```
+
+The closure still names nobody in four cases: it comes from any other claim, it
+reads any other column, it reads the parent edge upward, or the branch's
+`@within` is missing, `nullable` or inside a union. It also names nobody when
+what it reads is reached through a further borrow.
 
 ## Exporting a permission
 

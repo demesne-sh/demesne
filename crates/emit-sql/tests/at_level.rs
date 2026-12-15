@@ -241,3 +241,132 @@ fn a_chain_of_borrows_is_followed_to_what_it_names_within_sixteen_borrows() {
         assert!(err.contains(nameless), "{what}: {err}");
     }
 }
+
+fn tree(space_extra: &str, relation: &str, arm: &str) -> String {
+    format!(
+        "topology {{ level estate level site parent estate level space parent site }}
+subject member {{ anchor space; reach self; identifies sub; roles none; binds owner }}
+closure lineage(anc, des)
+  base spaces(id, parent_id)
+object space {{
+  table spaces
+  level space
+  scoped estate > site
+  relation owner: member via owner_id
+  relation beneath: member via closure lineage(anc, des) on id from claim space_id missing allow
+  relation made_beneath: member via closure lineage(anc, des) on parent_id from claim space_id missing allow
+  permission view   = owner @rls maps select
+  permission edit   = owner @rls maps update
+  permission create = owner @rls maps insert
+{space_extra}
+}}
+object note {{
+  table notes
+  scoped estate > site > space
+  relation {relation}
+  permission add = @self(author_id) @rls maps insert
+  admit insert at space = {arm}
+}}
+"
+    )
+}
+
+const IN_REACH: &str = "in_reach: member via object space->reached on space_id";
+const SPACE_MADE: &str = "space_made: member via object space admits insert on space_id";
+const HELD: &str = "@within(estate) and @within(site)";
+
+fn reached(expr: &str) -> String {
+    format!("  permission reached = {expr} @rls predicate")
+}
+
+#[test]
+fn a_closure_from_the_levels_own_claim_names_the_caller_where_its_branch_holds_every_level_above() {
+    let admitted = [
+        ("on the key", reached(&format!("{HELD} and beneath")), IN_REACH, "in_reach"),
+        (
+            "on the key, refusing a request without the claim",
+            format!(
+                "  relation beneath_only: member via closure lineage(anc, des) on id from claim space_id missing deny\n{}",
+                reached(&format!("{HELD} and beneath_only"))
+            ),
+            IN_REACH,
+            "in_reach",
+        ),
+        ("beside holds in an `and` of their own", reached("@within(estate) and (@within(site) and beneath)"), IN_REACH, "in_reach"),
+        ("in a union the holds stand beside", reached(&format!("{HELD} and (beneath + made_beneath)")), IN_REACH, "in_reach"),
+        (
+            "in an arm for the borrowed operation",
+            format!("  admit select, update = @kind(\"robot\") and {HELD} and beneath and @claim(\"spaces_read\", \"true\")"),
+            SPACE_ADMITS,
+            "space_admits",
+        ),
+        (
+            "on the parent edge its closure walks down, in an arm for an insert",
+            format!("  admit insert = @kind(\"robot\") and {HELD} and made_beneath"),
+            SPACE_MADE,
+            "space_made",
+        ),
+    ];
+    for (what, space, relation, arm) in admitted {
+        let src = tree(&space, relation, arm);
+        assert_eq!(validation(&src), "", "{what}:\n{src}");
+    }
+}
+
+#[test]
+fn a_closure_from_a_claim_names_nobody_unless_the_levels_own_claim_reads_its_key_or_parent_edge_down_held_above() {
+    let refused = [
+        (
+            "a claim other than the level's own",
+            format!(
+                "  relation picked: member via closure lineage(anc, des) on id from claim picked_space missing allow\n{}",
+                reached(&format!("{HELD} and picked"))
+            ),
+            "@within(estate) and @within(site) and picked",
+        ),
+        ("the estate left unheld", reached("@within(site) and beneath"), "@within(site) and beneath"),
+        ("the site left unheld", reached("@within(estate) and beneath"), "@within(estate) and beneath"),
+        (
+            "a hold inside a union beside the closure",
+            reached("@within(estate) and (@within(site) + @kind(\"robot\")) and beneath"),
+            "@within(estate) and @within(site) and beneath",
+        ),
+        (
+            "a hold that lets a row with no site through",
+            reached("@within(estate) and @within(site nullable) and beneath"),
+            "@within(estate) and @within(site nullable) and beneath",
+        ),
+        (
+            "a column that holds a space but is not the parent edge",
+            format!(
+                "  relation moved_beneath: member via closure lineage(anc, des) on moved_from from claim space_id missing allow\n{}",
+                reached(&format!("{HELD} and moved_beneath"))
+            ),
+            "@within(estate) and @within(site) and moved_beneath",
+        ),
+        (
+            "the parent edge read upward",
+            format!(
+                "  relation made_above: member via closure lineage(des, anc) on parent_id from claim space_id missing deny\n{}",
+                reached(&format!("{HELD} and made_above"))
+            ),
+            "@within(estate) and @within(site) and made_above",
+        ),
+    ];
+    for (what, space, branch) in refused {
+        let err = validation(&tree(&space, IN_REACH, "in_reach"));
+        assert!(err.contains(&format!("the borrow `in_reach` asks space->reached, whose branch `{branch}` names nobody")), "{what}: {err}");
+        assert!(err.contains("through a closure from the caller's own claim \"space_id\" on \"space\"'s key"), "{what}: {err}");
+    }
+}
+
+#[test]
+fn a_closure_names_the_caller_only_on_the_levels_own_object_and_not_through_a_further_borrow() {
+    let room = format!(
+        "object room {{\n  table rooms\n  scoped estate > site\n  relation beneath: member via closure lineage(anc, des) on space_id from claim space_id missing allow\n  permission near = {HELD} and beneath @rls predicate\n}}\n"
+    );
+    let src =
+        tree("  relation room_near: member via object room->near on room_id\n  permission reached = room_near @rls predicate", IN_REACH, "in_reach") + &room;
+    let err = validation(&src);
+    assert!(err.contains("the borrow `in_reach` asks space->reached, whose branch `room_near` names nobody"), "{err}");
+}
