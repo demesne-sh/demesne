@@ -45,12 +45,14 @@ fn an_arm_at_a_level_drops_that_levels_conjunct_and_keeps_the_one_above() {
     for (op, ops, name) in [("insert", "insert", "notes_insert"), ("update", "select, update", "notes_update")] {
         let (_, plain) = policy(&spec(&format!("  admit {ops} = writer")), name);
         let (using, at) = policy(&spec(&format!("  admit {ops} at space = writer")), name);
-        assert_eq!(plain.matches("space_id = ").count(), 2, "the permission and the plain arm each hold the space: {plain}");
-        assert_eq!(at.matches("space_id = ").count(), 1, "only the permission holds the space: {at}");
-        assert_eq!(at.matches("estate_id = ").count(), 2, "the permission and the arm each hold the estate: {at}");
+        assert_eq!(plain.matches("space_id = ").count(), 1, "the plain arm holds the space: {plain}");
+        assert_eq!(plain.matches("estate_id = ").count(), 1, "the plain arm holds the estate: {plain}");
+        assert_eq!(at.matches("space_id = ").count(), 0, "the arm at the space drops the space's conjunct: {at}");
+        assert_eq!(at.matches("estate_id = ").count(), 1, "the arm at the space keeps the estate's: {at}");
         assert!(at.contains("space_can_edit(space_id)"), "{at}");
         if op == "update" {
-            assert_eq!(using.matches("space_id = ").count(), 1, "the row an update finds is held as the row it writes: {using}");
+            assert_eq!(using.matches("space_id = ").count(), 0, "the row an update finds is held as the row it writes: {using}");
+            assert_eq!(using.matches("estate_id = ").count(), 1, "{using}");
             assert!(using.contains("space_can_edit(space_id)"), "{using}");
         }
     }
@@ -58,11 +60,14 @@ fn an_arm_at_a_level_drops_that_levels_conjunct_and_keeps_the_one_above() {
 
 #[test]
 fn an_arm_at_a_level_leaves_the_objects_other_arms_and_permissions_contained() {
-    let (_, check) = policy(&spec("  admit insert at space = writer\n  admit insert = @kind(\"robot\")"), "notes_insert");
+    let contained =
+        spec("  admit insert at space = writer\n  admit insert = @kind(\"robot\")").replace("permission add  = @self(author_id)", "permission add  = writer");
+    let (_, check) = policy(&contained, "notes_insert");
     assert_eq!(check.matches("space_id = ").count(), 2, "the permission and the robot's arm hold the space: {check}");
-    let (using, _) = policy(&spec("  admit insert at space = writer"), "notes_select");
-    assert_eq!(using.matches("space_id = ").count(), 1, "the select permission holds the space: {using}");
-    assert!(!using.contains("space_can_edit"), "an insert arm adds nothing to the reads: {using}");
+    assert_eq!(check.matches("estate_id = ").count(), 3, "the permission and both arms hold the estate: {check}");
+    let (with_arm, _) = policy(&spec("  admit insert at space = writer"), "notes_select");
+    let (without, _) = policy(&spec(""), "notes_select");
+    assert_eq!(with_arm, without, "an insert arm adds nothing to the reads");
 }
 
 #[test]
@@ -100,7 +105,9 @@ subject member { anchor space; reach self; identifies sub; roles none; binds own
 object space {
   table spaces
   level space
+  scoped space
   relation owner: member via owner_id
+  permission view = owner @rls maps select
   permission edit = owner @rls maps update
 }
 object note {

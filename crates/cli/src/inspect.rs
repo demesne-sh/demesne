@@ -1,7 +1,7 @@
 use crate::{Files, need, spec_args};
 use demesne_emit_sql::{Policy, Sql};
 use demesne_gocompat::json::{self, Value};
-use demesne_syntax::{Finding, Object, PermNode, Pos, Repr, SpecFiles};
+use demesne_syntax::{Admit, Finding, Object, PermNode, Pos, Repr, SpecFiles};
 
 const MAX_EXPRESSION_DEPTH: usize = 128;
 
@@ -137,6 +137,13 @@ fn argument(argument: &demesne_syntax::ArgSrc) -> String {
     }
 }
 
+fn inspected_admission(files: &SpecFiles, a: &Admit) -> Result<Value, String> {
+    let level = a.at.as_deref().map(|level| ("level", Value::str(level)));
+    Ok(object(
+        [("operations", Value::strings(&a.ops))].into_iter().chain(level).chain([("expression", expression(&a.tree, 0)?), ("source", position(files, a.pos))]),
+    ))
+}
+
 fn inspected_object(files: &SpecFiles, o: &Object, policies: &[Policy]) -> Result<Value, String> {
     let permissions = o
         .perms
@@ -158,6 +165,7 @@ fn inspected_object(files: &SpecFiles, o: &Object, policies: &[Policy]) -> Resul
         .iter()
         .map(|r| Ok(object([("verb", Value::str(&r.verb)), ("expression", expression(&r.tree, 0)?), ("source", position(files, r.pos))])))
         .collect::<Result<Vec<_>, String>>()?;
+    let admissions = o.admits.iter().map(|a| inspected_admission(files, a)).collect::<Result<Vec<_>, String>>()?;
     Ok(object([
         ("name", Value::str(&o.name)),
         ("table", Value::str(&o.table)),
@@ -190,23 +198,7 @@ fn inspected_object(files: &SpecFiles, o: &Object, policies: &[Policy]) -> Resul
         ),
         ("permissions", Value::Array(permissions)),
         ("requires", Value::Array(requires)),
-        (
-            "admissions",
-            Value::Array(
-                o.admits
-                    .iter()
-                    .map(|a| {
-                        let level = a.at.as_deref().map(|level| ("level", Value::str(level)));
-                        Ok(object(
-                            [("operations", Value::strings(&a.ops))]
-                                .into_iter()
-                                .chain(level)
-                                .chain([("expression", expression(&a.tree, 0)?), ("source", position(files, a.pos))]),
-                        ))
-                    })
-                    .collect::<Result<Vec<_>, String>>()?,
-            ),
-        ),
+        ("admissions", Value::Array(admissions)),
         (
             "policies",
             Value::Array(
