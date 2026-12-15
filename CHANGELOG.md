@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v13.0.0
 
 ### An absent claim narrows a permission or an arm
 
