@@ -1,5 +1,16 @@
 # Changelog
 
+## v12.0.1
+
+A grant to a role reads the caller's held-roles claim in a scalar subquery of
+its own, `(SELECT (NULLIF(current_setting(…), '')::json -> '<claim>')::jsonb)`,
+the form every other read of the claims takes, which Postgres runs once as an
+`InitPlan`. 12.0.0's `<base>_to_role_or_anyone` definer read the claim inside
+the `ARRAY` subquery that lists the held roles, so a check holding an adopter's
+SQL to one read of the claims per statement could not tell it from a read made
+once a row: a subquery under `ARRAY`, `EXISTS` or `IN` may be correlated. The
+definer answers as before.
+
 ## v12.0.0
 
 ### Grants to a role and to anyone
