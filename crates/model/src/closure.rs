@@ -1,6 +1,7 @@
 //! The edge every relation over a closure table is read against, and the direction each relation reads it in.
 
-use demesne_syntax::{Closure, Repr, Spec, ViaClosure};
+use crate::SpecExt;
+use demesne_syntax::{Closure, Level, Repr, Spec, ViaClosure};
 
 /// Which way a closure relation reads the edge from the caller to the row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +87,18 @@ pub fn edge<'a>(s: &'a Spec, table: &'a str) -> Option<Edge<'a>> {
         base: relations_over(s, table).find_map(relation_base),
         declared: None,
     })
+}
+
+/// Returns the level a declared closure is partitioned by, or `None` when it is not declared with a `scope` that names one.
+///
+/// The closure's maintenance copies its `scope` column from the base row, so the level is the one whose scope column, on
+/// the object over the base table, is that column: a pair whose scope is the caller's claim there lies in the caller's part.
+#[must_use]
+pub fn scope_level<'a>(s: &'a Spec, edge: &Edge<'a>) -> Option<&'a Level> {
+    let scope = edge.declared?.scope_col.as_deref()?;
+    let base = edge.base?;
+    let owner = s.objects.iter().find(|o| o.table == base.table)?;
+    owner.scoped.iter().filter_map(|l| crate::topology::level_by_name(s, l)).find(|l| !l.is_virtual && s.scope_col(owner, &l.name) == scope)
 }
 
 /// Every closure the spec relates through or declares, each once.

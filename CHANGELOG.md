@@ -45,6 +45,26 @@ bound by such a borrow. `inspect` lists the operation as `Admits`.
 `ViaObject` gains `admits: Option<String>`, and `borrowed()`, which renders what
 a relation borrows; its `verb` is empty for an admission.
 
+### A closure between two of the row's columns
+
+`via closure <closure>(<first>, <second>) on <column> from column <other>
+[strict] missing allow|deny` relates two of the row's columns through the
+closure, `<other>` on the caller's side of the order: ancestor first, `<column>`
+must sit at or beneath `<other>`; descendant first, at or above it. `strict`
+leaves a node out of its own subtree. `missing` speaks for `<other>` being NULL;
+a NULL `<column>` fails either way. It compiles to a new `STRICT` definer,
+`<closure>_descends(ancestor, descendant, strict)`, which answers only for a
+pair whose `scope` column is the caller's claim at the level the base object
+holds that column for, so a caller cannot learn how nodes outside its own part
+of the tree are related. `validate` refuses the relation over a closure not
+declared with such a `base` and `scope`, with `<other>` the same column as
+`<column>`, and, since it names nobody, alone or as a branch of a union, as it
+refuses `@row`; the accessor listing refuses to enumerate it. Relations between
+two columns name no caller to `<closure>_reachable` and its sets. `inspect`
+lists `From column` and `Strict`.
+
+`ViaClosure` gains `from_column: Option<String>` and `strict: bool`.
+
 ## v12.0.1
 
 A grant to a role reads the caller's held-roles claim in a scalar subquery of

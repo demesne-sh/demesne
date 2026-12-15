@@ -109,6 +109,75 @@ it must already be right.
   `<closure>_scope_fixed` for a changed scope column. Insert a parent before
   its children. Within one statement that means listing it first.
 
+## Two columns of one row
+
+A closure relation can compare two of the row's columns where it would
+otherwise compare a column with a claim. `from column <column>` names the row's
+other column, which takes the caller's side of the order. An assignment may name
+a team only at or beneath the team that leads it:
+
+```demesne context=estate-spaces
+closure lineage(ancestor_id, descendant_id)
+  base teams(id, parent_id)
+  scope space_id
+
+object team {
+  table teams
+  scoped estate > space
+  permission view = @scoped @rls maps select
+}
+
+object assignment {
+  table assignments
+  scoped estate > space
+  relation within_lead: member via closure lineage(ancestor_id, descendant_id) on team_id from column lead_team_id missing allow
+  relation over_lead:   member via closure lineage(descendant_id, ancestor_id) on team_id from column lead_team_id strict missing deny
+  permission view   = @scoped @rls maps select
+  permission create = @scoped @rls maps insert
+  require create    = within_lead
+  permission escalate = @scoped and over_lead @rls maps update
+}
+```
+
+Ancestor first, the row's `team_id` must sit at or beneath its `lead_team_id`.
+Descendant first, at or above it. `strict`, after the column, leaves a node out
+of its own subtree, so `over_lead` holds only for a team strictly above the
+lead. `missing` speaks for the other column: `missing allow` passes a row with
+no `lead_team_id` and `missing deny` refuses it. A row whose own `team_id` is
+NULL is in no subtree, so it fails either way.
+
+Each relation compiles to one lookup generated for the closure,
+`<closure>_descends(ancestor, descendant, strict)`:
+
+```sql
+(lead_team_id IS NULL OR (team_id IS NOT NULL AND auth.lineage_descends(lead_team_id, team_id, false)))
+```
+
+The lookup answers only for pairs in the caller's own part of the closure, so
+the closure must be declared with `base` and a `scope` that the base object
+holds at one of its levels, here the space. The lookup is true only for a pair
+whose scope is the caller's claim at that level, and a caller with no such claim
+gets false. A relation between two columns over any other closure is refused,
+since its lookup would tell any caller how any two nodes are related:
+
+```demesne invalid context=estate-spaces
+closure lineage(ancestor_id, descendant_id)
+
+object assignment {
+  table assignments
+  scoped estate > space
+  relation within_lead: member via closure lineage(ancestor_id, descendant_id) on team_id from column lead_team_id missing allow
+  permission view   = @scoped @rls maps select
+  permission create = @scoped @rls maps insert
+  require create    = within_lead
+}
+```
+
+Like `@row`, such a relation tests the row and names nobody, so it only
+narrows: write it in a `require`, or in an `and` beside a term that grants.
+Alone or as a branch of a union it is refused, and an accessor listing cannot
+enumerate it.
+
 ## The nearest declaration
 
 Settings often inherit down a tree: a folder uses its own theme, or its

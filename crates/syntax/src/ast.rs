@@ -796,6 +796,10 @@ pub struct ViaClosure {
     pub base_parent: Option<String>,
     pub col: String,
     pub claim: Option<String>,
+    /// `from column <col>`: the row's column the closure compares `col` with, where a claim is compared otherwise.
+    pub from_column: Option<String>,
+    /// `strict`: beside `from column`, a node is neither beneath nor above itself.
+    pub strict: bool,
     pub missing: Option<String>,
 }
 

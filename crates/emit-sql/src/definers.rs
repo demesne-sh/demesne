@@ -159,7 +159,7 @@ fn sql_text_or_null(v: &str) -> String {
 
 fn accessor_repr_covered(r: &Repr) -> bool {
     match r {
-        Repr::Closure(c) => c.claim.is_none(),
+        Repr::Closure(c) => c.claim.is_none() && c.from_column.is_none(),
         Repr::Column(_) | Repr::Grant(_) | Repr::Role | Repr::Group(_) | Repr::Composition(_) => true,
         _ => false,
     }
@@ -423,6 +423,7 @@ impl Sql<'_> {
         self.def_emit_accessors(&mut defs)?;
         self.def_emit_structural_accessors(&mut defs)?;
         self.def_emit_closure(&mut defs);
+        self.def_emit_closure_between(&mut defs);
         self.def_emit_group(&mut defs);
         self.def_emit_keyed_edges(&mut defs);
         self.def_emit_declared(&mut defs);
@@ -1208,13 +1209,39 @@ impl Sql<'_> {
         }
     }
 
+    fn def_emit_closure_between(&self, defs: &mut Definers) {
+        for edge in closure::edges(self.s) {
+            if !closure::relations_over(self.s, edge.table).any(|c| c.from_column.is_some()) {
+                continue;
+            }
+            let (Some(level), Some(scope)) = (closure::scope_level(self.s, &edge), edge.declared.and_then(|d| d.scope_col.as_deref())) else { continue };
+            let name = format!("{}_descends", edge.definer_base());
+            if !defs.claim(&name) {
+                continue;
+            }
+            let conj = [
+                format!("{} = p_ancestor", edge.ancestor_col),
+                format!("{} = p_descendant", edge.descendant_col),
+                format!("(NOT p_strict OR {} <> {})", edge.ancestor_col, edge.descendant_col),
+                format!("{scope} = {}", self.session_claim(&level.claim_key())),
+            ];
+            defs.fns.push(GenFn {
+                name,
+                strict: true,
+                params: vec![Param::id("p_ancestor"), Param::id("p_descendant"), Param::typed("p_strict", "boolean")],
+                body: grant_edge_exists(edge.table, &conj),
+                ..Default::default()
+            });
+        }
+    }
+
     fn closure_callers(&self, table: &str) -> Vec<String> {
         let owner = |obj: &Object| obj.scoped.last().and_then(|level| self.s.owner_subject(level)).map(|sub| sub.identifies().to_string()).unwrap_or_default();
         let named: Vec<String> = self
             .s
             .relations()
             .filter_map(|(obj, r)| match &r.repr {
-                Repr::Closure(c) if c.closure == table => Some(c.claim.clone().unwrap_or_else(|| owner(obj))),
+                Repr::Closure(c) if c.closure == table && c.from_column.is_none() => Some(c.claim.clone().unwrap_or_else(|| owner(obj))),
                 _ => None,
             })
             .collect();
@@ -1776,6 +1803,14 @@ impl Sql<'_> {
             Repr::Grant(vg) => Ok(grant_accessor_branch(vg)),
             Repr::Group(g) => Ok(group_accessor_branch(&obj.table, obj.pk(), kind, g, &self.group_flat_name(obj, r, g))),
             Repr::Closure(c) => {
+                if let Some(other) = &c.from_column {
+                    return Err(format!(
+                        "relation {} compares the row's {} with its {} in the closure, which names no principal to enumerate",
+                        quote(name),
+                        quote(&c.col),
+                        quote(other)
+                    ));
+                }
                 if let Some(claim) = &c.claim {
                     return Err(format!("relation {} is confined by the caller's {} claim, which names no principal to enumerate", quote(name), quote(claim)));
                 }

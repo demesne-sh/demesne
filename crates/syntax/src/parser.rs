@@ -1059,11 +1059,18 @@ impl Parser {
             base_parent: non_empty(base_cols[1].clone()),
             col,
             claim: None,
+            from_column: None,
+            strict: false,
             missing: None,
         };
         if self.accept_kw("from") {
-            self.expect_kw("claim")?;
-            c.claim = Some(self.ident()?);
+            if self.accept_kw("column") {
+                c.from_column = Some(self.ident()?);
+                c.strict = self.accept_kw("strict");
+            } else {
+                self.expect_kw("claim")?;
+                c.claim = Some(self.ident()?);
+            }
             self.expect_kw("missing")?;
             c.missing = Some(self.ident()?);
         }

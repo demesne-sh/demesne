@@ -1389,6 +1389,23 @@ impl Sql<'_> {
         }])
     }
 
+    fn closure_between(&self, c: &ViaClosure, other: &str) -> R<String> {
+        let edge = closure::edge(self.s, &c.closure).ok_or_else(|| format!("closure {} has no edge", quote(&c.closure)))?;
+        let direction = edge.relation_direction(c).ok_or_else(|| {
+            format!(
+                "closure {}({}, {}) matches no edge of the closure, which is ({}, {})",
+                c.closure, c.ancestor_col, c.descendant_col, edge.ancestor_col, edge.descendant_col
+            )
+        })?;
+        let (ancestor, descendant) = match direction {
+            Direction::Down => (other, c.col.as_str()),
+            Direction::Up => (c.col.as_str(), other),
+        };
+        let call = format!("{}.{}_descends({ancestor}, {descendant}, {})", self.s.definer_schema(), edge.definer_base(), c.strict);
+        let known = format!("{} IS NOT NULL AND {call}", c.col);
+        Ok(if c.missing.as_deref() == Some("allow") { format!("({other} IS NULL OR ({known}))") } else { format!("({other} IS NOT NULL AND {known})") })
+    }
+
     fn closure_lookup(&self, c: &ViaClosure, caller: &str) -> R<String> {
         let schema = self.s.definer_schema();
         let edge = closure::edge(self.s, &c.closure).ok_or_else(|| format!("closure {} has no edge", quote(&c.closure)))?;
@@ -1492,6 +1509,9 @@ impl Sql<'_> {
     }
 
     fn rls_closure_frag(&self, obj: &Object, r: &Relation, c: &ViaClosure, cust_claim: &str) -> R<Vec<String>> {
+        if let Some(other) = &c.from_column {
+            return Ok(vec![self.closure_between(c, other)?]);
+        }
         let Some(claim) = &c.claim else {
             let form = |keys: &[&str]| {
                 let base = c

@@ -44,7 +44,10 @@ fn representation(repr: &Repr) -> String {
         Repr::Edge(r) => format!("edge {}", r.table),
         Repr::Role => "role".into(),
         Repr::Composition(r) => format!("composition {} ({} → {})", r.table, r.child_col, r.parent_col),
-        Repr::Closure(r) => format!("closure {} on {}", r.closure, r.col),
+        Repr::Closure(r) => match &r.from_column {
+            Some(other) => format!("closure {} on {} from column {other}", r.closure, r.col),
+            None => format!("closure {} on {}", r.closure, r.col),
+        },
         Repr::Group(r) => format!("group {} through {}", r.closure, r.edge),
         Repr::Object(r) => match &r.admits {
             Some(op) => format!("object {} admits {op} on {}", r.object, r.col),
@@ -88,6 +91,8 @@ fn relation_details(repr: &Repr) -> Value {
             ("Descendant column", r.descendant_col.clone()),
             ("Row column", r.col.clone()),
             ("Claim", r.claim.clone().unwrap_or_default()),
+            ("From column", r.from_column.clone().unwrap_or_default()),
+            ("Strict", if r.strict { "true".to_string() } else { String::new() }),
             ("Base table", r.base.clone().unwrap_or_default()),
             ("Base key", r.base_id.clone().unwrap_or_default()),
             ("Base parent", r.base_parent.clone().unwrap_or_default()),

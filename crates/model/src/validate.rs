@@ -721,6 +721,10 @@ fn check_closure_relation(s: &Spec, o: &Object, r: &Relation, c: &ViaClosure) ->
             )));
         }
     }
+    if let Some(other) = &c.from_column {
+        errs.extend(check_closure_between(s, c, other, edge.as_ref()).into_iter().map(at));
+        return errs;
+    }
     let Some(claim) = &c.claim else {
         let declared_base = edge.is_some_and(|e| e.declared.is_some() && e.base.is_some());
         if c.base.is_none() && !declared_base {
@@ -741,6 +745,24 @@ fn check_closure_relation(s: &Spec, o: &Object, r: &Relation, c: &ViaClosure) ->
             quote(claim),
             quote(missing)
         )));
+    }
+    errs
+}
+
+fn check_closure_between(s: &Spec, c: &ViaClosure, other: &str, edge: Option<&closure::Edge<'_>>) -> Vec<String> {
+    let mut errs = Vec::new();
+    if other == c.col {
+        errs.push(format!("closure {} compares {} with itself — `from column` names the row's other column", c.closure, quote(other)));
+    }
+    let missing = c.missing.as_deref().unwrap_or("");
+    if missing != "allow" && missing != "deny" {
+        errs.push(format!("closure {} from column {}: missing must be allow or deny, got {}", c.closure, quote(other), quote(missing)));
+    }
+    if edge.and_then(|e| closure::scope_level(s, e)).is_none() {
+        errs.push(format!(
+            "closure {} compares two of the row's columns, and its function answers only for pairs in the caller's own part of the closure: declare `closure {}(…)` with `base` and a `scope` column that the base object holds at one of its levels",
+            c.closure, c.closure
+        ));
     }
     errs
 }
@@ -1074,31 +1096,35 @@ fn require_positive(n: &PermNode) -> bool {
     }
 }
 
-fn narrows_only(n: &PermNode) -> bool {
-    is_row_leaf(n) || matches!(n, PermNode::Leaf(t) if matches!(t.builtin(), "slot_held" | "element_held") || t.claim_absent())
+fn narrows_only(n: &PermNode, rels: &Rels) -> bool {
+    is_row_leaf(n) || matches!(n, PermNode::Leaf(t) if matches!(t.builtin(), "slot_held" | "element_held") || t.claim_absent() || compares_row_columns(t, rels))
+}
+
+fn compares_row_columns(t: &Term, rels: &Rels) -> bool {
+    t.walk_verb().is_empty() && rels.get(t.ident()).is_some_and(|r| matches!(&r.repr, Repr::Closure(c) if c.from_column.is_some()))
 }
 
 fn narrowing_tree(n: &PermNode, rels: &Rels) -> bool {
     match n {
-        PermNode::Leaf(_) => narrows_only(n) || conditions_leaf(n, rels).is_some(),
+        PermNode::Leaf(_) => narrows_only(n, rels) || conditions_leaf(n, rels).is_some(),
         PermNode::Not(k) => narrowing_tree(k, rels),
         PermNode::And(kids) | PermNode::Or(kids) => !kids.is_empty() && kids.iter().all(|k| narrowing_tree(k, rels)),
     }
 }
 
-fn first_test(n: &PermNode) -> Option<&Term> {
+fn first_test<'a>(n: &'a PermNode, rels: &Rels) -> Option<&'a Term> {
     match n {
-        PermNode::Leaf(t) => narrows_only(n).then_some(t),
-        PermNode::Not(k) => first_test(k),
-        PermNode::And(kids) | PermNode::Or(kids) => kids.iter().find_map(first_test),
+        PermNode::Leaf(t) => narrows_only(n, rels).then_some(t),
+        PermNode::Not(k) => first_test(k, rels),
+        PermNode::And(kids) | PermNode::Or(kids) => kids.iter().find_map(|k| first_test(k, rels)),
     }
 }
 
 fn row_term_admitting<'a>(n: &'a PermNode, rels: &Rels) -> Option<&'a Term> {
     match n {
-        PermNode::Leaf(t) => narrows_only(n).then_some(t),
+        PermNode::Leaf(t) => narrows_only(n, rels).then_some(t),
         PermNode::Not(k) => {
-            if narrows_only(k) {
+            if narrows_only(k, rels) {
                 return k.term();
             }
             row_term_admitting(k, rels)
@@ -1112,7 +1138,7 @@ fn row_term_admitting_conjunction<'a>(kids: &'a [PermNode], rels: &Rels) -> Opti
     let mut row_term: Option<&Term> = None;
     let mut grants = false;
     for k in kids {
-        if let Some(leaf) = first_test(k).filter(|_| narrowing_tree(k, rels)) {
+        if let Some(leaf) = first_test(k, rels).filter(|_| narrowing_tree(k, rels)) {
             row_term = Some(leaf);
             continue;
         }
