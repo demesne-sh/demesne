@@ -130,7 +130,10 @@ fn a_comparison_inside_a_none_is_negated_and_inside_an_every_is_not() {
             ),
         );
         let s = demesne_syntax::parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
-        validate(&s).err().map(|e| e.to_string()).unwrap_or_default()
+        match validate(&s) {
+            Ok(()) => String::new(),
+            Err(e) => e.to_string(),
+        }
     };
     let none = inside("none");
     assert!(none.contains(negated), "a `none` admits where its brackets are false: {none}");

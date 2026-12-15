@@ -135,7 +135,10 @@ fn with_space(space_extra: &str, relation: &str, arm: &str) -> String {
 
 fn validation(src: &str) -> String {
     let s = demesne_syntax::parse(src).unwrap_or_else(|e| panic!("{e}\n{src}"));
-    validate(&s).err().map(|e| e.to_string()).unwrap_or_default()
+    match validate(&s) {
+        Ok(()) => String::new(),
+        Err(e) => e.to_string(),
+    }
 }
 
 const SEER: &str = "seer: member via object space->seen on space_id";
@@ -211,19 +214,21 @@ fn a_borrow_must_come_from_the_levels_own_object_on_its_column_and_name_no_verb(
 }
 
 fn chain(links: usize, last: &str) -> String {
-    let mut src = with_space("  permission seen = next @rls predicate", SEER, "admit insert at space = seer").replace(
+    let head = with_space("  permission seen = next @rls predicate", SEER, "admit insert at space = seer").replace(
         "  relation owner: member via owner_id\n",
         "  relation owner: member via owner_id\n  relation next: member via object link1->see on next_id\n",
     );
-    for i in 1..=links {
-        let body = if i == links {
-            format!("  relation owner: member via owner_id\n  permission see = {last} @rls predicate")
-        } else {
-            format!("  relation next: member via object link{}->see on next_id\n  permission see = next @rls predicate", i + 1)
-        };
-        src.push_str(&format!("object link{i} {{\n  table link{i}s\n  scoped estate\n{body}\n}}\n"));
-    }
-    src
+    let objects: String = (1..=links)
+        .map(|i| {
+            let body = if i == links {
+                format!("  relation owner: member via owner_id\n  permission see = {last} @rls predicate")
+            } else {
+                format!("  relation next: member via object link{}->see on next_id\n  permission see = next @rls predicate", i + 1)
+            };
+            format!("object link{i} {{\n  table link{i}s\n  scoped estate\n{body}\n}}\n")
+        })
+        .collect();
+    head + &objects
 }
 
 #[test]
