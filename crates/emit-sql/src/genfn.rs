@@ -147,6 +147,15 @@ pub struct Bound {
     pub remembered: Option<String>,
 }
 
+/// A value read from the claims that a function keeps for as long as the claims setting keeps its text.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeptClaim {
+    /// The PL/pgSQL statement that keeps the value, which runs before anything reads it.
+    pub first: String,
+    /// The body that reads the kept value, and answers as [`GenFn::body`] does.
+    pub body: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GenFn {
     pub name: String,
@@ -166,6 +175,8 @@ pub struct GenFn {
     /// Whose rights the function runs with.
     pub security: Security,
     pub bound: Option<Bound>,
+    /// What a copy of the function in PL/pgSQL reads in place of the claims.
+    pub kept: Option<KeptClaim>,
     /// The parameter the generator filled from a principal. A function PUBLIC may run answers only when it is one of the caller's own claims.
     pub principal: Option<String>,
     /// The identity claims of the subjects whose principal [`GenFn::principal`] holds. A function PUBLIC may run is

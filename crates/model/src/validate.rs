@@ -2407,6 +2407,9 @@ fn validate_role_forms(s: &Spec) -> Vec<Finding> {
         if rs.roles_table.is_none() && !(rs.forms.is_empty() && rs.unversioned.is_empty() && rs.active.is_empty()) {
             errs.push(at("declares `form`, `unversioned` or `active` but no `rolejoin` naming the roles they read".into()));
         }
+        if rs.within_claim.is_some() && rs.perms_col.is_none() {
+            errs.push(at("declares `within claim` but no `permissions` column for the claim to narrow".into()));
+        }
         let Some(first) = rs.forms.first() else {
             if !rs.unversioned.is_empty() {
                 errs.push(at("declares `unversioned` but no `form` for a role to have more than one of".into()));

@@ -27,6 +27,37 @@ then also true when the array holds the permission, or one that implies it,
 So a held permission follows the same containment as an assignment, never
 wider and never onto an unset level. Assignments count as before.
 
+## A role store narrowed by a credential
+
+```demesne from=docs/contexts/role-store-within-claim.demesne
+rolestore staff {
+  assignments role_grants
+  …
+  permissions permissions
+  within claim only_verbs
+}
+```
+
+A person can act through a credential that may do less than they can: a token
+made for one task, say. `within claim <key>` names a claim holding the only
+permissions their assignments count for, as a JSON array. `@holds(<p>)` is then
+true where an assignment gives the permission **and the array holds it, or one
+that implies it**. Each row is still judged by the assignment that reaches it,
+so a permission in the array counts at every level the person holds it, and at
+none they do not.
+
+| The session's claim | An assigned permission counts |
+|---|---|
+| absent | as it would without the line |
+| an array | when the array holds it, or one that implies it |
+| an empty array, or anything that is not an array | never |
+
+Mint the claim even when it holds nothing: an absent one narrows nothing. The
+claim only ever narrows. It does not touch what `held claim` counts, a relation
+read through a role's name, or a membership test, and the access listings name
+whoever the assignments admit, so they may name more callers than a policy
+admits, never fewer.
+
 ## A role store whose roles have forms
 
 A role's definition, its name and its permissions, can exist in more than one

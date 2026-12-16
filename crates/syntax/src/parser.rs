@@ -1732,6 +1732,9 @@ impl Parser {
         } else if self.accept_kw("held") {
             self.expect_kw("claim")?;
             rs.held_claim = Some(self.ident()?);
+        } else if self.accept_kw("within") {
+            self.expect_kw("claim")?;
+            rs.within_claim = Some(self.ident()?);
         } else if self.accept_kw("form") {
             rs.forms.push(self.parse_role_form()?);
         } else if self.accept_kw("absent") {
@@ -2056,6 +2059,7 @@ fn role_store_keyword(s: &str) -> bool {
             | "granted"
             | "column"
             | "held"
+            | "within"
             | "form"
             | "absent"
             | "unversioned"
