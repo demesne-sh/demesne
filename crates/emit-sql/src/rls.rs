@@ -971,6 +971,7 @@ impl Sql<'_> {
         }
         let chain = topology::chain(self.s).map_err(|e| e.to_string())?;
         let plane_depth = self.s.rolestore_plane_depth(rs);
+        let first_level = chain.iter().find(|l| !l.is_virtual).map(|l| l.claim_key());
         let mut args = vec![Arg::Fixed(self.id_claim(self.s.admin_identify()))];
         let mut stands = Vec::new();
         for l in chain.into_iter().filter(|l| !l.is_virtual).take(rs.scope_cols.len().min(plane_depth)) {
@@ -987,6 +988,14 @@ impl Sql<'_> {
             return Ok(vec![assigned]);
         }
         let held = definer_call(&format!("{schema}.{}", held_fn(&self.s.holds_perm_fn(rs))), &[Arg::Fixed(quote_literal(perm))]);
+        if stands.is_empty()
+            && let Some(key) = &first_level
+        {
+            stands.push(format!("NULLIF({}, '') IS NULL", self.claim(key)));
+        }
+        if stands.is_empty() {
+            return Ok(vec![format!("({assigned} OR {held})")]);
+        }
         Ok(vec![format!("({assigned} OR ({held} AND {}))", stands.join(" AND "))])
     }
 
