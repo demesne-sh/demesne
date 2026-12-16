@@ -326,6 +326,11 @@ fn hold_perm_cond(perms: &str, implied_by: &str) -> String {
     format!("{perms}::text[] && {implied_by}(p_perm)")
 }
 
+fn within_cond(list: &str, implied_by: &str) -> String {
+    let confers = if implied_by.is_empty() { "w.list ? p_perm".to_string() } else { format!("w.list ?| {implied_by}(p_perm)") };
+    format!("(SELECT w.list IS NULL OR (jsonb_typeof(w.list) = 'array' AND {confers}) FROM (SELECT {list} AS list OFFSET 0) w)")
+}
+
 fn role_row_tests(tests: &[(String, Option<String>)], alias: &str) -> Vec<String> {
     tests
         .iter()
@@ -624,17 +629,17 @@ impl Sql<'_> {
                 claims.extend([format!("{read}::text"), read]);
             }
         }
-        let given = format!("{parameter} = {parameter} AND ({})", f.body);
+        let (first, body) = f.kept.as_ref().map_or((String::new(), &f.body), |kept| (format!("  {}\n", kept.first), &kept.body));
+        let given = format!("{parameter} = {parameter} AND ({body})");
         let remembered = self.remembered(&f.name).map(|kept| {
             let as_text = format!("{parameter}::text");
             format!(
-                "#variable_conflict use_column\nBEGIN\n  IF {} THEN\n    RETURN {given};\n  END IF;\n  IF {own_inline} THEN\n    {}\n    RETURN {given};\n  END IF;\n  RETURN {own} AND ({});\nEND",
+                "#variable_conflict use_column\nBEGIN\n{first}  IF {} THEN\n    RETURN {given};\n  END IF;\n  IF {own_inline} THEN\n    {}\n    RETURN {given};\n  END IF;\n  RETURN {own} AND ({body});\nEND",
                 kept.holds_for(&as_text),
-                kept.keep(&as_text),
-                f.body
+                kept.keep(&as_text)
             )
         });
-        let inside = format!("#variable_conflict use_column\nBEGIN\n  RETURN {given};\nEND");
+        let inside = format!("#variable_conflict use_column\nBEGIN\n{first}  RETURN {given};\nEND");
         Some(Bound { argument, claims, inside, remembered })
     }
 
@@ -932,7 +937,7 @@ impl Sql<'_> {
         conds.extend(revoked_cond(rs, "ra."));
         conds.extend(role_in_force(rs, "r"));
         conds.push(hold_perm_cond(&self.role_permissions(rs, "r"), implied_by));
-        let body = format!(
+        let assigned = format!(
             "EXISTS (SELECT 1 FROM {} ra JOIN {} r ON r.{} = ra.{} WHERE {})",
             or(rs.assignments.as_deref()),
             or(rs.roles_table.as_deref()),
@@ -940,10 +945,12 @@ impl Sql<'_> {
             or(rs.role_col.as_deref()),
             conds.join(" AND ")
         );
+        let narrowed = |list: &str| format!("{} AND {assigned}", within_cond(list, implied_by));
         GenFn {
             name: name.to_string(),
             params: args,
-            body,
+            body: rs.within_claim.as_ref().map_or_else(|| assigned.clone(), |key| narrowed(&self.session_claim_object_inline(key))),
+            kept: rs.within_claim.as_ref().and_then(|key| self.kept_claim(name, key, narrowed)),
             principal: Some("user_id".into()),
             principal_claims: vec![self.s.admin_identify().to_string()],
             ..Default::default()

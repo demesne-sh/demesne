@@ -1,5 +1,42 @@
 # Changelog
 
+## v14.0.0
+
+### A claim narrows what a role store's assignments count for
+
+```demesne
+rolestore staff {
+  permissions permissions
+  within claim only_verbs
+}
+```
+
+A person can act through a credential that may do less than they can: a token
+made for one task, say. `within claim <key>` names a claim holding the only
+permissions their assignments count for, as a JSON array. `@holds(<p>)`, with
+`every` too, is then true where an assignment gives the permission and the
+array holds it, or one that implies it. Each row is still judged by the
+assignment that reaches it. An absent claim narrows nothing; an empty array, or
+a value that is not an array, leaves the assignments counting for nothing. The
+claim only narrows: it does not touch what `held claim` counts, a relation read
+through a role's name, or a membership test. The access listings name whoever
+the assignments admit, so they may name more callers than a policy admits,
+never fewer. `validate` refuses the line in a store with no `permissions`
+column. A store without it emits what it did.
+
+`demesne_syntax::RoleStore` gains `within_claim: Option<String>`, and
+`demesne_emit_sql::GenFn` gains `kept: Option<KeptClaim>`, so this is a major
+release.
+
+### A verb held at a virtual plane
+
+A store with `held claim` whose `plane` has no level with a column at or above
+it, a virtual root say, compiled `@holds` to `... AND )`, which Postgres
+refuses, though `validate` accepted the spec. The held permission now counts
+there only where the claim of the topology's first level with a column is absent
+or empty, so a session that names a level below the plane does not hold it.
+Assignments count as before.
+
 ## v13.1.0
 
 ### A closure from the caller's own claim binds the level

@@ -274,6 +274,8 @@ pub struct RoleStore {
     pub perms_col: Option<String>,
     /// `held claim <key>`: a claim holding a JSON array of permissions the session's credential carries.
     pub held_claim: Option<String>,
+    /// `within claim <key>`: a claim holding a JSON array of the only permissions the session's assignments count for.
+    pub within_claim: Option<String>,
     /// `form claim <key> = "<value>" …`: the forms a role's definition has, each picked by a value of one claim.
     pub forms: Vec<RoleForm>,
     /// `absent claim reads "<value>"`: the form a session with no value for the claim takes.

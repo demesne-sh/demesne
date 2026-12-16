@@ -72,3 +72,36 @@ fn the_reader_listing_says_a_held_verb_may_admit_callers_it_cannot_name() {
     assert_eq!(sources(&with), ["held"]);
     assert_eq!(sources(&without), [] as [&str; 0]);
 }
+
+fn rooted(held: &str) -> String {
+    format!(
+        "topology {{ level platform virtual level tenant parent platform level project parent tenant }}\nvocabulary admin {{ permission content:read }}\nvocabulary platform {{ permission platform:manage }}\nrolestore admin {{\n  assignments role_grants\n  subject     grantee_id\n  scope       tenant_id project_id\n  rolejoin    role_id roles id key\n  permissions permissions\n}}\nrolestore platform {{\n  assignments role_grants\n  subject     grantee_id\n  scope       tenant_id project_id\n  plane       platform\n  rolejoin    role_id roles id key\n  permissions permissions\n{held}}}\nsubject operator {{ anchor project; reach descendants; identifies sub; roles configurable admin; binds admin }}\nobject registry {{\n  table registries\n  scoped platform\n  permission view = @holds(platform:manage) @rls maps select\n}}\nobject document {{\n  table documents\n  scoped tenant > project\n  permission view = @holds(content:read) + @holds(platform:manage) @rls maps select\n}}\n"
+    )
+}
+
+fn rooted_policies(held: &str) -> Vec<(String, String)> {
+    let src = rooted(held);
+    let s = demesne_syntax::parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    demesne_emit_sql::validate(&s).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    let sql = Sql::new(&s);
+    let mut policies: Vec<(String, String)> = sql.emit_rls().expect("the policies compile").policies.into_iter().map(|p| (p.name, p.using)).collect();
+    for (_, using) in &mut policies {
+        for key in ["sub", "tenant_id", "project_id"] {
+            *using = using.replace(&sql.claim(key), &format!("<{key}>"));
+        }
+    }
+    policies
+}
+
+#[test]
+fn a_verb_held_at_a_virtual_plane_counts_only_for_a_session_whose_first_level_claim_is_absent_or_minted_empty() {
+    let policies = rooted_policies(HELD);
+    let held_at_the_root = "((SELECT auth.platform_holds_by_claim('platform:manage')) AND NULLIF(<tenant_id>, '') IS NULL)";
+    for name in ["registries_select", "documents_select"] {
+        let using = &policies.iter().find(|(n, _)| n == name).expect("the policy").1;
+        assert!(using.contains(held_at_the_root), "{name}: {using}");
+        assert!(!using.contains("AND )"), "{name}: {using}");
+    }
+    let without = rooted_policies("");
+    assert!(without.iter().all(|(_, using)| !using.contains("holds_by_claim")), "{without:?}");
+}
