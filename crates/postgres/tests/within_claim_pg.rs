@@ -71,6 +71,10 @@ fn rows(tx: &mut Transaction<'_>, (who, space): (&str, &str), list: Option<&str>
     tx.query(sql, &[]).expect("the statement").iter().map(|row| row.get(0)).collect()
 }
 
+fn admitted<'a>(allowed: bool, held: &'a [&'a str]) -> &'a [&'a str] {
+    if allowed { held } else { &[] }
+}
+
 fn wrong_answers(tx: &mut Transaction<'_>) -> Vec<String> {
     let people: [(&str, &str, &[&str], &[&str]); 5] = [
         ("ann", "s1", &["e1_s1"], &["e1_s1"]),
@@ -86,7 +90,7 @@ fn wrong_answers(tx: &mut Transaction<'_>) -> Vec<String> {
                 ("SELECT id FROM docs ORDER BY id", reads, readable),
                 ("WITH changed AS (UPDATE docs SET id = id RETURNING id) SELECT id FROM changed ORDER BY id", writes, writable),
             ] {
-                let want = if allowed { held } else { &[] };
+                let want = admitted(allowed, held);
                 let got = rows(tx, (who, space), list, sql);
                 wrong.extend((got != want).then(|| format!("{who} at {space} within {list:?}, {sql}: got {got:?}, want {want:?}")));
             }
