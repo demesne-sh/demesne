@@ -71,11 +71,7 @@ fn rows(tx: &mut Transaction<'_>, (who, space): (&str, &str), list: Option<&str>
     tx.query(sql, &[]).expect("the statement").iter().map(|row| row.get(0)).collect()
 }
 
-#[test]
-#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
-fn an_assignment_counts_only_for_what_the_claim_lists_wherever_it_was_given() {
-    let url = std::env::var("DEMESNE_PG_URL").ok().filter(|v| !v.is_empty()).expect("set $DEMESNE_PG_URL to run the narrowing checks against a live Postgres");
-    let mut db = Client::connect(&url, NoTls).expect("connect to $DEMESNE_PG_URL");
+fn wrong_answers(tx: &mut Transaction<'_>) -> Vec<String> {
     let people: [(&str, &str, &[&str], &[&str]); 5] = [
         ("ann", "s1", &["e1_s1"], &["e1_s1"]),
         ("bob", "s1", &["e1_s1"], &[]),
@@ -83,25 +79,34 @@ fn an_assignment_counts_only_for_what_the_claim_lists_wherever_it_was_given() {
         ("cat", "s1", &[], &[]),
         ("dan", "s1", &[], &[]),
     ];
+    let mut wrong = Vec::new();
+    for (list, reads, writes) in LISTS {
+        for (who, space, readable, writable) in people {
+            for (sql, allowed, held) in [
+                ("SELECT id FROM docs ORDER BY id", reads, readable),
+                ("WITH changed AS (UPDATE docs SET id = id RETURNING id) SELECT id FROM changed ORDER BY id", writes, writable),
+            ] {
+                let want = if allowed { held } else { &[] };
+                let got = rows(tx, (who, space), list, sql);
+                wrong.extend((got != want).then(|| format!("{who} at {space} within {list:?}, {sql}: got {got:?}, want {want:?}")));
+            }
+        }
+    }
+    wrong
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn an_assignment_counts_only_for_what_the_claim_lists_wherever_it_was_given() {
+    let url = std::env::var("DEMESNE_PG_URL").ok().filter(|v| !v.is_empty()).expect("set $DEMESNE_PG_URL to run the narrowing checks against a live Postgres");
+    let mut db = Client::connect(&url, NoTls).expect("connect to $DEMESNE_PG_URL");
     for remembers in [false, true] {
         install(&mut db, remembers);
         let mut tx = db.transaction().expect("a transaction");
         tx.batch_execute(&format!("SET LOCAL ROLE {CALLER}")).expect("the caller role");
-        let mut wrong = Vec::new();
-        for (list, reads, writes) in LISTS {
-            for (who, space, readable, writable) in people {
-                for (sql, allowed, held) in [
-                    ("SELECT id FROM docs ORDER BY id", reads, readable),
-                    ("WITH changed AS (UPDATE docs SET id = id RETURNING id) SELECT id FROM changed ORDER BY id", writes, writable),
-                ] {
-                    let want = if allowed { held } else { &[] };
-                    let got = rows(&mut tx, (who, space), list, sql);
-                    wrong.extend((got != want).then(|| format!("remembers {remembers}, {who} at {space} within {list:?}, {sql}: got {got:?}, want {want:?}")));
-                }
-            }
-        }
+        let wrong = wrong_answers(&mut tx);
         tx.rollback().expect("rollback");
-        assert!(wrong.is_empty(), "{} wrong answers:\n{}", wrong.len(), wrong.join("\n"));
+        assert!(wrong.is_empty(), "remembers {remembers}, {} wrong answers:\n{}", wrong.len(), wrong.join("\n"));
     }
     db.batch_execute(&format!("RESET search_path; DROP SCHEMA {ROWS} CASCADE; DROP SCHEMA {AUTH} CASCADE;")).expect("drop the schemas");
 }
