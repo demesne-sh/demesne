@@ -308,6 +308,7 @@ fn each_list_holds_the_functions_its_name_says() {
         let family = [
             "_accessors",
             "_accessors_conditional",
+            "_accessors_named",
             "_direct_accessors",
             "_admits",
             "_path",

@@ -166,13 +166,189 @@ fn an_absent_claim_beside_an_arm_s_terms_is_left_out_of_its_listed_row() {
     assert!(using.contains("->> 'tier') IS NULL"), "{using}");
 }
 
+const DOC_IN_TEAM: &str = "permission view = in_team + grantee:read @rls maps select";
+
+fn lent_conditionally(team_view: &str, doc_view: &str) -> String {
+    swap(&borrowed_arm(), &[(TEAM_VIEW, team_view), (DOC_IN_TEAM, doc_view)])
+}
+
+fn unnamed_rows(listing: &str) -> Vec<&str> {
+    let (_, rows) = listing.split_once("\n    ) b(source, principal_kind, principal_id, access)").expect("the conditional listing's shape");
+    rows.trim_end().split("\n  UNION ALL\n  ").filter(|row| !row.is_empty()).collect()
+}
+
 #[test]
-fn a_borrow_of_a_permission_that_lists_conditionally_is_refused() {
-    let src = swap(&borrowed_arm(), &[(TEAM_VIEW, "permission view = grantee:read + @kind(\"auditor\") @rls maps select")]);
-    let s = demesne_syntax::parse(&src).expect("the spec parses");
-    let err = validate(&s).expect_err("a conditional permission has no plain reader listing to borrow").to_string();
-    assert!(err.contains("relation \"in_team\" borrows team->view, not soundly enumerable (borrowed permission team.view admits readers"), "{err}");
-    assert!(!err.contains("admit kind"), "{err}");
+fn a_borrow_of_a_permission_that_lists_conditionally_brings_its_rows_on_the_borrowed_row() {
+    let src = lent_conditionally("permission view = grantee:read + @kind(\"auditor\") + @within(tenant) @rls maps select", DOC_IN_TEAM);
+    let docs = accessor(&src, "docs_accessors_conditional");
+    assert!(docs.contains("JOIN LATERAL auth.teams_view_accessors_named(t.team_id) a ON true"), "{docs}");
+    let lent = "\n    FROM teams WHERE id IN (SELECT team_id FROM docs WHERE id = p_id)";
+    assert_eq!(
+        unnamed_rows(&docs),
+        [
+            format!("SELECT 'claim'::text, NULL::text, NULL::text, 'read'::text, ARRAY['kind']::text[], ARRAY['auditor']::text[]{lent}"),
+            format!("SELECT 'claim'::text, NULL::text, NULL::text, 'read'::text, ARRAY['tenant_id']::text[], ARRAY[tenant_id::text]::text[]{lent}"),
+        ],
+        "the team's arm is not its permission's, so the borrow brings no row of it"
+    );
+    let named = accessor(&src, "teams_view_accessors_named");
+    assert!(named.contains("FROM team_acl WHERE team_id = p_id"), "{named}");
+    assert!(!named.contains("'claim'"), "{named}");
+    let teams = accessor(&src, "teams_accessors_conditional");
+    assert!(teams.contains("FROM auth.teams_view_accessors_named(p_id) p"), "{teams}");
+    assert_eq!(unnamed_rows(&teams).len(), 3, "{teams}");
+    let emitted: Vec<String> = definers(&src).into_iter().map(|d| d.name).collect();
+    for gone in ["docs_accessors", "teams_accessors", "teams_view_accessors"] {
+        assert!(!emitted.iter().any(|n| n == gone), "{gone} promises every reader, and no list of names is that: {emitted:?}");
+    }
+}
+
+#[test]
+fn a_conditional_permission_nothing_lists_through_gets_no_listing_of_its_named_readers() {
+    let src = lent_conditionally("permission view = grantee:read + @kind(\"auditor\") @rls maps select", "permission view = grantee:read @rls maps select");
+    let names: Vec<String> = definers(&src).into_iter().map(|d| d.name).collect();
+    assert!(names.iter().any(|n| n == "teams_accessors_conditional"), "{names:?}");
+    assert!(!names.iter().any(|n| n.ends_with("_named")), "{names:?}");
+}
+
+#[test]
+fn a_borrowed_row_stands_only_where_the_row_conditions_beside_the_borrow_hold() {
+    let team = "permission view = grantee:read + (@kind(\"auditor\") and @row(state, \"open\")) @rls maps select";
+    let place = |doc_view: &str| {
+        let docs = accessor(&lent_conditionally(team, doc_view), "docs_accessors_conditional");
+        let rows = unnamed_rows(&docs);
+        assert_eq!(rows.len(), 1, "{docs}");
+        rows[0].split_once("FROM teams WHERE ").expect("a row read on the team").1.to_string()
+    };
+    assert_eq!(
+        place("permission view = (in_team and @row(shared, \"yes\") and not @row(hidden, \"yes\")) + grantee:read @rls maps select"),
+        "id IN (SELECT team_id FROM docs WHERE id = p_id AND shared = 'yes' AND (hidden = 'yes') IS NOT TRUE) AND state = 'open'"
+    );
+    assert_eq!(
+        place("permission view = ((in_team + grantee:read) and mode access = \"team\") and @row(shared, \"yes\") @rls maps select"),
+        "id IN (SELECT team_id FROM docs WHERE id = p_id AND shared = 'yes' AND access = 'team') AND state = 'open'"
+    );
+    assert_eq!(
+        place("permission view = (in_team and @claim(\"tier\", \"gold\")) + grantee:read @rls maps select"),
+        "id IN (SELECT team_id FROM docs WHERE id = p_id) AND state = 'open'",
+        "a claim beside the borrow is left to docs_admits, as it is for the readers the borrow names"
+    );
+}
+
+#[test]
+fn a_conditional_borrow_under_a_not_takes_no_one_off_the_list() {
+    let team = "permission view = grantee:read + @kind(\"auditor\") @rls maps select";
+    let src = lent_conditionally(team, "permission view = grantee:read and not in_team @rls maps select");
+    let docs = accessor(&src, "docs_accessors");
+    assert!(!definers(&src).iter().any(|d| d.name.ends_with("_named")), "no listing reads the team's named readers");
+    assert!(docs.contains("FROM doc_acl WHERE doc_id = p_id"), "{docs}");
+    assert!(!docs.contains("teams"), "{docs}");
+    let plain = accessor(&lent_conditionally(TEAM_VIEW, "permission view = grantee:read and not in_team @rls maps select"), "docs_accessors");
+    assert!(plain.contains("NOT IN (SELECT b.principal_kind, b.principal_id FROM (SELECT a.source"), "{plain}");
+    assert!(plain.contains("auth.teams_view_accessors(t.team_id)"), "{plain}");
+}
+
+#[test]
+fn a_borrow_under_two_nots_lists_again() {
+    let team = "permission view = grantee:read + @kind(\"auditor\") @rls maps select";
+    let twice = "permission view = grantee:read and @row(shared, \"yes\") and not (grantee:write and @row(hidden, \"yes\") and not in_team) @rls maps select";
+    let docs = accessor(&lent_conditionally(team, twice), "docs_accessors_conditional");
+    assert!(docs.contains("JOIN LATERAL auth.teams_view_accessors_named(t.team_id) a ON true"), "{docs}");
+    let rows = unnamed_rows(&docs);
+    assert_eq!(rows.len(), 1, "{docs}");
+    assert!(
+        rows[0].ends_with("FROM teams WHERE id IN (SELECT team_id FROM docs WHERE id = p_id AND shared = 'yes')"),
+        "a condition under the one `not` narrows who is barred, not who the borrow admits:\n{docs}"
+    );
+}
+
+fn chained(link: &str, doc_view: &str) -> String {
+    format!(
+        "topology {{ level tenant }}
+vocabulary v {{ permission team:read }}
+subject member {{ anchor tenant reach self identifies member_id roles configurable v binds owner }}
+object league {{
+  table  leagues
+  scoped tenant
+  relation grantee: member via grant league_acl(league_id, principal_kind, principal_id, access)
+  permission view = grantee:read + @kind(\"auditor\") @rls maps select
+}}
+object team {{
+  table  teams
+  scoped tenant
+  relation in_league: league via object league->view on league_id
+  relation grantee: member via grant team_acl(team_id, principal_kind, principal_id, access)
+  permission view = (in_league and @row(public, \"yes\")) + grantee:read @rls maps select
+}}
+object doc {{
+  table  docs
+  scoped tenant
+  relation in_team: team via object team->view on team_id
+  relation grantee: member via grant doc_acl(doc_id, principal_kind, principal_id, access)
+{link}  permission view = {doc_view} @rls maps select
+}}
+"
+    )
+}
+
+#[test]
+fn a_row_comes_through_a_borrow_of_a_borrow() {
+    let src = chained("", "in_team + grantee:read");
+    let docs = accessor(&src, "docs_accessors_conditional");
+    let rows = unnamed_rows(&docs);
+    assert_eq!(rows.len(), 1, "{docs}");
+    assert!(
+        rows[0].ends_with("FROM leagues WHERE id IN (SELECT league_id FROM teams WHERE id IN (SELECT team_id FROM docs WHERE id = p_id) AND public = 'yes')"),
+        "{docs}"
+    );
+    assert!(docs.contains("auth.teams_view_accessors_named(t.team_id)"), "{docs}");
+    assert!(accessor(&src, "teams_view_accessors_named").contains("auth.leagues_view_accessors_named(t.league_id)"));
+}
+
+#[test]
+fn a_borrowed_row_is_listed_for_the_parents_a_composition_reads_through() {
+    let link = "  relation parent: member via composition doc_links(child_id, parent_id) where kind = \"part\"\n";
+    let docs = accessor(&chained(link, "in_team + grantee:read + parent"), "docs_accessors_conditional");
+    let of_docs = |docs: &str| {
+        format!("FROM leagues WHERE id IN (SELECT league_id FROM teams WHERE id IN (SELECT team_id FROM docs WHERE id {docs}) AND public = 'yes')")
+    };
+    let rows = unnamed_rows(&docs);
+    assert_eq!(rows.len(), 2, "{docs}");
+    assert!(rows[0].ends_with(&of_docs("= p_id")), "{docs}");
+    assert!(rows[1].ends_with(&of_docs("IN (SELECT parent_id FROM doc_links WHERE child_id = p_id AND kind = 'part')")), "{docs}");
+}
+
+#[test]
+fn what_a_borrow_still_cannot_list_is_refused() {
+    let refusal = |src: &str| validate(&demesne_syntax::parse(src).expect("the spec parses")).expect_err("no listing to borrow").to_string();
+    let team = "permission view = grantee:read + @kind(\"auditor\") @rls maps select";
+    let src = lent_conditionally(team, DOC_IN_TEAM);
+    let edits = swap(
+        &src,
+        &[
+            ("  admit select = @kind(\"service\")", "  permission edit = grantee:write @rls maps update\n  admit select = @kind(\"service\")"),
+            ("team->view on team_id", "team->edit on team_id"),
+        ],
+    );
+    assert!(refusal(&edits).contains("only a read borrow is reversible (\"edit\" is not \"team\"'s select verb)"), "{}", refusal(&edits));
+    let admission = swap(&src, &[("team->view on team_id", "team admits select on team_id")]);
+    assert!(refusal(&admission).contains("which name no readers to list"), "{}", refusal(&admission));
+    let ungranted = swap(
+        &src,
+        &[("  relation grantee: member via grant team_acl(team_id, principal_kind, principal_id, access)\n", ""), ("grantee:read + @kind", "@kind")],
+    );
+    assert!(refusal(&ungranted).contains("borrowed object \"team\" has no accessor enumerator"), "{}", refusal(&ungranted));
+    let unlistable = swap(
+        &src,
+        &[
+            (
+                "  relation grantee: member via grant team_acl",
+                "  relation beneath: member via closure paths(top_id, low_id) on id from claim team_id missing deny\n  relation grantee: member via grant team_acl",
+            ),
+            ("grantee:read + @kind", "beneath + grantee:read + @kind"),
+        ],
+    );
+    assert!(refusal(&unlistable).contains("relation \"beneath\" (demesne.ViaClosure) has no accessor branch"), "{}", refusal(&unlistable));
 }
 
 #[test]

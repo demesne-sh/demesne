@@ -73,6 +73,64 @@ fn the_reader_listing_says_a_held_verb_may_admit_callers_it_cannot_name() {
     assert_eq!(sources(&without), [] as [&str; 0]);
 }
 
+fn listed(held: &str, doc_view: &str) -> Vec<demesne_emit_sql::GenFn> {
+    let src = format!(
+        "topology {{ level estate }}\nvocabulary staff {{ permission folders:read }}\nrolestore staff {{\n  assignments role_grants\n  kind        grantee_kind = \"staff\"\n  subject     grantee_id\n  scope       estate_id\n  rolejoin    role_id roles id key\n  permissions permissions\n{held}}}\nsubject staff {{ anchor estate; reach descendants; identifies sub; roles configurable staff; binds admin }}\nobject folder {{\n  table folders\n  scoped estate\n  relation grantee: staff via grant folder_acl(folder_id, principal_kind, principal_id, access)\n  permission view = @holds(folders:read) + grantee:read @rls maps select\n}}\nobject doc {{\n  table docs\n  scoped estate\n  relation in_folder: folder via object folder->view on folder_id\n  relation grantee: staff via grant doc_acl(doc_id, principal_kind, principal_id, access)\n  permission view = {doc_view} @rls maps select\n}}\n"
+    );
+    compiled(&src).1
+}
+
+fn listing<'a>(defs: &'a [demesne_emit_sql::GenFn], name: &str) -> &'a str {
+    let names: Vec<&String> = defs.iter().map(|d| &d.name).collect();
+    &defs.iter().find(|d| d.name == name).unwrap_or_else(|| panic!("no {name} among {names:?}")).body
+}
+
+#[test]
+fn a_borrow_of_a_permission_a_held_claim_admits_lists_its_named_readers_and_one_held_row() {
+    let defs = listed(HELD, "(in_folder and @row(shared, \"yes\")) + grantee:read");
+    let docs = listing(&defs, "docs_accessors_conditional");
+    assert!(docs.contains("JOIN LATERAL auth.folders_view_accessors_named(t.folder_id) a ON true"), "{docs}");
+    let held = "SELECT 'held'::text, NULL::text, NULL::text, 'read'::text, NULL::text[], NULL::text[]\n    FROM ";
+    assert!(docs.ends_with(&format!("{held}folders WHERE id IN (SELECT folder_id FROM docs WHERE id = p_id AND shared = 'yes')")), "{docs}");
+    assert_eq!(docs.matches("'held'").count(), 1, "{docs}");
+    let named = listing(&defs, "folders_view_accessors_named");
+    assert!(named.contains("SELECT 'holds'::text AS source, 'staff'::text AS principal_kind, ra.grantee_id AS principal_id"), "{named}");
+    assert!(named.contains("FROM folder_acl WHERE folder_id = p_id"), "{named}");
+    let folders = listing(&defs, "folders_accessors_conditional");
+    assert!(folders.ends_with(&format!("{held}folders WHERE id = p_id")), "{folders}");
+}
+
+#[test]
+fn without_the_line_a_borrow_lists_through_the_plain_listing() {
+    let defs = listed("", "(in_folder and @row(shared, \"yes\")) + grantee:read");
+    assert!(listing(&defs, "docs_accessors").contains("JOIN LATERAL auth.folders_accessors(t.folder_id) a ON true"));
+    assert!(!defs.iter().any(|d| d.name.ends_with("_named") || d.name.ends_with("_conditional") || d.body.contains("'held'")));
+}
+
+#[test]
+fn a_reader_who_may_carry_the_verb_is_not_dropped_for_holding_no_role_that_gives_it() {
+    let view = "grantee:read and @holds(folders:read)";
+    let held = listed(HELD, view);
+    assert_eq!(listing(&held, "docs_accessors").trim(), "SELECT 'grant'::text, principal_kind, principal_id, access\n    FROM doc_acl WHERE doc_id = p_id");
+    assert!(listing(&listed("", view), "docs_accessors").contains("a.principal_kind IS DISTINCT FROM 'staff' OR"));
+    let barred = listed(HELD, "grantee:write and not (grantee:read and @holds(folders:read))");
+    assert!(
+        listing(&barred, "docs_accessors").contains("a.principal_kind IS DISTINCT FROM 'staff' OR"),
+        "a `not` takes off only who the rule certainly bars:\n{}",
+        listing(&barred, "docs_accessors")
+    );
+}
+
+#[test]
+fn a_held_verb_beside_an_and_still_names_the_holders_of_its_roles() {
+    let defs = listed(HELD, "(grantee:read + @holds(folders:read)) and not @row(state, \"sealed\")");
+    let docs = listing(&defs, "docs_accessors_conditional");
+    assert!(docs.contains("SELECT 'holds'::text AS source, 'staff'::text AS principal_kind, ra.grantee_id AS principal_id"), "{docs}");
+    assert_eq!(docs.matches("'held'").count(), 1, "{docs}");
+    let barred = listed(HELD, "grantee:read and not (grantee:write + @holds(folders:read))");
+    assert!(!listing(&barred, "docs_accessors").contains("'holds'"), "{}", listing(&barred, "docs_accessors"));
+}
+
 fn rooted(held: &str) -> String {
     format!(
         "topology {{ level platform virtual level tenant parent platform level project parent tenant }}\nvocabulary admin {{ permission content:read }}\nvocabulary platform {{ permission platform:manage }}\nrolestore admin {{\n  assignments role_grants\n  subject     grantee_id\n  scope       tenant_id project_id\n  rolejoin    role_id roles id key\n  permissions permissions\n}}\nrolestore platform {{\n  assignments role_grants\n  subject     grantee_id\n  scope       tenant_id project_id\n  plane       platform\n  rolejoin    role_id roles id key\n  permissions permissions\n{held}}}\nsubject operator {{ anchor project; reach descendants; identifies sub; roles configurable admin; binds admin }}\nobject registry {{\n  table registries\n  scoped platform\n  permission view = @holds(platform:manage) @rls maps select\n}}\nobject document {{\n  table documents\n  scoped tenant > project\n  permission view = @holds(content:read) + @holds(platform:manage) @rls maps select\n}}\n"

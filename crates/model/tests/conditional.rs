@@ -1,4 +1,4 @@
-use demesne_model::{ClaimMatch, ClaimValue, ConditionalAdmission, ConditionalExt};
+use demesne_model::{ClaimMatch, ClaimValue, ConditionalAdmission, ConditionalExt, SpecExt};
 
 const SPEC: &str = r"topology {
   level platform virtual
@@ -46,6 +46,66 @@ object doc {
   permission view = VIEW @rls maps select
 }
 "#;
+
+const LENT_SPEC: &str = r#"topology { level tenant }
+subject member { anchor tenant; reach self; identifies member_id; roles none; binds owner }
+object league {
+  table  leagues
+  scoped tenant
+  relation grantee: member via grant league_acl(league_id, principal_kind, principal_id, access)
+  permission view = grantee:read + @kind("auditor") @rls maps select
+  admit select    = @kind("service")
+}
+object team {
+  table  teams
+  scoped tenant
+  relation in_league: league via object league->view on league_id
+  relation grantee:   member via grant team_acl(team_id, principal_kind, principal_id, access)
+  permission view = in_league + grantee:read + mode access = "open" @rls maps select
+}
+object doc {
+  table  docs
+  scoped tenant
+  relation in_team: team via object team->view on team_id
+  relation grantee: member via grant doc_acl(doc_id, principal_kind, principal_id, access)
+  permission view = VIEW @rls maps select
+}
+"#;
+
+#[test]
+fn a_borrow_brings_the_rows_of_the_permission_it_reads_and_of_those_that_borrows() {
+    let sources = |view: &str| admissions_in(LENT_SPEC, view).into_iter().map(|a| (a.source, a.row_cond)).collect::<Vec<_>>();
+    let row = |source: &str, cond: &str| (source.to_string(), cond.to_string());
+    assert_eq!(sources("in_team + grantee:read"), [row("mode", "access = 'open'"), row("claim", "")]);
+    assert_eq!(sources("in_team + grantee:read + @public"), [row("public", ""), row("mode", "access = 'open'"), row("claim", "")]);
+    assert_eq!(sources("grantee:read and not in_team"), []);
+    assert_eq!(sources("grantee:read and not (grantee:write and not in_team)"), [row("mode", "access = 'open'"), row("claim", "")]);
+}
+
+#[test]
+fn each_borrow_chain_names_the_objects_it_passes_and_the_conditions_beside_each_borrow() {
+    let s = demesne_syntax::parse(&LENT_SPEC.replace("VIEW", "(in_team and @row(shared, \"yes\")) + grantee:read")).expect("the spec parses");
+    let doc = s.object_by_name("doc").expect("the object");
+    let chains: Vec<Vec<(&str, &str, Vec<String>)>> =
+        s.borrow_chains(doc).iter().map(|chain| chain.iter().map(|b| (b.object.name.as_str(), b.via.col.as_str(), b.row_conds.clone())).collect()).collect();
+    let team = ("team", "team_id", vec!["shared = 'yes'".to_string()]);
+    assert_eq!(chains, [vec![team.clone()], vec![team, ("league", "league_id", Vec::new())]]);
+}
+
+#[test]
+fn borrows_that_come_back_round_end_where_they_started() {
+    let round = LENT_SPEC
+        .replace("permission view = grantee:read + @kind(\"auditor\")", "permission view = back + grantee:read + @kind(\"auditor\")")
+        .replace(
+            "  relation grantee: member via grant league_acl",
+            "  relation back: doc via object doc->view on doc_id\n  relation grantee: member via grant league_acl",
+        )
+        .replace("VIEW", "in_team + grantee:read");
+    let s = demesne_syntax::parse(&round).expect("the spec parses");
+    assert!(matches!(demesne_model::validate_structure(&s), demesne_model::Structure::Errors(f) if f.iter().any(|f| f.to_string().contains("form a cycle"))));
+    let lengths: Vec<usize> = s.borrow_chains(s.object_by_name("doc").expect("the object")).iter().map(Vec::len).collect();
+    assert_eq!(lengths, [1, 2]);
+}
 
 fn admissions(view: &str) -> Vec<ConditionalAdmission> {
     admissions_in(SPEC, view)

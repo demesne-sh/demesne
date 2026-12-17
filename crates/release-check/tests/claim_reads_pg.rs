@@ -566,7 +566,7 @@ fn root() -> PathBuf {
 
 const SPECS_V1_1_0_CANNOT_PARSE: [&str; 3] = ["examples/chains.demesne", "examples/changelog.demesne", "examples/tree.demesne"];
 
-const SPECS_V1_1_0_REFUSES: [&str; 1] = ["examples/floors.demesne"];
+const SPECS_V1_1_0_REFUSES: [&str; 2] = ["examples/floors.demesne", "testdata/corpus/fixtures/872fbb630a200a75.demesne"];
 
 const SPECS_WHERE_TERMS_NOW_BIND_A_GRANTS_REACH: [&str; 8] = [
     "testdata/corpus/fixtures/1f18a238f968d83f.demesne",
@@ -1405,7 +1405,7 @@ fn the_sql_differs_from_v1_1_0_only_in_the_ways_this_release_states() {
             (now, before) => panic!("{name}: emitted now {}, by v1.1.0 {}", now.is_some(), before.is_some()),
         }
     }
-    assert_eq!((compared, refused), (158, 188), "the specs both releases emit, and those both refuse");
+    assert_eq!((compared, refused), (158, 187), "the specs both releases emit, and those both refuse");
     assert_eq!(bound, SPECS_WHERE_TERMS_NOW_BIND_A_GRANTS_REACH.len(), "every spec listed as changed is in the corpus");
     assert!(reads > compared, "{reads} claim reads over {compared} specs");
 }

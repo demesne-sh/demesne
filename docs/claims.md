@@ -106,10 +106,29 @@ extended to the other claim-side builtins: `@app_scope` *gates* the role branch,
 so negating it is not a conjunct that lifts out cleanly, and `not @app_scope`
 still fails closed.
 
-Two consequences follow. A `via object` **borrow** of a permission that lists
-conditionally is refused at validation: the borrow compiles to a call to the
-other object's plain enumerator, and taking the identity half while losing the
-claim is the failure this is meant to prevent. And in the runtime, `resource_access_surface` refuses
+A `via object` **borrow** of a permission that lists conditionally makes the
+borrower's listing conditional too. The readers the permission names are listed
+by name, and each of its conditional rows is listed as well, read on the row the
+borrow names: its claims and row conditions are the borrowed object's, and they
+come through a borrow of a borrow the same way. A `@row` or `mode` written
+beside the borrow narrows those rows as it narrows the names, and a claim beside
+it is left to `<table>_admits`. The object that lends such a permission also gets
+
+```
+auth.<table>_<verb>_accessors_named(p_id)
+  → (source, principal_kind, principal_id, access)
+```
+
+which lists only the readers the permission names. It is called `_named` because
+it is not every reader: `<table>_accessors_conditional` is. Under a `not`, a
+borrow of such a permission takes nobody off the listing, since the listing
+can't say who it bars.
+
+A borrow is still refused where no listing could state its readers: a verb that
+is not the other object's select verb, an admission (`admits <op>`), an object
+with no `via grant` relation, or a permission whose own readers can't be listed.
+
+In the runtime, `resource_access_surface` refuses
 a conditional object and names the alternative,
 `conditional_resource_access_surface`, which returns the same surface over the
 conditional function, reports `is_conditional()`, and whose `accessors_sql()`
@@ -187,10 +206,10 @@ those roles too. `demesne diff` reports it as changed when PUBLIC may execute
 it live.
 
 The enumerators are emitted the same way. `<table>_accessors`,
-`<table>_accessors_conditional`, `<table>_direct_accessors` and
-`<table>_<verb>_accessors` name the principals that reach whatever row id they
-are given, so PUBLIC cannot run them either: grant them to the role that lists
-accessors.
+`<table>_accessors_conditional`, `<table>_direct_accessors`,
+`<table>_<verb>_accessors` and `<table>_<verb>_accessors_named` name the
+principals that reach whatever row id they are given, so PUBLIC cannot run them
+either: grant them to the role that lists accessors.
 
 **A generated function is the policies' tool, not an API for your code.**
 Code of your own that needs to know who reaches what, or what lies beneath a
