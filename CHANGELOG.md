@@ -1,5 +1,41 @@
 # Changelog
 
+## v14.1.0
+
+### A borrow of a permission that lists conditionally
+
+`via object <object>-><verb>` may stand in a select permission an accessor
+listing enumerates when the permission it borrows admits readers no listing can
+name: a role store's `held claim`, a `@claim`, a `mode`, a `@kind`. `validate`
+refused it. The borrower's listing is now conditional: it names the readers the
+borrowed permission names, and adds each of that permission's conditional rows,
+read on the row the borrow names, with its own claims and row conditions. A
+`@row` or `mode` beside the borrow narrows those rows too, and they come through
+a borrow of a borrow and through a composition's parents. Under a `not`, such a
+borrow takes nobody off the listing. The lending object's definers gain
+`<table>_<verb>_accessors_named`, which lists only the readers its permission
+names.
+
+Still refused in a listed permission: a borrow of a verb other than the object's
+select verb, of an admission (`admits <op>`), of an object with no `via grant`
+relation, and of a permission whose own readers can't be listed.
+
+### A listing in a store with `held claim` names every holder and grantee
+
+Two listings left out readers the policy admits, in a store with `held claim`
+only. `grantee:read and @holds(<p>)` dropped a grantee with no role giving the
+permission, though their credential may carry it: every grantee is now listed,
+and `<table>_admits` decides. And a permission written with `and` or `not` left
+the holders of its `@holds` unnamed: they are now named beside the `held` row, as
+a plain union names them.
+
+A spec with no `held claim` that 14.0.0 accepted emits what it did.
+
+`demesne_model::ConditionalExt` gains `borrowed_admissions`, `borrow_chains` and
+`listed_borrows`, `demesne_model` gains `ListedBorrow`, and
+`demesne_model::conditional` gains `row_condition`. `conditional_accessors`
+includes the rows an object's borrows bring.
+
 ## v14.0.0
 
 ### A claim narrows what a role store's assignments count for

@@ -11,13 +11,12 @@ use demesne_model::analysis::{
 };
 use demesne_model::closure;
 use demesne_model::conditional::{
-    accessor_tree_op, admission_names, declared_columns, is_claim_leaf, is_composition_leaf, is_row_leaf, mode_row_sql, narrowing_accessor_leaf, row_term_sql,
-    some_row_sql,
+    accessor_tree_op, declared_columns, is_claim_leaf, is_composition_leaf, narrowing_accessor_leaf, row_condition, some_row_sql,
 };
 use demesne_model::topology;
 use demesne_model::vocab::to_runtime;
 use demesne_model::{ClaimMatch, ClaimValue, ConditionalAdmission, ConditionalExt};
-use demesne_model::{SomeListing, SpecExt};
+use demesne_model::{ListedBorrow, SomeListing, SpecExt};
 use demesne_runtime::quote_literal;
 use demesne_syntax::{
     ArgSrc, Closure, DeclaredScope, Grant, MarkerClosure, Nearest, Object, Perm, PermNode, ProbeAnswer, Relation, Repr, RoleStore, Subject, Term, ViaClosure,
@@ -55,6 +54,23 @@ impl Definers {
     }
 }
 
+const OWN_ROW: &str = "= p_id";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Listed,
+    Barred,
+}
+
+impl Side {
+    fn under_not(self) -> Self {
+        match self {
+            Side::Listed => Side::Barred,
+            Side::Barred => Side::Listed,
+        }
+    }
+}
+
 enum AndKid<'a> {
     Positive(&'a PermNode),
     Negative(&'a PermNode),
@@ -64,15 +80,13 @@ enum AndKid<'a> {
 }
 
 fn classify_and_kid(k: &PermNode) -> AndKid<'_> {
+    if let Some(cond) = row_condition(k) {
+        return AndKid::Row(cond);
+    }
     match k {
-        PermNode::Not(inner) => match inner.term() {
-            Some(t) if is_row_leaf(inner) => AndKid::Row(format!("({}) IS NOT TRUE", row_term_sql(t))),
-            Some(_) if is_claim_leaf(inner) => AndKid::Request,
-            _ => AndKid::Negative(inner),
-        },
+        PermNode::Not(inner) if is_claim_leaf(inner) => AndKid::Request,
+        PermNode::Not(inner) => AndKid::Negative(inner),
         _ => match k.term() {
-            Some(t) if is_row_leaf(k) => AndKid::Row(row_term_sql(t)),
-            Some(t) if let Some(cond) = mode_row_sql(t) => AndKid::Row(cond),
             Some(t) if t.builtin() == "holds" => AndKid::Holds(t.holds_perm()),
             Some(_) if narrowing_accessor_leaf(k) => AndKid::Request,
             _ => AndKid::Positive(k),
@@ -1049,7 +1063,7 @@ impl Sql<'_> {
                 ));
             }
             defs.named.insert(name);
-            defs.fns.extend(self.accessor_definers(obj, &cond));
+            defs.fns.extend(self.accessor_definers(obj, !cond.is_empty()));
             defs.add_each_once(self.admits_definer(obj)?);
         }
         Ok(())
@@ -1088,7 +1102,7 @@ impl Sql<'_> {
         let rels = rels_of(obj);
         let Some(sel) = object_select_perm(obj) else { return (true, String::new()) };
         if !accessor_tree_op(&sel.tree).is_empty() {
-            if let Err(e) = self.accessor_tree_sql(obj, &sel.tree, &rels) {
+            if let Err(e) = self.accessor_tree_sql(obj, &sel.tree, &rels, Side::Listed) {
                 return (false, e);
             }
             return (true, String::new());
@@ -1145,25 +1159,23 @@ impl Sql<'_> {
         if grant_relation(other).is_none() {
             return (false, format!("borrowed object {} has no accessor enumerator", quote(&vo.object)));
         }
-        let cond = self.s.permission_admissions(other);
-        if !cond.is_empty() {
-            return (
-                false,
-                format!(
-                    "borrowed permission {}.{} admits readers its enumeration cannot name ({}), so it enumerates conditionally and has no plain accessor to borrow",
-                    vo.object,
-                    vo.verb,
-                    admission_names(&cond)
-                ),
-            );
-        }
         self.accessor_coverage_seen(other, seen)
     }
 
     fn permission_accessors_name(&self, obj: &Object) -> Option<String> {
-        let sel = object_select_perm(obj)?;
-        let arms_only = self.s.permission_admissions(obj).is_empty() && !self.s.admit_admissions(obj, &rels_of(obj)).is_empty();
-        arms_only.then(|| format!("{}_{}_accessors", obj.table, sel.verb))
+        let readers = format!("{}_{}_accessors", obj.table, object_select_perm(obj)?.verb);
+        if self.permission_lists_conditionally(obj) {
+            return self.lends_to_a_listing(obj).then(|| format!("{readers}_named"));
+        }
+        (!self.s.admit_admissions(obj, &rels_of(obj)).is_empty()).then_some(readers)
+    }
+
+    fn permission_lists_conditionally(&self, obj: &Object) -> bool {
+        !self.s.permission_admissions(obj).is_empty() || !self.s.borrowed_admissions(obj).is_empty()
+    }
+
+    fn lends_to_a_listing(&self, obj: &Object) -> bool {
+        self.s.objects.iter().filter(|o| grant_relation(o).is_some()).any(|o| self.s.listed_borrows(o).iter().any(|b| b.object.name == obj.name))
     }
 
     fn borrowed_accessors_fn(&self, other: &Object) -> String {
@@ -1598,7 +1610,7 @@ impl Sql<'_> {
         let mut composed_tree = false;
         if let Some(sel) = sel
             && !accessor_tree_op(&sel.tree).is_empty()
-            && let Ok(composed) = self.accessor_tree_sql(obj, &sel.tree, &rels)
+            && let Ok(composed) = self.accessor_tree_sql(obj, &sel.tree, &rels, Side::Listed)
         {
             branches.push(composed);
             composed_tree = true;
@@ -1637,44 +1649,82 @@ impl Sql<'_> {
         vec![direct, accessor_gen_fn(&obj.table, id_t, &full_branches)]
     }
 
-    fn accessor_definers(&self, obj: &Object, cond: &[ConditionalAdmission]) -> Vec<GenFn> {
+    fn accessor_definers(&self, obj: &Object, conditional: bool) -> Vec<GenFn> {
         let mut fns = self.pure_accessor_definers(obj);
-        if cond.is_empty() || fns.is_empty() {
+        if !conditional || fns.is_empty() {
             return fns;
         }
         let last = fns.len() - 1;
         let Some(name) = self.permission_accessors_name(obj) else {
-            fns[last] = self.conditional_accessor_gen_fn(obj, &fns[last].body, cond);
+            fns[last] = self.conditional_accessor_gen_fn(obj, &fns[last].body);
             return fns;
         };
         let base = format!("  SELECT p.source, p.principal_kind, p.principal_id, p.access FROM {}.{name}(p_id) p", self.s.definer_schema());
         fns[last].name = name;
-        fns.push(self.conditional_accessor_gen_fn(obj, &base, cond));
+        fns.push(self.conditional_accessor_gen_fn(obj, &base));
         fns
     }
 
-    fn conditional_accessor_gen_fn(&self, obj: &Object, base: &str, adms: &[ConditionalAdmission]) -> GenFn {
+    fn conditional_row(&self, obj: &Object, place: &str, a: &ConditionalAdmission) -> String {
+        let mut where_ = format!("{} {place}", obj.pk());
+        if !a.row_cond.is_empty() {
+            write!(where_, " AND {}", a.row_cond).expect("fmt::Write for String never fails");
+        }
+        let (keys, values) = claim_arrays(&a.claims);
+        format!(
+            "SELECT {}::text, {}, NULL::{}, 'read'::text, {}, {}\n    FROM {} WHERE {}",
+            quote_literal(&a.source),
+            sql_text_or_null(&a.principal_kind),
+            self.s.id_type(),
+            keys,
+            values,
+            obj.table,
+            where_
+        )
+    }
+
+    fn composed_places(obj: &Object, place: &str) -> Vec<String> {
+        let rels = rels_of(obj);
+        let parents = Self::sel_leaves(object_select_perm(obj)).into_iter().filter_map(|t| match &rels.get(t.ident())?.repr {
+            Repr::Composition(vc) => {
+                let kind = vc.kind_col.as_ref().map(|k| format!(" AND {k} = {}", quote_literal(or(vc.kind_val.as_deref())))).unwrap_or_default();
+                Some(format!("IN (SELECT {} FROM {} WHERE {} {place}{kind})", vc.parent_col, vc.table, vc.child_col))
+            }
+            _ => None,
+        });
+        std::iter::once(place.to_string()).chain(parents).collect()
+    }
+
+    fn lent_place(obj: &Object, place: &str, borrow: &ListedBorrow<'_>) -> String {
+        let conds: Vec<String> = std::iter::once(format!("{} {place}", obj.pk())).chain(borrow.row_conds.iter().cloned()).collect();
+        format!("IN (SELECT {} FROM {} WHERE {})", borrow.via.col, obj.table, conds.join(" AND "))
+    }
+
+    fn borrowed_rows(&self, obj: &Object) -> Vec<String> {
+        let mut out = Vec::new();
+        for chain in self.s.borrow_chains(obj) {
+            let mut from = obj;
+            let mut places = Self::composed_places(obj, OWN_ROW);
+            for borrow in &chain {
+                places = places.iter().flat_map(|place| Self::composed_places(borrow.object, &Self::lent_place(from, place, borrow))).collect();
+                from = borrow.object;
+            }
+            let lent = self.s.permission_admissions(from);
+            out.extend(places.iter().flat_map(|place| lent.iter().map(|a| self.conditional_row(from, place, a))));
+        }
+        let mut listed = BTreeSet::new();
+        out.retain(|row| listed.insert(row.clone()));
+        out
+    }
+
+    fn conditional_accessor_gen_fn(&self, obj: &Object, base: &str) -> GenFn {
         let id_t = self.s.id_type();
         let mut branches = vec![format!(
             "SELECT b.source, b.principal_kind, b.principal_id, b.access, NULL::text[] AS via_claim_keys, NULL::text[] AS via_claim_values\n    FROM (\n{base}\n    ) b(source, principal_kind, principal_id, access)"
         )];
-        for a in adms {
-            let mut where_ = format!("{} = p_id", obj.pk());
-            if !a.row_cond.is_empty() {
-                write!(where_, " AND {}", a.row_cond).expect("fmt::Write for String never fails");
-            }
-            let (keys, values) = claim_arrays(&a.claims);
-            branches.push(format!(
-                "SELECT {}::text, {}, NULL::{}, 'read'::text, {}, {}\n    FROM {} WHERE {}",
-                quote_literal(&a.source),
-                sql_text_or_null(&a.principal_kind),
-                id_t,
-                keys,
-                values,
-                obj.table,
-                where_
-            ));
-        }
+        let arms = self.s.admit_admissions(obj, &rels_of(obj));
+        branches.extend(self.s.permission_admissions(obj).iter().chain(&arms).map(|a| self.conditional_row(obj, OWN_ROW, a)));
+        branches.extend(self.borrowed_rows(obj));
         GenFn {
             name: format!("{}_accessors_conditional", obj.table),
             params: vec![Param::id("p_id")],
@@ -1769,9 +1819,9 @@ impl Sql<'_> {
         out
     }
 
-    fn some_listing_sql(&self, obj: &Object, listing: &SomeListing<'_>, rels: &Rels) -> R<String> {
+    fn some_listing_sql(&self, obj: &Object, listing: &SomeListing<'_>, rels: &Rels, side: Side) -> R<String> {
         let scope = listing.scope;
-        let named = self.accessor_tree_sql(obj, &listing.body, rels)?;
+        let named = self.accessor_tree_sql(obj, &listing.body, rels, side)?;
         Ok(format!(
             "SELECT a.* FROM ({named}) a(source, principal_kind, principal_id, access)\n    WHERE EXISTS (SELECT 1 FROM {} WHERE {} = p_id AND {})",
             obj.table,
@@ -1781,12 +1831,16 @@ impl Sql<'_> {
     }
 
     fn listed_some_branches(&self, obj: &Object, sel: Option<&Perm>, rels: &Rels) -> R<Vec<String>> {
-        Self::sel_leaves(sel).into_iter().filter_map(|t| self.s.some_listing(t, rels)).map(|listing| self.some_listing_sql(obj, &listing, rels)).collect()
+        Self::sel_leaves(sel)
+            .into_iter()
+            .filter_map(|t| self.s.some_listing(t, rels))
+            .map(|listing| self.some_listing_sql(obj, &listing, rels, Side::Listed))
+            .collect()
     }
 
-    fn accessor_branch_for_term(&self, obj: &Object, t: &Term, rels: &Rels) -> R<String> {
+    fn accessor_branch_for_term(&self, obj: &Object, t: &Term, rels: &Rels, side: Side) -> R<String> {
         if let Some(listing) = self.s.some_listing(t, rels) {
-            return self.some_listing_sql(obj, &listing, rels);
+            return self.some_listing_sql(obj, &listing, rels, side);
         }
         if t.builtin() == "claim" {
             return Err(format!(
@@ -1831,6 +1885,9 @@ impl Sql<'_> {
                 let Some(other) = self.s.object_by_name(&vo.object) else {
                     return Err(format!("relation {} borrows unknown object {}", quote(name), quote(&vo.object)));
                 };
+                if side == Side::Barred && self.permission_lists_conditionally(other) {
+                    return Ok(self.lists_nobody());
+                }
                 Ok(object_accessor_branch(&obj.table, obj.pk(), vo, &self.borrowed_accessors_fn(other), self.s.definer_schema()))
             }
             other => {
@@ -1839,34 +1896,42 @@ impl Sql<'_> {
         }
     }
 
-    fn accessor_tree_sql(&self, obj: &Object, n: &PermNode, rels: &Rels) -> R<String> {
+    fn lists_nobody(&self) -> String {
+        format!("SELECT NULL::text AS source, NULL::text AS principal_kind, NULL::{} AS principal_id, NULL::text AS access WHERE false", self.s.id_type())
+    }
+
+    fn names_holders(&self, obj: &Object, n: &PermNode) -> bool {
+        n.term().is_some_and(|t| t.builtin() == "holds" && self.holds_accessor_branch(obj, t.holds_perm()).is_some())
+    }
+
+    fn accessor_tree_sql(&self, obj: &Object, n: &PermNode, rels: &Rels, side: Side) -> R<String> {
         if n.is_nil() {
             return Err("empty permission tree".into());
         }
         match n {
-            PermNode::Leaf(t) => self.accessor_branch_for_term(obj, t, rels),
+            PermNode::Leaf(t) => self.accessor_branch_for_term(obj, t, rels, side),
             PermNode::Or(kids) => {
                 let parts = kids
                     .iter()
                     .filter(|k| {
-                        !(self.s.is_conditional_leaf(obj, k, rels) || self.s.conditional_conjunction(obj, k, rels).is_some() || is_composition_leaf(k, rels))
+                        (side == Side::Listed && self.names_holders(obj, k))
+                            || !(self.s.is_conditional_leaf(obj, k, rels)
+                                || self.s.conditional_conjunction(obj, k, rels).is_some()
+                                || is_composition_leaf(k, rels))
                     })
-                    .map(|k| self.accessor_tree_sql(obj, k, rels).map(|sql| format!("({sql})")))
+                    .map(|k| self.accessor_tree_sql(obj, k, rels, side).map(|sql| format!("({sql})")))
                     .collect::<R<Vec<String>>>()?;
                 if parts.is_empty() {
-                    return Ok(format!(
-                        "SELECT NULL::text AS source, NULL::text AS principal_kind, NULL::{} AS principal_id, NULL::text AS access WHERE false",
-                        self.s.id_type()
-                    ));
+                    return Ok(self.lists_nobody());
                 }
                 Ok(parts.join("\n  UNION ALL\n  "))
             }
-            PermNode::And(_) => self.accessor_and_sql(obj, n, rels),
+            PermNode::And(_) => self.accessor_and_sql(obj, n, rels, side),
             PermNode::Not(_) => Err(format!("permission node {} is not enumerable", quote("not"))),
         }
     }
 
-    fn accessor_and_sql(&self, obj: &Object, n: &PermNode, rels: &Rels) -> R<String> {
+    fn accessor_and_sql(&self, obj: &Object, n: &PermNode, rels: &Rels, side: Side) -> R<String> {
         let PermNode::And(kids) = n else { unreachable!() };
         let mut positives: Vec<&PermNode> = Vec::new();
         let mut negatives: Vec<&PermNode> = Vec::new();
@@ -1888,20 +1953,20 @@ impl Sql<'_> {
             }
             return Err("a conjunction needs a positive relational term to enumerate".into());
         }
-        let base = self.accessor_tree_sql(obj, positives[0], rels)?;
+        let base = self.accessor_tree_sql(obj, positives[0], rels, side)?;
         let mut filters = Vec::new();
         if !rows.is_empty() {
             filters.push(format!("EXISTS (SELECT 1 FROM {} WHERE {} = p_id AND {})", obj.table, obj.pk(), rows.join(" AND ")));
         }
-        filters.extend(holds.into_iter().filter_map(|perm| self.holds_filter(obj, perm)));
+        filters.extend(holds.into_iter().filter_map(|perm| self.holds_filter(obj, perm, side)));
         for p in &positives[1..] {
-            let sub = self.accessor_tree_sql(obj, p, rels)?;
+            let sub = self.accessor_tree_sql(obj, p, rels, side)?;
             filters.push(format!(
                 "(a.principal_kind, a.principal_id) IN (SELECT b.principal_kind, b.principal_id FROM ({sub}) b(source, principal_kind, principal_id, access))"
             ));
         }
         for ng in &negatives {
-            let sub = self.accessor_tree_sql(obj, ng, rels)?;
+            let sub = self.accessor_tree_sql(obj, ng, rels, side.under_not())?;
             filters.push(format!(
                 "(a.principal_kind, a.principal_id) NOT IN (SELECT b.principal_kind, b.principal_id FROM ({sub}) b(source, principal_kind, principal_id, access))"
             ));
@@ -1912,8 +1977,8 @@ impl Sql<'_> {
         Ok(format!("SELECT a.* FROM ({}) a(source, principal_kind, principal_id, access)\n    WHERE {}", base, filters.join("\n      AND ")))
     }
 
-    fn holds_filter(&self, obj: &Object, perm: &str) -> Option<String> {
-        let rs = self.s.holds_role_store(perm).ok()?;
+    fn holds_filter(&self, obj: &Object, perm: &str, side: Side) -> Option<String> {
+        let rs = self.s.holds_role_store(perm).ok().filter(|rs| rs.held_claim.is_none() || side == Side::Barred)?;
         let kind = rs.kind_val.as_deref()?;
         self.s.subject_by_name(kind).filter(|sub| sub.identifies() == self.s.admin_identify())?;
         let held = self.holds_accessor_branch(obj, perm)?;

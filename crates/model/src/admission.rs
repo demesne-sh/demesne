@@ -1,8 +1,10 @@
 use crate::SpecExt;
-use crate::analysis::{Rels, grant_selector, rels_of};
-use crate::conditional::{accessor_tree_op, is_row_leaf, mode_row_sql, narrowing_accessor_leaf, not_kid, row_term_sql, some_row_sql, without_slot_tests};
+use crate::analysis::{Rels, grant_selector, object_select_perm, rels_of};
+use crate::conditional::{
+    accessor_tree_op, is_row_leaf, mode_row_sql, narrowing_accessor_leaf, not_kid, row_condition, row_term_sql, some_row_sql, without_slot_tests,
+};
 use demesne_runtime::quote_literal;
-use demesne_syntax::{Builtin, Object, PermNode, Quantifier, Relation, Repr, SomeScope, Term, TermKind, ViaColumn};
+use demesne_syntax::{Builtin, Object, PermNode, Quantifier, Relation, Repr, SomeScope, Term, TermKind, ViaColumn, ViaObject};
 
 /// The value a claim must have for a conditional row to admit a caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +42,18 @@ pub struct ConditionalAdmission {
     pub principal_kind: String,
     pub claims: Vec<ClaimMatch>,
     pub row_cond: String,
+}
+
+/// A `via object` borrow of a read permission that an object's reader listing lists through.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ListedBorrow<'a> {
+    /// The borrow, whose column names the borrowed row.
+    pub via: &'a ViaObject,
+    /// The object it borrows from.
+    pub object: &'a Object,
+    /// The conditions on the borrowing row that stand beside the borrow, as SQL.
+    pub row_conds: Vec<String>,
 }
 
 /// Lists the readers a select permission admits on a condition rather than by name.
@@ -232,22 +246,55 @@ pub trait ConditionalExt: SpecExt {
         obj.admits.iter().filter(|a| a.ops.iter().any(|op| op == "select")).flat_map(|a| arm_admissions(self, obj, &a.tree, rels)).collect()
     }
 
-    /// Returns every conditional row an object's reader listing carries: its select permission's and its select `admit` arms'.
+    /// Returns every conditional row an object's reader listing carries.
+    ///
+    /// They are its select permission's, its select `admit` arms' and those its borrows bring, in that order.
     fn conditional_accessors(&self, obj: &Object) -> Vec<ConditionalAdmission> {
-        if crate::analysis::object_select_perm(obj).is_none() {
+        if object_select_perm(obj).is_none() {
             return Vec::new();
         }
         let mut out = self.permission_admissions(obj);
         out.extend(self.admit_admissions(obj, &rels_of(obj)));
+        out.extend(self.borrowed_admissions(obj));
         out
     }
 
-    /// Returns the conditional rows an object's select permission lists, leaving out its select `admit` arms.
+    /// Returns the conditional rows an object's reader listing takes through its borrows, and through theirs in turn.
     ///
-    /// A `via object` borrow of the select verb reaches the permission and never the arms, so these are the only rows a
-    /// borrow would have to carry.
+    /// Each is a row of the permission borrowed, so its row conditions and the columns its claims match are the borrowed
+    /// object's, read on the row the borrow names.
+    fn borrowed_admissions(&self, obj: &Object) -> Vec<ConditionalAdmission> {
+        self.borrow_chains(obj).iter().filter_map(|chain| chain.last()).flat_map(|borrow| self.permission_admissions(borrow.object)).collect()
+    }
+
+    /// Returns the chains of borrows an object's reader listing follows.
+    ///
+    /// Each borrow its select permission lists through starts one, and each borrow of the object a chain ends at carries
+    /// it on. A chain never returns to an object it has passed.
+    fn borrow_chains<'a>(&'a self, obj: &'a Object) -> Vec<Vec<ListedBorrow<'a>>> {
+        chains_from(self, obj, &[obj.name.as_str()])
+    }
+
+    /// Returns the borrows of another object's select permission that an object's select permission lists through.
+    ///
+    /// A borrow under a `not` bars callers and lists none, so it is left out, and one under a second `not` lists again.
+    fn listed_borrows<'a>(&'a self, obj: &'a Object) -> Vec<ListedBorrow<'a>> {
+        let Some(sel) = object_select_perm(obj) else { return Vec::new() };
+        let read = |via: &ViaObject| {
+            self.object_by_name(&via.object).filter(|other| via.admits.is_none() && object_select_perm(other).is_some_and(|pm| pm.verb == via.verb))
+        };
+        borrows_in(&sel.tree, &rels_of(obj), &[], false)
+            .into_iter()
+            .filter_map(|(via, row_conds)| read(via).map(|object| ListedBorrow { via, object, row_conds }))
+            .collect()
+    }
+
+    /// Returns the conditional rows an object's select permission lists itself.
+    ///
+    /// It leaves out the object's select `admit` arms, which a `via object` borrow of the permission never reaches, and the
+    /// rows its own borrows bring.
     fn permission_admissions(&self, obj: &Object) -> Vec<ConditionalAdmission> {
-        let Some(sel) = crate::analysis::object_select_perm(obj) else { return Vec::new() };
+        let Some(sel) = object_select_perm(obj) else { return Vec::new() };
         let rels = rels_of(obj);
         if accessor_tree_op(&sel.tree).is_empty() {
             sel.tree.leaves().iter().flat_map(|t| self.union_admissions(obj, t, &rels)).collect()
@@ -270,6 +317,36 @@ pub trait ConditionalExt: SpecExt {
 }
 
 impl<T: SpecExt + ?Sized> ConditionalExt for T {}
+
+/// Returns the chains of borrows that start at `obj`, following none to an object in `past`.
+fn chains_from<'a, S: ConditionalExt + ?Sized>(s: &'a S, obj: &'a Object, past: &[&str]) -> Vec<Vec<ListedBorrow<'a>>> {
+    let mut out = Vec::new();
+    for borrow in s.listed_borrows(obj).into_iter().filter(|borrow| !past.contains(&borrow.object.name.as_str())) {
+        let passed: Vec<&str> = past.iter().copied().chain([borrow.object.name.as_str()]).collect();
+        let onward = chains_from(s, borrow.object, &passed);
+        out.push(vec![borrow.clone()]);
+        out.extend(onward.into_iter().map(|rest| std::iter::once(borrow.clone()).chain(rest).collect()));
+    }
+    out
+}
+
+/// Returns the borrows in `n` that admit callers, each with the conditions on the row its conjunctions put beside it.
+///
+/// `barred` says `n` stands under a `not`, where a borrow bars callers and a condition beside it narrows who is barred.
+fn borrows_in<'a>(n: &PermNode, rels: &Rels<'a>, beside: &[String], barred: bool) -> Vec<(&'a ViaObject, Vec<String>)> {
+    match n {
+        PermNode::Leaf(t) => match rels.get(t.ident()).map(|r| &r.repr) {
+            Some(Repr::Object(via)) if !barred => vec![(via, beside.to_vec())],
+            _ => Vec::new(),
+        },
+        PermNode::Not(kid) => borrows_in(kid, rels, beside, !barred),
+        PermNode::And(kids) if !barred => {
+            let beside: Vec<String> = beside.iter().cloned().chain(kids.iter().filter_map(row_condition)).collect();
+            kids.iter().flat_map(|k| borrows_in(k, rels, &beside, barred)).collect()
+        }
+        PermNode::Or(kids) | PermNode::And(kids) => kids.iter().flat_map(|k| borrows_in(k, rels, beside, barred)).collect(),
+    }
+}
 
 fn app_scope_exclusions(t: &Term, rels: &Rels) -> String {
     let conds: Vec<String> = t

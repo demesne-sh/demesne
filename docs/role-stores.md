@@ -27,6 +27,32 @@ then also true when the array holds the permission, or one that implies it,
 So a held permission follows the same containment as an assignment, never
 wider and never onto an unset level. Assignments count as before.
 
+No table records which credentials carry a permission, so an object's reader
+listing can't name their callers. It names whoever the assignments admit, and
+adds one row with the `held` source and no principal for the rest. An object that
+borrows the permission lists both, for the rows whose borrow reaches them:
+
+```demesne context=role-store-held-claim
+object folder {
+  table  folders
+  scoped estate > space
+  relation reader: staff via grant folder_acl(folder_id, principal_kind, principal_id, access)
+  permission view = @holds(docs:read) + reader:read @rls maps select
+}
+
+object page {
+  table  pages
+  scoped estate > space
+  relation in_folder: folder via object folder->view on folder_id
+  relation reader:    staff  via grant page_acl(page_id, principal_kind, principal_id, access)
+  permission view = (in_folder and @row(shared, "yes")) + reader:read @rls maps select
+}
+```
+
+A shared page lists the holders of a role that reads its folder, the folder's own
+readers, the page's readers and one `held` row. A page that isn't shared lists its
+own readers alone.
+
 ## A role store narrowed by a credential
 
 ```demesne from=docs/contexts/role-store-within-claim.demesne

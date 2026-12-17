@@ -71,6 +71,18 @@ pub fn mode_row_sql(t: &Term) -> Option<String> {
     t.mode_col().map(|col| format!("{col} = {}", quote_literal(t.mode_val())))
 }
 
+/// Returns the SQL a conjunct tests on the row itself, or `None` for any other conjunct.
+///
+/// It is a `@row` or `@clock` term, the negation of one, or a `mode` term.
+#[must_use]
+pub fn row_condition(n: &PermNode) -> Option<String> {
+    if let Some(inner) = not_kid(n) {
+        return inner.term().filter(|_| is_row_leaf(inner)).map(|t| format!("({}) IS NOT TRUE", row_term_sql(t)));
+    }
+    let t = n.term()?;
+    if is_row_leaf(n) { Some(row_term_sql(t)) } else { mode_row_sql(t) }
+}
+
 /// Returns `n` with its `@slot` tests taken out, or `None` when nothing else is left: an `every` body as a reader
 /// listing names through it, the declared rows' tests set aside.
 #[must_use]
