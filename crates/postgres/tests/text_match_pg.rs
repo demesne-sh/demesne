@@ -71,7 +71,7 @@ fn a_text_test_finds_words_by_their_beginning_or_nearness_and_the_rule_still_dec
     let mut db = connect();
     let elsewhere = r#"{"sub":"ann","estate_id":"e2","act":"search"}"#;
     let refused = r#"{"sub":"ann","estate_id":"e1","act":"count"}"#;
-    let cases: [(&str, &str, &str, &[Option<&str>], &[&str]); 14] = [
+    let cases: [(&str, &str, &str, &[Option<&str>], &[&str]); 15] = [
         ("a word's beginning, hidden rows too", SEARCHING, "starting", &[Some("zeb"), Some("simple")], &["a", "b"]),
         ("a language that stems", SEARCHING, "starting", &[Some("running"), Some("english")], &["a"]),
         ("the same word unstemmed misses", SEARCHING, "starting", &[Some("runs"), Some("simple")], &[]),
@@ -79,7 +79,8 @@ fn a_text_test_finds_words_by_their_beginning_or_nearness_and_the_rule_still_dec
         ("words in their order", SEARCHING, "starting_plain", &[Some("two zeb")], &["b"]),
         ("another estate's request", elsewhere, "starting_plain", &[Some("zeb")], &["c"]),
         ("a request the rule refuses", refused, "starting_plain", &[Some("zeb")], &[]),
-        ("a misspelt word", SEARCHING, "close_to", &[Some("zebbra")], &["a", "b"]),
+        ("a misspelt word", SEARCHING, "close_to", &[Some("zebbra")], &["a"]),
+        ("a word near another, hidden rows too", SEARCHING, "close_to", &[Some("zebra")], &["a", "b"]),
         ("a misspelt word the rule refuses", refused, "close_to", &[Some("zebbra")], &[]),
         ("no word", SEARCHING, "close_to", &[None], &[]),
         ("either test, by the first", SEARCHING, "either", &[Some("zebr"), Some("none")], &["a", "b"]),
