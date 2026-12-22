@@ -2469,7 +2469,7 @@ impl Sql<'_> {
                     .collect::<Vec<_>>()
                     .join(" OR ");
                 format!(
-                    " AND NOT EXISTS (SELECT 1 FROM (SELECT m.{col} AS v FROM {clo} c JOIN {t} m ON m.{pk} = c.{anc} WHERE c.{desc} = p_container AND ({marked}) ORDER BY c.{depth} LIMIT 1) n WHERE n.v IS NOT NULL AND n.v::text IS DISTINCT FROM p_claim)"
+                    " AND NOT EXISTS (SELECT 1 FROM (SELECT m.{col} AS v FROM {clo} c JOIN {t} m ON m.{pk} = c.{anc} WHERE c.{desc} = p_container AND ({marked}) ORDER BY c.{depth} FETCH FIRST 1 ROW WITH TIES) n WHERE n.v IS NOT NULL AND n.v::text IS DISTINCT FROM p_claim)"
                 )
             }
         }))

@@ -351,7 +351,7 @@ fn through_the_nearest_closure_the_nearest_container_carrying_any_of_the_markers
     let f = defs.iter().find(|d| d.name == "spaces_made_by_marker_admits").expect("the definer");
     assert_eq!(
         f.body,
-        "p_claim IS NOT DISTINCT FROM (SELECT current_setting('request.jwt.claims', true)::json ->> 'job_id') AND EXISTS (SELECT 1 FROM spaces m WHERE m.id = p_container AND ((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id')) AND id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id')) AND (m.made_by IS NULL OR m.made_by::text = p_claim)) AND NOT EXISTS (SELECT 1 FROM (SELECT m.made_by AS v FROM paths c JOIN spaces m ON m.id = c.anc WHERE c.des = p_container AND (m.made_by IS NOT NULL OR m.kept_by IS NOT NULL) ORDER BY c.hops LIMIT 1) n WHERE n.v IS NOT NULL AND n.v::text IS DISTINCT FROM p_claim)"
+        "p_claim IS NOT DISTINCT FROM (SELECT current_setting('request.jwt.claims', true)::json ->> 'job_id') AND EXISTS (SELECT 1 FROM spaces m WHERE m.id = p_container AND ((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id')) AND id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id')) AND (m.made_by IS NULL OR m.made_by::text = p_claim)) AND NOT EXISTS (SELECT 1 FROM (SELECT m.made_by AS v FROM paths c JOIN spaces m ON m.id = c.anc WHERE c.des = p_container AND (m.made_by IS NOT NULL OR m.kept_by IS NOT NULL) ORDER BY c.hops FETCH FIRST 1 ROW WITH TIES) n WHERE n.v IS NOT NULL AND n.v::text IS DISTINCT FROM p_claim)"
     );
     let pols = policies(&src);
     let made = format!("(space_id IS NULL OR auth.spaces_made_by_marker_admits(space_id, {}))", claim(&src, "job_id"));

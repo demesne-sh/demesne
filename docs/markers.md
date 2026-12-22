@@ -167,7 +167,10 @@ object space {
 The nearest container at or above the row's own that carries any of the
 object's nearest markers decides. Each of its markers applies, an unset one
 passing, and the marked containers above it don't confine. An unmarked
-container belongs to the nearest marked one above it.
+container belongs to the nearest marked one above it. Where a closure holds two
+marked containers equally near, both decide, so a write needs the claims of each.
+In a tree there is only ever one: a unique index on the descendant and the depth
+keeps it so.
 
 | The row's container | Nearest marked at or above | `job_id`, `kind_id` that write |
 |---|---|---|

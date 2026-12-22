@@ -56,6 +56,13 @@ by `@row(<column>, null)` or by a transient subject on that column. See
 An `update` or `delete` arm at a level is refused where no `select` arm at that level,
 or at one above it, shows the rows: the write changed nothing and reported success.
 
+### Equally near markers all decide
+
+`through nearest closure` took one container where a closure held two marked ones
+at the same depth, and which one hung on the query's plan, so a write could be
+admitted or refused by turns. Each of them now confines. A closure kept from one
+parent column holds no such pair, and nothing changes there. See `docs/markers.md`.
+
 ### An exclusion by a transient set refuses a request without the claim
 
 A relation to a `transient set` that narrows a rule, under a `not` or inside a
