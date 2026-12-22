@@ -155,3 +155,25 @@ fn a_column_read_inside_a_some_is_bound_as_one_at_the_top_is() {
         assert_eq!(refused(view), [format!("object doc {what}: table \"docs\" has no column \"{col}\"")], "{view}");
     }
 }
+
+#[test]
+fn an_exclusion_that_asks_the_wrong_levels_for_the_live_columns_is_named() {
+    let warned = |within: &str, estate: Nullability| {
+        let s = demesne_syntax::parse(&format!(
+            "topology {{ level estate level space parent estate }}\nsubject member {{ anchor estate; reach self; identifies sub; roles none }}\nexclusion barred {{ table bars scoped estate > space covers what what_id principal who who_id access read stops_read person member kind \"member\" named }}\nobject doc {{ table docs scoped estate > space relation owner: member via owner_id excluded by barred covers \"doc\" id{within} permission view = owner @rls maps select require view = not @excluded(barred, read) }}\n"
+        ))
+        .expect("parses");
+        let mut sc = Schema::new();
+        sc.add_column("docs", "estate_id", "text", estate);
+        sc.add_column("docs", "space_id", "text", Nullability::NotNull);
+        demesne_model::exclusion_scope_warnings(&s, &sc)
+    };
+    let by_row = warned("", Nullability::Nullable);
+    assert_eq!(by_row.len(), 1, "{by_row:?}");
+    assert!(by_row[0].contains("by docs.estate_id, which may be NULL"), "{by_row:?}");
+    assert_eq!(warned("", Nullability::NotNull), [] as [String; 0]);
+    assert_eq!(warned(" within claims", Nullability::Nullable), [] as [String; 0]);
+    let by_claims = warned(" within claims", Nullability::NotNull);
+    assert_eq!(by_claims.len(), 1, "{by_claims:?}");
+    assert!(by_claims[0].contains("every row of docs is at a level"), "{by_claims:?}");
+}

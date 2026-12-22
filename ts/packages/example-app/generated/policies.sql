@@ -55,6 +55,27 @@ END
 $$;
 REVOKE EXECUTE ON FUNCTION auth.notes_admits(text, jsonb) FROM PUBLIC, authenticated;
 
+CREATE OR REPLACE FUNCTION auth.notes_accessors_conditional_shown(p_id text)
+RETURNS TABLE(source text, principal_kind text, principal_id text, access text, via_claim_keys text[], via_claim_values text[])
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+SET plan_cache_mode = force_generic_plan
+AS $$
+#variable_conflict use_column
+DECLARE
+  everyone boolean;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM notes WHERE note_pk = p_id AND ((org_ref = (SELECT current_setting('request.jwt.claims', true)::json ->> 'org') AND ws_ref = (SELECT current_setting('request.jwt.claims', true)::json ->> 'ws') AND (owner_ref = (SELECT current_setting('request.jwt.claims', true)::json ->> 'member_ref') OR visibility = 'open' OR auth.note_acl_grants((SELECT current_setting('request.jwt.claims', true)::json ->> 'member_ref'), notes.note_pk, 'read'))))) THEN
+    RETURN;
+  END IF;
+  everyone := false;
+  RETURN QUERY SELECT l.* FROM auth.notes_accessors_conditional(p_id) l WHERE everyone OR (l.principal_kind = 'member' AND l.principal_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'member_ref'));
+END
+$$;
+REVOKE EXECUTE ON FUNCTION auth.notes_accessors_conditional_shown(text) FROM PUBLIC, authenticated;
+
 
 ALTER TABLE public.notes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.notes FORCE ROW LEVEL SECURITY;

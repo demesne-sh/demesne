@@ -11,13 +11,17 @@ use crate::topology;
 use crate::vocab::to_runtime;
 use demesne_gocompat::{fmt_slice, quote};
 use demesne_syntax::{
-    Admit, ArgSrc, DeclaredSource, Finding, Grant, GrantUse, Level, Marker, MarkerClosure, Object, Perm, PermNode, PermissionExport, PointCheck, ProbeAnswer,
-    Quantifier, Relation, Repr, Require, Spec, Subject, Term, TrackOwner, ViaClosure, ViaComposition, ViaGrant, ViaMemberIn, ViaObject, Vocabulary,
+    Admit, ArgSrc, DeclaredSource, ExcludedBy, Exclusion, Finding, Grant, GrantUse, Level, Marker, MarkerClosure, Matching, Object, Perm, PermNode,
+    PermissionExport, PointCheck, ProbeAnswer, Projection, Quantifier, Relation, Repr, Require, Spec, Subject, Term, TrackOwner, ViaClosure, ViaComposition,
+    ViaGrant, ViaMemberIn, ViaObject, Vocabulary,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const KNOWN_LAYERS: [&str; 4] = ["rls", "pdp", "kernel", "check"];
-const KNOWN_BUILTINS: [&str; 22] = [
+const KNOWN_BUILTINS: [&str; 25] = [
+    "row_holds",
+    "unexcluded",
+    "excluded",
     "nearest",
     "clock",
     "app_scope",
@@ -89,6 +93,9 @@ pub fn validate_structure(s: &Spec) -> Structure {
     errs.extend(validate_projections(s));
     errs.extend(validate_point_checks(s));
     errs.extend(validate_markers(s));
+    errs.extend(validate_marker_lends(s));
+    errs.extend(validate_exclusions(s));
+    errs.extend(validate_reads_of_excluded_tables(s));
     errs.extend(validate_beneath(s));
     errs.extend(validate_chains(s));
     errs.extend(validate_role_forms(s));
@@ -417,6 +424,7 @@ fn validate_predicate_only_referenced(s: &Spec) -> Vec<Finding> {
             }
         }
         referenced.extend(obj.point_checks.iter().map(|c| format!("{}.{}", obj.name, c.verb)));
+        referenced.extend(obj.marker_lends.iter().map(|l| format!("{}.{}", obj.name, l.verb)));
     }
     let mut errs = Vec::new();
     for obj in &s.objects {
@@ -1110,7 +1118,7 @@ fn check_holds_every(s: &Spec, o: &Object, t: &Term) -> Vec<String> {
 fn require_positive(n: &PermNode) -> bool {
     match n {
         PermNode::Leaf(_) => true,
-        PermNode::Not(k) => is_row_leaf(k),
+        PermNode::Not(k) => is_row_leaf(k) || k.term().is_some_and(|t| t.excluded().is_some()),
         PermNode::And(kids) => kids.iter().any(require_positive),
         PermNode::Or(kids) => kids.iter().all(require_positive) && !kids.is_empty(),
     }
@@ -1480,9 +1488,29 @@ fn require_only(t: &Term) -> Option<String> {
             "uses @external({}) — an adopter-supplied predicate may appear only in a `require` clause, so it can subtract authority and never add it (V14)",
             t.external_fn()
         )),
+        "excluded" => Some(format!("uses {} — an exclusion only takes access away, so it may appear only in a `require` clause, as `not {0}`", t.display())),
+        "unexcluded" => Some(format!(
+            "uses {} — it says why an alternative asks no exclusion, so it may appear only in a `require` clause or a projection's rule",
+            t.display()
+        )),
         "nearest" => Some(format!("uses {} — a comparison with a nearest value names nobody, so it may appear only in a `require` clause", t.display())),
         _ => None,
     }
+}
+
+fn claim_term_faults(t: &Term, has_rls: bool) -> Vec<&'static str> {
+    let mut faults = Vec::new();
+    if t.claim_absent() {
+        if t.claim_key().is_empty() {
+            faults.push("uses @claim with an empty key — `@claim(\"<key>\", null)`");
+        }
+    } else if t.claim_key().is_empty() || t.claim_val().is_empty() {
+        faults.push("uses @claim with an empty key or value — `@claim(\"<key>\", \"<value>\")`");
+    }
+    if !has_rls {
+        faults.push("uses @claim but is not @rls — a claim is a row-layer test and the decision point cannot read it");
+    }
+    faults
 }
 
 #[expect(clippy::many_single_char_names, reason = "s, o, t, g and u name the spec, object, term, grant and grant use throughout this crate")]
@@ -1522,20 +1550,10 @@ fn check_builtin_term(s: &Spec, o: &Object, pm: &Perm, t: &Term, rels: &Rels, ha
                 errs.push(at("uses @kind but is not @rls"));
             }
         }
-        "claim" if t.claim_absent() => {
-            if t.claim_key().is_empty() {
-                errs.push(at("uses @claim with an empty key — `@claim(\"<key>\", null)`"));
-            }
+        "claim" => errs.extend(claim_term_faults(t, has_rls).iter().map(|e| at(e))),
+        "row_holds" => {
             if !has_rls {
-                errs.push(at("uses @claim but is not @rls — a claim is a row-layer test and the decision point cannot read it"));
-            }
-        }
-        "claim" => {
-            if t.claim_key().is_empty() || t.claim_val().is_empty() {
-                errs.push(at("uses @claim with an empty key or value — `@claim(\"<key>\", \"<value>\")`"));
-            }
-            if !has_rls {
-                errs.push(at("uses @claim but is not @rls — a claim is a row-layer test and the decision point cannot read it"));
+                errs.push(at(&format!("uses {} but is not @rls — it reads an array column of the row", t.display())));
             }
         }
         "self" => {
@@ -1665,6 +1683,10 @@ fn check_require_terms(s: &Spec, o: &Object, rq: &Require, rels: &Rels) -> Vec<F
         errs.push(at("is not positively gated — a `not` must be combined with `and` with a positive term".into()));
     }
     errs.extend(check_some_scopes(&rq.tree, rels).into_iter().map(&at));
+    errs.extend(excluded_faults(s, o, &rq.tree, false, false).into_iter().map(&at));
+    if reasons_alone(&rq.tree) {
+        errs.push(at("has an `@unexcluded` that stands alone: it says why the alternative it is in asks no exclusion, so write it inside an `and`, beside that alternative's own terms".into()));
+    }
     for t in rq.tree.leaves_deep() {
         let b = t.builtin();
         if matches!(b, "some" | "element" | "element_held" | "declared" | "slot" | "slot_held" | "holds_at") {
@@ -1945,6 +1967,11 @@ fn check_externals(s: &Spec) -> Vec<Finding> {
     for t in s.objects.iter().flat_map(|o| &o.requires).flat_map(|rq| rq.tree.leaves()) {
         if t.builtin() == "external" {
             used.insert(t.external_fn().to_string());
+        }
+    }
+    for m in s.objects.iter().flat_map(|o| &o.projections).flat_map(|p| &p.matching) {
+        if let Matching::External { func, .. } = m {
+            used.insert(func.clone());
         }
     }
     s.externals
@@ -2347,11 +2374,97 @@ fn validate_projections(s: &Spec) -> Vec<Finding> {
                 errs.push(at(format!("column {} has unsupported type {}", quote(&c.column), quote(&c.ty))));
             }
         }
+        errs.extend(projection_value_faults(s, p).into_iter().map(at));
         let pm = p.admit().perm("select");
         errs.extend(check_perm_polarity(obj, &pm));
-        errs.extend(check_perm_terms(s, obj, &pm, &crate::analysis::rels_of(obj)));
+        errs.extend(excluded_faults(s, obj, &p.tree, false, true).into_iter().map(at));
+        if admits_by_an_exclusion_alone(&p.tree) {
+            errs.push(at(
+                "has an alternative that would admit a caller by itself, asking only exclusions: write them inside an `and`, beside a term that grants".into(),
+            ));
+            continue;
+        }
+        let narrowed = Perm { tree: without_exclusions(&p.tree), ..pm };
+        errs.extend(check_perm_terms(s, obj, &narrowed, &crate::analysis::rels_of(obj)));
     }
     errs
+}
+
+fn without_exclusions(n: &PermNode) -> PermNode {
+    let excludes = |k: &&PermNode| match k {
+        PermNode::Not(inner) => inner.term().is_none_or(|t| t.excluded().is_none()),
+        kid => kid.term().is_none_or(|t| !t.excluded_for_anyone() && t.unexcluded().is_none()),
+    };
+    match n {
+        PermNode::And(kids) => PermNode::And(kids.iter().filter(excludes).map(without_exclusions).collect()),
+        PermNode::Or(kids) => PermNode::Or(kids.iter().map(without_exclusions).collect()),
+        PermNode::Leaf(_) | PermNode::Not(_) => n.clone(),
+    }
+}
+
+fn admits_by_an_exclusion_alone(n: &PermNode) -> bool {
+    match n {
+        PermNode::Leaf(t) => t.excluded().is_some() || t.unexcluded().is_some(),
+        PermNode::Not(k) => k.term().is_some_and(|t| t.excluded().is_some()),
+        PermNode::And(kids) => kids.iter().all(admits_by_an_exclusion_alone),
+        PermNode::Or(kids) => kids.iter().any(admits_by_an_exclusion_alone),
+    }
+}
+
+fn reasons_alone(n: &PermNode) -> bool {
+    match n {
+        PermNode::Leaf(t) => t.unexcluded().is_some(),
+        PermNode::Not(k) => k.leaves_deep().into_iter().any(|t| t.unexcluded().is_some()),
+        PermNode::And(kids) => kids.iter().all(reasons_alone) || kids.iter().any(|k| k.term().is_none() && reasons_alone(k)),
+        PermNode::Or(kids) => kids.iter().any(reasons_alone),
+    }
+}
+
+fn projection_value_faults(s: &Spec, p: &Projection) -> Vec<String> {
+    let mut faults = Vec::new();
+    let mut given: HashSet<&str> = HashSet::new();
+    for g in &p.given {
+        if !given.insert(&g.name) {
+            faults.push(format!("takes {} twice", quote(&g.name)));
+        }
+        if !EXPORT_PARAMETER_TYPES.contains(&g.ty.strip_suffix("[]").unwrap_or(&g.ty)) {
+            faults.push(format!("takes {} of unsupported type {}", quote(&g.name), quote(&g.ty)));
+        }
+    }
+    let mut used: HashSet<&str> = HashSet::new();
+    for m in &p.matching {
+        match m {
+            Matching::Equals { col, value } | Matching::Holds { col, value } => {
+                if given.contains(value.as_str()) {
+                    used.insert(value);
+                } else {
+                    faults.push(format!("matches {} with {}, which it does not take: name it in `given`", quote(col), quote(value)));
+                }
+            }
+            Matching::External { func, args } => {
+                used.extend(args.iter().map(String::as_str).filter(|a| given.contains(a)));
+                if args.iter().all(|a| given.contains(a.as_str())) {
+                    faults.push(format!("calls {func} with no column of the row: a name it takes as a value is the value, so give the value another name"));
+                }
+                faults.extend(
+                    args.iter()
+                        .enumerate()
+                        .filter(|(i, a)| given.contains(a.as_str()) && args[..*i].contains(a))
+                        .map(|(_, a)| format!("calls {func} with {} twice, and both are the value: give the value a name no column has", quote(a))),
+                );
+                match s.external_by_name(func) {
+                    None => faults.push(format!("calls {func} with no `external predicate {func}(...)` declaration")),
+                    Some(ext) if ext.arg_types.len() != args.len() => {
+                        faults.push(format!("calls {func} with {} argument(s); it is declared with {}", args.len(), ext.arg_types.len()));
+                    }
+                    Some(_) => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    faults.extend(p.given.iter().filter(|g| !used.contains(g.name.as_str())).map(|g| format!("takes {}, which its `where` never reads", quote(&g.name))));
+    faults
 }
 
 fn validate_point_checks(s: &Spec) -> Vec<Finding> {
@@ -2591,6 +2704,321 @@ fn validate_markers(s: &Spec) -> Vec<Finding> {
         }
     }
     errs
+}
+
+fn validate_exclusions(s: &Spec) -> Vec<Finding> {
+    let mut errs = Vec::new();
+    let mut names: HashSet<&str> = HashSet::new();
+    for x in &s.exclusions {
+        let at = |msg: String| Finding::at(x.pos.line, format!("exclusion {} {msg}", quote(&x.name)));
+        if !names.insert(&x.name) {
+            errs.push(at("is declared more than once".into()));
+        }
+        errs.extend(exclusion_faults(s, x).into_iter().map(at));
+    }
+    for o in &s.objects {
+        let mut used: HashSet<&str> = HashSet::new();
+        for u in &o.excluded {
+            let at = |msg: String| Finding::at(u.pos.line, format!("object {}: excluded by {} {msg}", quote(&o.name), quote(&u.exclusion)));
+            if !used.insert(&u.exclusion) {
+                errs.push(at("is declared twice".into()));
+            }
+            let Some(x) = s.exclusions.iter().find(|x| x.name == u.exclusion) else {
+                errs.push(at("names no `exclusion` of the spec".into()));
+                continue;
+            };
+            for lvl in x.scoped.iter().filter(|lvl| !u.within_claims && !contains(&o.scoped, lvl)) {
+                errs.push(at(format!("compares level {}, which the object is not scoped at", quote(lvl))));
+            }
+            for table in u.covers.iter().filter_map(|c| c.closure.as_ref()).filter(|table| s.closure_by_table(table).is_none()) {
+                errs.push(at(format!("reads closure {}, which the spec does not declare", quote(table))));
+            }
+            if u.narrowed.is_some() && x.narrowed.is_none() {
+                errs.push(at("names a `narrowed` column, but the exclusion has none".into()));
+            }
+            if !asked_of(o).any(|(name, _)| name == u.exclusion) {
+                errs.push(at("is asked by no `require` and no projection of the object, so it keeps nobody from anything".into()));
+            }
+        }
+    }
+    for x in s.exclusions.iter().filter(|x| s.objects.iter().any(|o| o.excluded.iter().any(|u| u.exclusion == x.name))) {
+        for (access, _) in &x.access {
+            if !s.objects.iter().flat_map(asked_of).any(|(name, asked)| name == x.name && asked == access) {
+                errs.push(Finding::at(
+                    x.pos.line,
+                    format!(
+                        "exclusion {} takes away {}, which nothing in the spec asks, so a row that takes only that keeps nobody from anything",
+                        quote(&x.name),
+                        quote(access)
+                    ),
+                ));
+            }
+        }
+    }
+    errs
+}
+
+fn asked_of(o: &Object) -> impl Iterator<Item = (&str, &str)> {
+    o.requires.iter().map(|rq| &rq.tree).chain(o.projections.iter().map(|p| &p.tree)).flat_map(PermNode::leaves_deep).filter_map(Term::excluded)
+}
+
+fn validate_reads_of_excluded_tables(s: &Spec) -> Vec<Finding> {
+    let mut errs = Vec::new();
+    for o in &s.objects {
+        errs.extend(accesses_forgotten(s, o));
+        let asked = exclusions_of_the_tables_read(s, &o.table);
+        let reads: Vec<&Perm> = o.perms.iter().filter(|pm| pm.has_layer("rls") && (pm.predicate_only || pm.maps() == "select")).collect();
+        for (name, access) in &asked {
+            let unasked = |pm: &&&Perm| !permission_asks(s, o, pm, (name, access), 0);
+            for pm in reads.iter().filter(unasked).filter(|pm| !speaks_for(o, name, &pm.verb)) {
+                errs.push(Finding::at(
+                    pm.pos.line,
+                    format!(
+                        "permission {}.{} reads table {}, whose rows exclusion {} keeps people from, and does not ask it: write `require {} = not @excluded({name}, {access})`, or say why not with `unexcluded {name} for {} \"<why>\"`",
+                        o.name,
+                        pm.verb,
+                        quote(&o.table),
+                        quote(name),
+                        pm.verb,
+                        pm.verb
+                    ),
+                ));
+            }
+            for p in o
+                .projections
+                .iter()
+                .filter(|p| !tree_asks(s, o, &p.tree, (name, access), 0) && !p.unexcluded.iter().any(|u| u.exclusion == *name) && !speaks_for(o, name, &p.name))
+            {
+                errs.push(Finding::at(
+                    p.pos.line,
+                    format!(
+                        "projection {} reads table {}, whose rows exclusion {} keeps people from, and does not ask it: add `and not @excluded({name}, {access})` to its rule, or say why not with `unexcluded {name} \"<why>\"` before the `=`",
+                        quote(&p.name),
+                        quote(&o.table),
+                        quote(name)
+                    ),
+                ));
+            }
+        }
+        errs.extend(arm_reason_faults(o, &asked));
+        let of_object = o.unexcluded.iter().map(|u| (u, format!("object {}", quote(&o.name))));
+        let of_projections = o.projections.iter().flat_map(|p| p.unexcluded.iter().map(move |u| (u, format!("projection {}", quote(&p.name)))));
+        for (u, whose) in of_object.chain(of_projections) {
+            let at = |msg: String| Finding::at(u.pos.line, format!("{whose}: unexcluded {} {msg}", quote(&u.exclusion)));
+            if u.why.trim().is_empty() {
+                errs.push(at("gives no reason".into()));
+            }
+            if !asked.iter().any(|(name, _)| *name == u.exclusion) {
+                errs.push(at(format!("speaks of table {}, whose read asks no such exclusion", quote(&o.table))));
+            }
+            let takes = |verb: &str| s.exclusions.iter().any(|x| x.name == u.exclusion && x.access.iter().any(|(access, _)| access == verb));
+            for verb in
+                u.verbs.iter().filter(|verb| !takes(verb) && !reads.iter().any(|pm| pm.verb == **verb) && !o.projections.iter().any(|p| p.name == **verb))
+            {
+                errs.push(at(format!(
+                    "speaks for {}, which is no permission of the object that reads, no projection of it and no access of the exclusion",
+                    quote(verb)
+                )));
+            }
+        }
+    }
+    errs
+}
+
+fn arm_reason_faults(o: &Object, asked: &[(&str, &str)]) -> Vec<Finding> {
+    let rules = o.requires.iter().map(|rq| (&rq.verb, rq.pos.line, &rq.tree)).chain(o.projections.iter().map(|p| (&p.name, p.pos.line, &p.tree)));
+    let reasons =
+        rules.flat_map(|(rule, line, tree)| tree.leaves_deep().into_iter().filter_map(Term::unexcluded).map(move |(name, why)| (rule, line, name, why)));
+    reasons
+        .filter_map(|(rule, line, name, why)| {
+            let fault = if why.trim().is_empty() {
+                "gives no reason"
+            } else if asked.iter().any(|(asked, _)| *asked == name) {
+                return None;
+            } else {
+                "the table's read does not ask"
+            };
+            Some(Finding::at(line, format!("{}.{rule} says @unexcluded({name}), which {fault}", o.name)))
+        })
+        .collect()
+}
+
+fn accesses_forgotten(s: &Spec, o: &Object) -> Vec<Finding> {
+    if !o.perms.iter().any(|pm| pm.has_layer("rls") && !pm.predicate_only && matches!(pm.maps(), "insert" | "update" | "delete")) {
+        return Vec::new();
+    }
+    let mut errs = Vec::new();
+    for u in &o.excluded {
+        let Some(x) = s.exclusions.iter().find(|x| x.name == u.exclusion) else { continue };
+        for (access, _) in &x.access {
+            let asks = |other: &Object| asked_of(other).any(|asked| asked == (x.name.as_str(), access.as_str()));
+            if !asks(o) && s.objects.iter().any(asks) && !speaks_for(o, &x.name, access) {
+                errs.push(Finding::at(
+                    u.pos.line,
+                    format!(
+                        "object {}: excluded by {} never asks {}, which another object does, so an exclusion of it alone keeps nobody from this object's rows: ask it in the `require` it belongs to, or say why not with `unexcluded {} for {access} \"<why>\"`",
+                        quote(&o.name),
+                        quote(&x.name),
+                        quote(access),
+                        x.name
+                    ),
+                ));
+            }
+        }
+    }
+    errs
+}
+
+fn speaks_for(o: &Object, exclusion: &str, name: &str) -> bool {
+    o.unexcluded.iter().any(|u| u.exclusion == exclusion && (u.verbs.is_empty() || u.verbs.iter().any(|v| v == name)))
+}
+
+fn exclusions_of_the_tables_read<'a>(s: &'a Spec, table: &str) -> Vec<(&'a str, &'a str)> {
+    let mut asked: Vec<(&str, &str)> = Vec::new();
+    for o in s.objects.iter().filter(|o| o.table == table) {
+        let read = crate::analysis::object_select_policy_perm(o).and_then(|pm| o.require_for(&pm.verb));
+        for term in read.into_iter().flat_map(|rq| rq.tree.leaves_deep()).filter_map(Term::excluded) {
+            if !asked.contains(&term) {
+                asked.push(term);
+            }
+        }
+    }
+    asked
+}
+
+const BORROWS_FOLLOWED: usize = 8;
+
+fn permission_asks(s: &Spec, o: &Object, pm: &Perm, asked: (&str, &str), depth: usize) -> bool {
+    o.require_for(&pm.verb).is_some_and(|rq| tree_asks(s, o, &rq.tree, asked, depth)) || tree_asks(s, o, &pm.tree, asked, depth)
+}
+
+fn tree_asks(s: &Spec, o: &Object, n: &PermNode, asked: (&str, &str), depth: usize) -> bool {
+    match n {
+        PermNode::Not(k) => k.term().is_some_and(|t| t.excluded() == Some(asked)),
+        PermNode::And(kids) => kids.iter().any(|k| tree_asks(s, o, k, asked, depth)),
+        PermNode::Or(kids) => !kids.is_empty() && kids.iter().all(|k| tree_asks(s, o, k, asked, depth)),
+        PermNode::Leaf(t) if t.unexcluded().is_some_and(|(name, _)| name == asked.0) => true,
+        PermNode::Leaf(t) => {
+            let Some(Repr::Object(vo)) = o.relations.iter().find(|r| r.name == t.ident()).map(|r| &r.repr) else { return false };
+            let Some(row) = s.objects.iter().find(|other| other.name == vo.object) else { return false };
+            if depth == BORROWS_FOLLOWED || !t.walk_verb().is_empty() || row.table != o.table || vo.col != o.pk() || row.pk() != o.pk() {
+                return false;
+            }
+            row.perms
+                .iter()
+                .filter(|pm| match &vo.admits {
+                    Some(op) => !pm.predicate_only && pm.maps() == op,
+                    None => pm.verb == vo.verb,
+                })
+                .any(|pm| permission_asks(s, row, pm, asked, depth + 1))
+        }
+    }
+}
+
+fn exclusion_faults(s: &Spec, x: &Exclusion) -> Vec<String> {
+    let mut faults = Vec::new();
+    if s.subject_by_name(&x.person).is_none_or(|sub| sub.identifies().is_empty()) {
+        faults.push(format!("judges person {}, which is no subject with an identity claim", quote(&x.person)));
+    }
+    faults.extend(
+        x.scoped
+            .iter()
+            .filter(|lvl| s.level_by_name(lvl).is_none_or(|l| l.is_virtual))
+            .map(|lvl| format!("is scoped at {}, which is no level with a column", quote(lvl))),
+    );
+    let mut accesses: HashSet<&str> = HashSet::new();
+    faults.extend(x.access.iter().filter(|(name, _)| !accesses.insert(name)).map(|(name, _)| format!("names access {} twice", quote(name))));
+    if x.kinds.is_empty() {
+        faults.push("names no `kind` of principal, so it keeps nobody from anything".into());
+    }
+    let mut kinds: HashSet<&str> = HashSet::new();
+    for k in &x.kinds {
+        if !kinds.insert(&k.kind) {
+            faults.push(format!("names kind {} twice", quote(&k.kind)));
+        }
+        match &k.by {
+            ExcludedBy::Member { closure: Some(table), .. } if s.closure_by_table(table).is_none() => {
+                faults.push(format!("reads closure {}, which the spec does not declare", quote(table)));
+            }
+            ExcludedBy::Held { store: Some(store), .. } => match s.role_stores.iter().find(|rs| &rs.name == store) {
+                None => faults.push(format!("reads who holds {} from rolestore {}, which the spec does not declare", quote(&k.kind), quote(store))),
+                Some(rs) if [&rs.assignments, &rs.subject_col, &rs.role_col, &rs.roles_table, &rs.roles_id].into_iter().any(Option::is_none) => {
+                    faults.push(format!(
+                        "reads who holds {} from rolestore {}, which declares no `assignments`, `subject` or `rolejoin`",
+                        quote(&k.kind),
+                        quote(store)
+                    ));
+                }
+                Some(_) => {}
+            },
+            ExcludedBy::Named | ExcludedBy::Held { store: None, .. } | ExcludedBy::Member { .. } => {}
+        }
+    }
+    faults
+}
+
+fn excluded_faults(s: &Spec, o: &Object, n: &PermNode, negated: bool, projected: bool) -> Vec<String> {
+    match n {
+        PermNode::Not(k) => excluded_faults(s, o, k, !negated, projected),
+        PermNode::And(kids) | PermNode::Or(kids) => kids.iter().flat_map(|k| excluded_faults(s, o, k, negated, projected)).collect(),
+        PermNode::Leaf(t) => {
+            let Some((name, access)) = t.excluded() else {
+                return n
+                    .leaves_deep()
+                    .into_iter()
+                    .filter(|t| t.excluded().is_some())
+                    .map(|t| format!("uses {} inside brackets: an exclusion covers the row, not an element of it", t.display()))
+                    .collect();
+            };
+            let mut faults = Vec::new();
+            if !(negated || projected && t.excluded_for_anyone()) {
+                faults.push(format!("uses {} without `not`, which would admit only whom an exclusion names", t.display()));
+            }
+            if !o.excluded.iter().any(|u| u.exclusion == name) {
+                faults.push(format!("uses {}, but the object says no `excluded by {name}`", t.display()));
+            }
+            if s.exclusions.iter().find(|x| x.name == name).is_some_and(|x| !x.access.iter().any(|(a, _)| a == access)) {
+                faults.push(format!("uses {}, but exclusion {} takes away no {}", t.display(), quote(name), quote(access)));
+            }
+            faults
+        }
+    }
+}
+
+fn validate_marker_lends(s: &Spec) -> Vec<Finding> {
+    let mut errs = Vec::new();
+    for o in &s.objects {
+        let mut lent: HashSet<&str> = HashSet::new();
+        for l in &o.marker_lends {
+            let at = |msg: String| Finding::at(l.pos.line, format!("object {}: lending markers to {} {msg}", quote(&o.name), quote(&l.verb)));
+            errs.extend(lent_permission_fault(o, &l.verb).map(at));
+            errs.extend(l.ops.iter().filter_map(|op| lent_op_fault(s, o, op, !lent.insert(op))).map(at));
+        }
+    }
+    errs
+}
+
+fn lent_permission_fault(o: &Object, verb: &str) -> Option<String> {
+    match o.perms.iter().find(|pm| pm.verb == verb) {
+        None => Some("names no permission of the object".into()),
+        Some(pm) if !pm.predicate_only => Some("names a permission that is not predicate-only: markers are lent to one marked `@rls predicate`".into()),
+        Some(_) => None,
+    }
+}
+
+fn lent_op_fault(s: &Spec, o: &Object, op: &str, already: bool) -> Option<String> {
+    if !ORDERED_TABLE_OPS.contains(&op) {
+        return Some(format!("is for {}, which is no table operation", quote(op)));
+    }
+    if already {
+        return Some(format!("is for {}, whose markers the object already lends", quote(op)));
+    }
+    (!confined_by_a_marker(s, o, op)).then(|| format!("is for {}, which no marker confines on this object", quote(op)))
+}
+
+fn confined_by_a_marker(s: &Spec, o: &Object, op: &str) -> bool {
+    let beneath = |level: &str| contains(&o.scoped, level) || o.beneath.as_ref().is_some_and(|b| b.level == level);
+    s.objects.iter().filter(|c| c.is_level_entity() && c.table != o.table && beneath(c.level())).any(|c| c.markers.iter().any(|m| contains(&m.ops, op)))
 }
 
 fn marker_faults(s: &Spec, o: &Object, m: &Marker) -> Vec<String> {

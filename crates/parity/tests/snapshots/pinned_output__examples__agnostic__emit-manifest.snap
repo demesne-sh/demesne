@@ -9,12 +9,14 @@ exit: 0
   "functions": [
     "auth.asset_acl_grants(text, text, text)",
     "auth.assets_accessors_conditional(text)",
+    "auth.assets_accessors_conditional_shown(text)",
     "auth.assets_admits(text, jsonb)",
     "auth.crew_has_space_role(text, text, text)",
     "auth.is_ops(text)",
     "auth.is_tenant_crew(text, text)",
     "auth.member_can_access_asset(text, text, text)",
     "auth.spaces_accessors(text)",
+    "auth.spaces_accessors_shown(text)",
     "auth.spaces_admits(text, jsonb)"
   ],
   "callable": [
@@ -22,8 +24,10 @@ exit: 0
   ],
   "grantable": [
     "auth.assets_accessors_conditional(text)",
+    "auth.assets_accessors_conditional_shown(text)",
     "auth.assets_admits(text, jsonb)",
     "auth.spaces_accessors(text)",
+    "auth.spaces_accessors_shown(text)",
     "auth.spaces_admits(text, jsonb)"
   ],
   "internal": [
@@ -88,6 +92,12 @@ exit: 0
     },
     {
       "function": "auth.assets_accessors_conditional(text)",
+      "parameters": "p_id text",
+      "returns": "TABLE(source text, principal_kind text, principal_id text, access text, via_claim_keys text[], via_claim_values text[])",
+      "policies": []
+    },
+    {
+      "function": "auth.assets_accessors_conditional_shown(text)",
       "parameters": "p_id text",
       "returns": "TABLE(source text, principal_kind text, principal_id text, access text, via_claim_keys text[], via_claim_values text[])",
       "policies": []
@@ -172,6 +182,12 @@ exit: 0
       "policies": []
     },
     {
+      "function": "auth.spaces_accessors_shown(text)",
+      "parameters": "p_id text",
+      "returns": "TABLE(source text, principal_kind text, principal_id text, access text)",
+      "policies": []
+    },
+    {
       "function": "auth.spaces_admits(text, jsonb)",
       "parameters": "p_id text, p_claims jsonb",
       "returns": "boolean",
@@ -186,6 +202,10 @@ exit: 0
     {
       "object": "function auth.assets_accessors_conditional(text)",
       "digest": "73005075f78bfa784105581febdd0107a085a7882ef22d8839943bde9a9c9a97"
+    },
+    {
+      "object": "function auth.assets_accessors_conditional_shown(text)",
+      "digest": "d782aa7d11ae40f5f37555cc81ac0aacaddfb17d1a788f5c6ba432dae691d6db"
     },
     {
       "object": "function auth.assets_admits(text, jsonb)",
@@ -210,6 +230,10 @@ exit: 0
     {
       "object": "function auth.spaces_accessors(text)",
       "digest": "1e642cc758fa0a3e3060eb93e99517426f3e0419ba5d7c646a5ba4422d5b50f7"
+    },
+    {
+      "object": "function auth.spaces_accessors_shown(text)",
+      "digest": "0233fa90de4208cf23890571ad3aada074b791d2084a79f9e96955088662ac37"
     },
     {
       "object": "function auth.spaces_admits(text, jsonb)",

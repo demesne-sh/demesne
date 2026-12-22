@@ -3,7 +3,10 @@ use crate::analysis::contains;
 use crate::conditional::in_some_brackets;
 use crate::error::{Error, refuse_any};
 use demesne_gocompat::quote;
-use demesne_syntax::{Closure, ExternalArg, Finding, Grant, Object, Perm, Relation, Repr, RoleStore, Spec, Subject, Term, ViaConditions};
+use demesne_syntax::{
+    Closure, ExcludedBy, ExcludedUse, Exclusion, ExternalArg, Finding, Grant, Level, Matching, Object, Perm, Projection, Relation, Repr, RoleStore, Spec,
+    Subject, Term, ViaConditions,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,6 +158,14 @@ pub(crate) fn check_object_refs(s: &Spec, b: &mut Binder, o: &Object) {
         for c in &p.columns {
             b.req_col(&o.table, &c.column, &format!("{oc} projection {}", p.name));
         }
+        for col in p.matching.iter().flat_map(|m| matched_columns(p, m)) {
+            b.req_col(&o.table, col, &format!("{oc} projection {}", p.name));
+        }
+    }
+    for u in &o.excluded {
+        for col in u.covers.iter().map(|c| &c.col).chain(&u.spares).chain(&u.narrowed) {
+            b.req_col(&o.table, col, &format!("{oc} excluded by {}", u.exclusion));
+        }
     }
     for n in &o.nearests {
         b.req_col(&o.table, &n.value_col, &format!("{oc} nearest {}", n.name));
@@ -170,6 +181,9 @@ pub(crate) fn check_object_refs(s: &Spec, b: &mut Binder, o: &Object) {
             b.req_col(&o.table, sc, &format!("{oc} selfcheck"));
         }
         for t in pm.tree.leaves().into_iter().chain(in_some_brackets(&pm.tree)) {
+            if let Some((col, _)) = t.row_holds() {
+                b.req_col(&o.table, col, &format!("{oc} @row term"));
+            }
             if let Some(m) = t.mode_col() {
                 b.req_col(&o.table, m, &format!("{oc} mode term"));
             }
@@ -397,8 +411,36 @@ pub fn validate_against(s: &Spec, sc: &Schema) -> Result<(), Error> {
     for c in &s.closures {
         check_closure_refs(&mut b, c);
     }
+    for x in &s.exclusions {
+        check_exclusion_refs(s, &mut b, x);
+    }
     b.errs.sort();
     refuse_any(b.errs.into_iter().map(Finding::unplaced).collect(), ())
+}
+
+fn matched_columns<'a>(p: &'a Projection, m: &'a Matching) -> Vec<&'a String> {
+    match m {
+        Matching::Equals { col, .. } | Matching::Holds { col, .. } => vec![col],
+        Matching::External { args, .. } => args.iter().filter(|a| !p.given.iter().any(|g| &g.name == *a)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn check_exclusion_refs(s: &Spec, b: &mut Binder<'_>, x: &Exclusion) {
+    let ctx = format!("exclusion {}", x.name);
+    let scope: Vec<String> = x.scoped.iter().filter_map(|lvl| s.level_by_name(lvl)).map(Level::scope_column).collect();
+    let pairs = [&x.scope_cols, &x.principal_cols];
+    let named = pairs.into_iter().flat_map(|(kind, id)| [kind, id]).chain(&x.until).chain(&x.narrowed).chain(x.access.iter().map(|(_, col)| col));
+    for col in scope.iter().chain(named) {
+        b.req_col(&x.table, col, &ctx);
+    }
+    for k in &x.kinds {
+        if let ExcludedBy::Member { table, person_col, group_col, filter, .. } = &k.by {
+            for col in [person_col, group_col].into_iter().chain(filter.as_ref().map(|(col, _)| col)) {
+                b.req_col(table, col, &format!("{ctx} kind {}", k.kind));
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -432,6 +474,14 @@ pub fn table_coverage(s: &Spec, db_tables: &[String]) -> TableCoverage {
     for c in &s.closures {
         add(&c.table);
         add(c.base.as_ref().map_or("", |b| b.table.as_str()));
+    }
+    for x in &s.exclusions {
+        add(&x.table);
+        for k in &x.kinds {
+            if let ExcludedBy::Member { table, .. } = &k.by {
+                add(table);
+            }
+        }
     }
     for o in &s.objects {
         for r in &o.relations {
@@ -484,6 +534,14 @@ pub(crate) fn exported_row(s: &Spec, obj: &Object, pm: &Perm) -> Object {
             terms.extend(a.tree.leaves().into_iter().cloned());
         }
     }
+    if let Some(lent) = obj.markers_lent_to(pm.maps()).and_then(|verb| obj.perms.iter().find(|p| p.verb == verb && p.verb != pm.verb)) {
+        row.perms.push(lent.clone());
+        terms.extend(lent.tree.leaves().into_iter().cloned());
+        if let Some(rq) = obj.require_for(&lent.verb) {
+            row.requires.push(rq.clone());
+            terms.extend(rq.tree.leaves().into_iter().cloned());
+        }
+    }
     let mut used: BTreeSet<String> = BTreeSet::new();
     for t in &terms {
         used.insert(t.ident().split(':').next().unwrap_or("").to_string());
@@ -503,7 +561,11 @@ pub(crate) fn exported_row(s: &Spec, obj: &Object, pm: &Perm) -> Object {
 }
 
 fn requirement_columns(s: &Spec, row: &Object, t: &Term) -> Vec<String> {
-    let mut cols: Vec<String> = [t.mode_col().unwrap_or(""), t.self_col(), t.row_col()].into_iter().filter(|c| !c.is_empty()).map(str::to_string).collect();
+    let mut cols: Vec<String> = [t.mode_col().unwrap_or(""), t.self_col(), t.row_col(), t.row_holds().map_or("", |(col, _)| col)]
+        .into_iter()
+        .filter(|c| !c.is_empty())
+        .map(str::to_string)
+        .collect();
     if !t.within_level().is_empty() {
         cols.push(s.scope_col(row, t.within_level()));
     }
@@ -525,4 +587,34 @@ pub(crate) fn exported_columns(s: &Spec, row: &Object) -> BTreeSet<String> {
         }
     }
     b.columns.expect("the coverage binder is built with a column map").remove(&row.table).unwrap_or_default()
+}
+
+/// Names each object whose `excluded by` asks the wrong levels for the live columns of its table.
+///
+/// Asked by the row, a level's column that may be NULL matches no exclusion there, so the row counts as excluded and nobody the exclusion judges is shown it. Asked `within claims`, a table whose level columns are never NULL shows a row that is excluded only at its own level.
+#[must_use]
+pub fn exclusion_scope_warnings(s: &Spec, sc: &Schema) -> Vec<String> {
+    s.objects.iter().flat_map(|o| o.excluded.iter().flat_map(|u| scope_warnings_of(s, sc, o, u))).collect()
+}
+
+fn scope_warnings_of(s: &Spec, sc: &Schema, o: &Object, u: &ExcludedUse) -> Vec<String> {
+    let scoped = s.exclusions.iter().filter(|x| x.name == u.exclusion).flat_map(|x| &x.scoped);
+    let cols: Vec<&Column> = scoped.filter_map(|lvl| sc.column(&o.table, &s.scope_col(o, lvl))).collect();
+    let asks = format!("object {} asks exclusion {}", quote(&o.name), quote(&u.exclusion));
+    if !u.within_claims {
+        let by_null = |c: &&Column| {
+            format!(
+                "{asks} by {}.{}, which may be NULL: a row where it is counts as excluded, so nobody the exclusion judges is shown it. Say `within claims` if the request's own levels are the ones to ask, or make the column NOT NULL",
+                o.table, c.name
+            )
+        };
+        return cols.iter().filter(|c| c.nullable).map(by_null).collect();
+    }
+    if cols.is_empty() || cols.iter().any(|c| c.nullable) {
+        return Vec::new();
+    }
+    vec![format!(
+        "{asks} `within claims`, but every row of {} is at a level: a row excluded only at its own level is shown to a request at another. Leave `within claims` out to ask by the row",
+        o.table
+    )]
 }

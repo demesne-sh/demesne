@@ -33,6 +33,7 @@ How to put Demesne on an existing Postgres database, from a starter spec to enfo
 
 - [@clock: a row's instant against now](clock.md)
 - [Markers: a container that confines the operations it names beneath it](markers.md)
+- [Exclusions: keeping somebody out whatever else lets them in](exclusions.md)
 - [Probes: asking about rows the caller cannot read](probes.md)
 - [Projections: some columns of rows the caller cannot read whole](projections.md)
 - [Checks: one row against a permission lent with predicate](checks.md)

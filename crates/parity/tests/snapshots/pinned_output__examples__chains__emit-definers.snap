@@ -50,6 +50,27 @@ END
 $$;
 REVOKE EXECUTE ON FUNCTION auth.spaces_admits(text, jsonb) FROM PUBLIC, authenticated;
 
+CREATE OR REPLACE FUNCTION auth.spaces_accessors_shown(p_id text)
+RETURNS TABLE(source text, principal_kind text, principal_id text, access text)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+SET plan_cache_mode = force_generic_plan
+AS $$
+#variable_conflict use_column
+DECLARE
+  everyone boolean;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM spaces WHERE id = p_id AND ((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') AND (auth.keeper_memberin_space((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'), id))))) THEN
+    RETURN;
+  END IF;
+  everyone := false;
+  RETURN QUERY SELECT l.* FROM auth.spaces_accessors(p_id) l WHERE everyone OR (l.principal_kind = 'member' AND l.principal_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'sub')) OR (l.principal_kind = 'keeper' AND l.principal_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'sub'));
+END
+$$;
+REVOKE EXECUTE ON FUNCTION auth.spaces_accessors_shown(text) FROM PUBLIC, authenticated;
+
 CREATE OR REPLACE FUNCTION auth.paths_path(p_node text)
 RETURNS TABLE(node text, depth integer)
 LANGUAGE sql

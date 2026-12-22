@@ -930,6 +930,12 @@ impl Sql<'_> {
             "kind" => Ok(vec![format!("{} = {}", self.claim("kind"), quote_literal(t.kind_val()))]),
             "claim" if t.claim_absent() => Ok(vec![format!("{} IS NULL", self.claim(t.claim_key()))]),
             "claim" => Ok(vec![format!("{} = {}", self.claim(t.claim_key()), quote_literal(t.claim_val()))]),
+            "excluded" => self.excluded_sql(obj, t).map(|sql| vec![sql]),
+            "unexcluded" => Ok(Vec::new()),
+            "row_holds" => {
+                let (col, claim) = t.row_holds().expect("a row_holds term carries its column and claim");
+                Ok(vec![format!("{col} @> ARRAY[{}]", self.id_claim(claim))])
+            }
             "row" | "element" | "slot" | "clock" => Ok(vec![row_term_sql(t)]),
             "slot_held" => {
                 let (col, claim) = t.slot_held().expect("a slot_held term carries its column and claim");
@@ -1830,6 +1836,12 @@ impl Sql<'_> {
             let frag = self.external_call_sql(t).map_err(|e| format!("object {} require {}: {e}", quote(&obj.name), quote(&pm.verb)))?;
             return Ok(vec![frag]);
         }
+        if b == "unexcluded" {
+            return Ok(Vec::new());
+        }
+        if b == "excluded" {
+            return Ok(vec![self.excluded_sql(obj, t)?]);
+        }
         if b == "self" {
             return Ok(vec![format!("{} = {}", t.self_col(), self.id_claim(self.s.admin_identify()))]);
         }
@@ -1877,14 +1889,46 @@ impl Sql<'_> {
             None => String::new(),
             Some(rq) => self.require_predicate(obj, pm, rq, cust)?,
         };
-        let marked = self.marker_conditions(obj, pm.maps());
+        let marked = self.marker_conditions(obj, pm.maps()).join(" AND ");
         if marked.is_empty() {
             return Ok(own);
         }
+        let marked = match obj.markers_lent_to(pm.maps()) {
+            None => marked,
+            Some(verb) => format!("(({marked}) OR ({}))", self.lent_the_markers(obj, verb, pm.maps(), cust)?),
+        };
         if own.is_empty() {
-            return Ok(marked.join(" AND "));
+            return Ok(marked);
         }
-        Ok(format!("({own}) AND {}", marked.join(" AND ")))
+        Ok(format!("({own}) AND {marked}"))
+    }
+
+    fn lent_the_markers(&self, obj: &Object, verb: &str, op: &str, cust: Option<&Subject>) -> R<String> {
+        let Some(pm) = obj.perms.iter().find(|pm| pm.verb == verb) else {
+            return Err(format!("object {} lends its markers for {op} to unknown permission {}", quote(&obj.name), quote(verb)));
+        };
+        let mut lent = pm.clone();
+        lent.maps = Some(op.to_string());
+        let virt = self.virtual_levels()?;
+        let mut pred = self.rls_predicate(obj, &lent, cust, &virt)?;
+        if !self.structural_branches(obj, &virt, op).is_empty() {
+            if let Some(t) = lent.tree.leaves().into_iter().find(|t| !t.grant_ref().is_empty() || matches!(t.builtin(), "self" | "public")) {
+                return Err(format!(
+                    "object {} lends its markers to {}, whose term {} admits a row by itself; a subject reaches the object without its terms, so lend to a permission that uses none",
+                    quote(&obj.name),
+                    quote(verb),
+                    quote(&t.display())
+                ));
+            }
+            let terms = self.node_frags(obj, &lent, &lent.tree, &rels_of(obj), cust.map_or("", demesne_syntax::Subject::identifies))?;
+            if !terms.is_empty() {
+                pred = format!("({pred}) AND ({})", terms.join(" OR "));
+            }
+        }
+        match obj.require_for(verb) {
+            None => Ok(pred),
+            Some(rq) => Ok(format!("({pred}) AND ({})", self.require_predicate(obj, &lent, rq, cust)?)),
+        }
     }
 
     pub(crate) fn marker_fn(container: &Object, m: &demesne_syntax::Marker) -> String {

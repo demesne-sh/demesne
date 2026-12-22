@@ -1,5 +1,75 @@
 # Changelog
 
+## v15.0.0
+
+### A projection that takes a value
+
+`projection <name>(…) given (<value> <type>, …) where <tests> = <rule>` emits a
+function with parameters, so an index can find its rows. The tests compare a
+column with a value, ask whether an array column holds one, or call a declared
+external predicate. The rule still decides which rows the caller may have.
+`@row(<column> holds claim <key>)` asks the array test of the caller's own claim.
+A projection that takes no value emits what it did.
+
+`demesne_syntax::Projection` gains `given`, `matching` and `unexcluded`, and `Builtin` gains
+`RowHolds`. New types: `GivenValue` and `Matching`.
+
+### Exclusions
+
+`exclusion <name> { … }` declares a table whose rows keep a principal from what
+they cover, whatever else admits them. An object says `excluded by <name> covers
+…`, and `not @excluded(<name>, <access>)` in a `require` asks it. A person is
+matched by name, by a list a claim carries, or by a membership table, and a list
+that is missing binds rather than lets through. The accessor listing leaves out
+people an exclusion of the read names, and `<table>_<name>_excluded` lists them.
+See `docs/exclusions.md`.
+
+A row whose own column for a level of the exclusion is null counts as excluded.
+For a table whose rows may belong to no level, `excluded by … within claims` asks
+the exclusions of the request's own levels instead. `demesne check` warns where
+the live columns say the other is meant.
+
+A projection's rule may ask it too. Once a table's read asks an exclusion, every
+projection of the table and every second object that reads it must ask it, borrow
+a permission on the same row that does, or say why not: `unexcluded <name>
+"<why>"`. The compiler refuses one that does none of these, and an object that
+maps a write and forgets an access another object asks. One alternative of a rule
+that must not ask says so beside its own terms, `@unexcluded(<name>, "<why>")`. `@excluded(<name>,
+<access>, anyone)` asks whether any exclusion covers the row, whoever asks, for an
+answer many callers share.
+
+`demesne_syntax::Spec` gains `exclusions`, `Object` gains `excluded` and
+`unexcluded`, `Term` gains `excluded()` and `excluded_for_anyone()`, and `Builtin`
+gains `Excluded`. New types: `Exclusion`, `ExcludedKind`, `ExcludedBy`,
+`ExcludedUse`, `Covered` and `Unexcluded`.
+
+### Markers lent to one named permission
+
+`lend markers for <operations> to <permission>` lets a predicate-only permission
+of the object pass its containers' markers for the operations named. A marker's
+condition stood in the restrictive policy, so no permission could pass it, not
+even one for an act on the containers themselves. The write still needs a
+permission of its own and the object's own `require`, and every other row is
+confined as before. A spec that lends no markers emits what it did.
+
+`demesne_syntax::Object` gains `marker_lends` and `markers_lent_to`, and
+`demesne_syntax` gains `MarkerLend`.
+
+### A listing a caller may ask for themselves
+
+`<table>_accessors` and `<table>_accessors_conditional` answer for any row, so
+only a role you trust may run them. Each now has a guarded form beside it, named
+with `_shown` after it, that reads the caller's own claims. Asked of a row the
+caller may read and update, it answers the whole listing. Asked of one they may
+only read, it answers the rows that name them: a row naming a subject by the
+claim that subject identifies, never a conditional row. Asked of any other row,
+or of none, it answers nothing.
+
+It is `grantable`: `EXECUTE` is revoked from PUBLIC and from `authenticated`, so
+nothing changes until you grant it, and you grant it again after applying the
+SQL. An object with no update policy shows every reader only themselves.
+`ResourceAccessSurface::shown_accessor_fn` names it.
+
 ## v14.1.0
 
 ### A borrow of a permission that lists conditionally

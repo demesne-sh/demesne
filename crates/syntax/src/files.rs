@@ -142,6 +142,7 @@ fn merge(into: &mut Spec, fragment: Fragment) -> Result<(), Error> {
         templates,
         externals,
         closures,
+        exclusions,
         claims,
         definer_schema,
         table_schema,
@@ -178,6 +179,7 @@ fn merge(into: &mut Spec, fragment: Fragment) -> Result<(), Error> {
     join(&mut into.templates, templates, &marked(Kind::Template), Kind::Template, |v| &v.name)?;
     join(&mut into.externals, externals, &external_replaces, Kind::External, |v| &v.name)?;
     join(&mut into.closures, closures, &marked(Kind::Closure), Kind::Closure, |v| &v.table)?;
+    join(&mut into.exclusions, exclusions, &marked(Kind::Exclusion), Kind::Exclusion, |v| &v.name)?;
     Ok(())
 }
 

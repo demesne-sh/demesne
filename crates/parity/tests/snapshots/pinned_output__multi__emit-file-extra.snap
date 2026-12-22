@@ -82,6 +82,27 @@ END
 $$;
 REVOKE EXECUTE ON FUNCTION auth.notes_admits(text, jsonb) FROM PUBLIC, authenticated;
 
+CREATE OR REPLACE FUNCTION auth.notes_accessors_shown(p_id text)
+RETURNS TABLE(source text, principal_kind text, principal_id text, access text)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+SET plan_cache_mode = force_generic_plan
+AS $$
+#variable_conflict use_column
+DECLARE
+  everyone boolean;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM notes WHERE id = p_id AND (((tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') OR tenant_id IN (SELECT auth.support_grants_reach_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub')))) AND workspace_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'workspace_id') AND (owner_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'member_id') OR auth.acl_grants_note((SELECT current_setting('request.jwt.claims', true)::json ->> 'member_id'), notes.id, 'read') OR auth.acl_grants_note((SELECT current_setting('request.jwt.claims', true)::json ->> 'member_id'), notes.id, 'write') OR auth.doc_can_view(doc_id))))) THEN
+    RETURN;
+  END IF;
+  everyone := EXISTS (SELECT 1 FROM notes WHERE id = p_id AND (((tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') OR tenant_id IN (SELECT auth.support_grants_reach_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub')))) AND workspace_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'workspace_id') AND (owner_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'member_id') OR auth.acl_grants_note((SELECT current_setting('request.jwt.claims', true)::json ->> 'member_id'), notes.id, 'write')))));
+  RETURN QUERY SELECT l.* FROM auth.notes_accessors(p_id) l WHERE everyone OR (l.principal_kind = 'staff' AND l.principal_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'sub')) OR (l.principal_kind = 'member' AND l.principal_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'member_id'));
+END
+$$;
+REVOKE EXECUTE ON FUNCTION auth.notes_accessors_shown(text) FROM PUBLIC, authenticated;
+
 DO $demesne$ BEGIN
   IF EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regprocedure('auth.note_can_edit(text)') AND proargnames IS DISTINCT FROM ARRAY['p_note_id']::text[]) THEN
     DROP FUNCTION auth.note_can_edit(text);

@@ -19,8 +19,8 @@ use demesne_model::{ClaimMatch, ClaimValue, ConditionalAdmission, ConditionalExt
 use demesne_model::{ListedBorrow, SomeListing, SpecExt};
 use demesne_runtime::quote_literal;
 use demesne_syntax::{
-    ArgSrc, Closure, DeclaredScope, Grant, MarkerClosure, Nearest, Object, Perm, PermNode, ProbeAnswer, Relation, Repr, RoleStore, Subject, Term, ViaClosure,
-    ViaColumn, ViaComposition, ViaGrant, ViaGroup, ViaObject, Vocabulary,
+    ArgSrc, Closure, DeclaredScope, Grant, MarkerClosure, Matching, Nearest, Object, Perm, PermNode, ProbeAnswer, Relation, Repr, RoleStore, Subject, Term,
+    ViaClosure, ViaColumn, ViaComposition, ViaGrant, ViaGroup, ViaObject, Vocabulary,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -359,6 +359,14 @@ fn role_in_force(rs: &RoleStore, alias: &str) -> Vec<String> {
     role_row_tests(&rs.active, alias)
 }
 
+pub(crate) fn assignment_in_force(rs: &RoleStore, assignment: &str, role: &str) -> Vec<String> {
+    let at = format!("{assignment}.");
+    let mut conds = kind_cond(rs, &at);
+    conds.extend(revoked_cond(rs, &at));
+    conds.extend(role_in_force(rs, role));
+    conds
+}
+
 impl Sql<'_> {
     fn role_form_value(&self, rs: &RoleStore, alias: &str, base: &str, of: impl Fn(&demesne_syntax::RoleForm) -> String) -> String {
         let Some(first) = rs.forms.first() else { return format!("{alias}.{base}") };
@@ -447,6 +455,7 @@ impl Sql<'_> {
         self.def_emit_keyed_edges(&mut defs);
         self.def_emit_declared(&mut defs);
         defs.add_each_once(self.conditions_definers());
+        defs.add_each_once(self.exclusion_definers()?);
         self.def_emit_cross_object(&mut defs, &virt)?;
         self.def_emit_composition(&mut defs, &virt)?;
         self.def_emit_evaluators(&mut defs, &virt)?;
@@ -1065,8 +1074,45 @@ impl Sql<'_> {
             defs.named.insert(name);
             defs.fns.extend(self.accessor_definers(obj, !cond.is_empty()));
             defs.add_each_once(self.admits_definer(obj)?);
+            defs.add_each_once(self.shown_accessors_definer(obj, !cond.is_empty())?);
         }
         Ok(())
+    }
+
+    fn shown_accessors_definer(&self, obj: &Object, conditional: bool) -> R<Option<GenFn>> {
+        let Some(read) = object_select_policy_perm(obj) else { return Ok(None) };
+        let policy = Sql { definer_body: false, ..self.statement_asking() };
+        let virt = policy.virtual_levels()?;
+        let row = |pred: &str| format!("EXISTS (SELECT 1 FROM {} WHERE {} = p_id AND ({pred}))", obj.table, obj.pk());
+        let reads = row(&policy.admission_with_require(obj, read, self.s.owner_subject(leaf(obj)), &virt)?);
+        let edits = policy.object_admission_for(obj, "update", &virt).map_or_else(|_| "false".to_string(), |pred| row(&pred));
+        let named: Vec<String> = self
+            .s
+            .subjects
+            .iter()
+            .filter(|s| !s.identifies().is_empty() && !s.transient)
+            .map(|s| format!("(l.principal_kind = {} AND l.principal_id = {})", quote_literal(&s.name), policy.session_claim(s.identifies())))
+            .collect();
+        let shown: Vec<String> = std::iter::once("everyone".to_string()).chain(named).collect();
+        let (listing, claims) = if conditional {
+            (format!("{}_accessors_conditional", obj.table), ", via_claim_keys text[], via_claim_values text[]")
+        } else {
+            (format!("{}_accessors", obj.table), "")
+        };
+        Ok(Some(GenFn {
+            name: format!("{listing}_shown"),
+            params: vec![Param::id("p_id")],
+            returns: format!("TABLE(source text, principal_kind text, principal_id {}, access text{claims})", self.s.id_type()),
+            raw_body: true,
+            language: Language::Plpgsql,
+            execute: Execute::Grantable,
+            body: format!(
+                "#variable_conflict use_column\nDECLARE\n  everyone boolean;\nBEGIN\n  IF NOT {reads} THEN\n    RETURN;\n  END IF;\n  everyone := {edits};\n  RETURN QUERY SELECT l.* FROM {}.{listing}(p_id) l WHERE {};\nEND",
+                self.s.definer_schema(),
+                shown.join(" OR ")
+            ),
+            ..Default::default()
+        }))
     }
 
     fn admits_definer(&self, obj: &Object) -> R<Option<GenFn>> {
@@ -1202,6 +1248,7 @@ impl Sql<'_> {
             defs.named.insert(name);
             defs.fns.push(d);
             defs.add_each_once(self.admits_definer(obj)?);
+            defs.add_each_once(self.shown_accessors_definer(obj, false)?);
         }
         Ok(())
     }
@@ -1651,6 +1698,9 @@ impl Sql<'_> {
 
     fn accessor_definers(&self, obj: &Object, conditional: bool) -> Vec<GenFn> {
         let mut fns = self.pure_accessor_definers(obj);
+        for f in &mut fns {
+            f.body = self.without_the_excluded(obj, &f.body);
+        }
         if !conditional || fns.is_empty() {
             return fns;
         }
@@ -2309,15 +2359,35 @@ impl Sql<'_> {
             let pred = self.admit_arm_predicate(obj, &p.admit(), "select", self.s.owner_subject(leaf(obj)), virt)?;
             let returned: Vec<String> = p.columns.iter().map(|c| format!("{} {}", c.name.as_deref().unwrap_or(&c.column), c.ty)).collect();
             let selected: Vec<String> = p.columns.iter().map(|c| format!("{}.{}::{}", obj.table, c.column, c.ty)).collect();
+            let matched = self.matched_by_the_values(obj, p);
+            let admitted = if matched.is_empty() { pred } else { format!("{} AND ({pred})", matched.join(" AND ")) };
             out.push(GenFn {
                 name: p.name.clone(),
+                params: p.given.iter().map(|g| Param::typed(g.parameter(), g.ty.clone())).collect(),
                 returns: format!("TABLE({})", returned.join(", ")),
                 raw_body: true,
-                body: format!("  SELECT {} FROM {} WHERE {pred};", selected.join(", "), obj.table),
+                body: format!("  SELECT {} FROM {} WHERE {admitted};", selected.join(", "), obj.table),
                 ..Default::default()
             });
         }
         Ok(())
+    }
+
+    fn matched_by_the_values(&self, obj: &Object, p: &demesne_syntax::Projection) -> Vec<String> {
+        let table = &obj.table;
+        let value = |name: &str| p.given.iter().find(|g| g.name == name).map(demesne_syntax::GivenValue::parameter);
+        p.matching
+            .iter()
+            .filter_map(|m| match m {
+                Matching::Equals { col, value: v } => value(v).map(|v| format!("{table}.{col} = {v}")),
+                Matching::Holds { col, value: v } => value(v).map(|v| format!("{table}.{col} @> ARRAY[{v}]")),
+                Matching::External { func, args } => {
+                    let args: Vec<String> = args.iter().map(|a| value(a).unwrap_or_else(|| format!("{table}.{a}"))).collect();
+                    Some(format!("{}.{func}({})", self.s.definer_schema(), args.join(", ")))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     fn def_emit_point_checks(&self, out: &mut Vec<GenFn>, virt: &Virtual) -> R<()> {

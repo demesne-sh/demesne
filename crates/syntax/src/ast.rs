@@ -24,6 +24,7 @@ pub struct Spec {
     pub templates: Vec<Template>,
     pub externals: Vec<External>,
     pub closures: Vec<Closure>,
+    pub exclusions: Vec<Exclusion>,
     pub claims: Option<ClaimsAccessor>,
     pub definer_schema: Option<String>,
     pub table_schema: Option<String>,
@@ -131,6 +132,84 @@ pub struct OwnerChangelog<'a> {
     pub id: &'a str,
     /// Where the owner's principal kind comes from.
     pub kind: OwnerKind<'a>,
+}
+
+/// An `exclusion` declaration: a table whose rows keep a principal from what they cover, whatever else admits them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Exclusion {
+    pub name: String,
+    pub table: String,
+    /// The levels whose scope columns an exclusion's row and the row it covers must share.
+    pub scoped: Vec<String>,
+    /// The columns that say what an exclusion covers: its kind and its id.
+    pub scope_cols: (String, String),
+    /// The columns that say whom an exclusion names: their kind and their id.
+    pub principal_cols: (String, String),
+    /// `until <column>`: an exclusion counts while the instant is null or still to come.
+    pub until: Option<String>,
+    /// `narrowed <column>`: a value an exclusion may hold that the row it covers must hold too.
+    pub narrowed: Option<String>,
+    /// Each access an exclusion can take away, with the boolean column that says it does.
+    pub access: Vec<(String, String)>,
+    /// The subject whose identity claim is the person judged.
+    pub person: String,
+    pub kinds: Vec<ExcludedKind>,
+    pub pos: Pos,
+}
+
+/// One kind of principal an exclusion may name, and how a person is matched to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExcludedKind {
+    pub kind: String,
+    pub by: ExcludedBy,
+}
+
+/// How a person is matched to the principal an exclusion names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExcludedBy {
+    /// `named`: the principal is the person.
+    Named,
+    /// `held <claim> [by <rolestore>]`: the principal is in the claim's JSON array. A person whose claims carry no such
+    /// array is matched by every principal of the kind. The rolestore says who holds one, for a reader listing.
+    Held { claim: String, store: Option<String> },
+    /// `member via <table>(<person>, <group>) [where …] [through closure <table>]`: a row of the table puts the person in
+    /// the principal, or in one beneath it.
+    Member { table: String, person_col: String, group_col: String, filter: Option<(String, String)>, closure: Option<String> },
+}
+
+/// `unexcluded <exclusion> "<why>"`: who reads the table's rows here without asking the exclusion, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unexcluded {
+    pub exclusion: String,
+    /// `for <names>`: the object's permissions, projections and the exclusion's accesses it speaks for, every one where empty.
+    pub verbs: Vec<String>,
+    pub why: String,
+    pub pos: Pos,
+}
+
+/// `excluded by <exclusion> covers …` in an object: which exclusions cover one of its rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ExcludedUse {
+    pub exclusion: String,
+    pub covers: Vec<Covered>,
+    /// `spares <column>`: the person the column names is never kept from the row.
+    pub spares: Option<String>,
+    /// `narrowed <column>`: the row's column an exclusion's own narrowing value must equal.
+    pub narrowed: Option<String>,
+    /// `within claims`: the exclusions asked are those of the request's own levels, not of the row's.
+    pub within_claims: bool,
+    pub pos: Pos,
+}
+
+/// One way an exclusion covers a row: a scope kind, and the row's column that holds the scope's id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Covered {
+    pub kind: String,
+    pub col: String,
+    /// `through closure <table>`: an exclusion of a node covers what is beneath it too.
+    pub closure: Option<String>,
 }
 
 /// A `closure` declaration: a transitive-closure table, its edge, and how it is maintained.
@@ -470,6 +549,10 @@ pub struct Object {
     pub projections: Vec<Projection>,
     pub point_checks: Vec<PointCheck>,
     pub markers: Vec<Marker>,
+    pub excluded: Vec<ExcludedUse>,
+    pub unexcluded: Vec<Unexcluded>,
+    /// `lend markers for <operations> to <permission>`: the operations whose markers a named permission also passes.
+    pub marker_lends: Vec<MarkerLend>,
     /// `beneath <level>`: the level whose containers the object's rows sit beneath, by the level's column, though the object is scoped only above it.
     pub beneath: Option<Beneath>,
     /// `nested <n>`: how many compositions deep an element is judged at another row of the object.
@@ -535,6 +618,12 @@ impl Object {
     #[must_use]
     pub fn point_checkable(&self) -> bool {
         self.pk_cols.is_empty()
+    }
+
+    /// Returns the permission the containers' markers are lent to for `op`, if any.
+    #[must_use]
+    pub fn markers_lent_to(&self, op: &str) -> Option<&str> {
+        self.marker_lends.iter().find(|l| l.ops.iter().any(|o| o == op)).map(|l| l.verb.as_str())
     }
 
     #[must_use]
@@ -1256,6 +1345,23 @@ pub enum Builtin {
         col: String,
         claim: String,
     },
+    /// `@row(<column> holds claim <key>)`: the row's array column has the claim among its elements.
+    RowHolds {
+        col: String,
+        claim: String,
+    },
+    /// `@unexcluded(<exclusion>, "<why>")`: the alternative it stands in does not ask the exclusion, and why.
+    Unexcluded {
+        exclusion: String,
+        why: String,
+    },
+    /// `@excluded(<exclusion>, <access>)`: an exclusion covering the row takes the access from the caller.
+    /// With `, anyone`, from anybody at all, whoever asks.
+    Excluded {
+        exclusion: String,
+        access: String,
+        anyone: bool,
+    },
     Other(String),
 }
 
@@ -1314,9 +1420,12 @@ impl Builtin {
             Builtin::External { func, .. } => format!("@external({func})"),
             Builtin::Row { col, val } => format!("@row({col}, {})", quote(val)),
             Builtin::RowNull(col) => format!("@row({col}, null)"),
+            Builtin::RowHolds { col, claim } => format!("@row({col} holds claim {claim})"),
             Builtin::ClaimAbsent(key) => format!("@claim({}, null)", quote(key)),
             Builtin::WithinExact(level) => format!("@within({level} exact)"),
             Builtin::Nearest { lookup, col, claim } => format!("@nearest({lookup}, {col} from claim {claim})"),
+            Builtin::Unexcluded { exclusion, why } => format!("@unexcluded({exclusion}, \"{why}\")"),
+            Builtin::Excluded { exclusion, access, anyone } => format!("@excluded({exclusion}, {access}{})", if *anyone { ", anyone" } else { "" }),
             Builtin::Session(None) | Builtin::AppScope(_) | Builtin::Other(_) => format!("@{}", self.name()),
         }
     }
@@ -1343,6 +1452,9 @@ impl Builtin {
             Builtin::HoldsEvery { .. } => "holds_every",
             Builtin::Row { .. } | Builtin::RowNull(_) => "row",
             Builtin::Nearest { .. } => "nearest",
+            Builtin::Excluded { .. } => "excluded",
+            Builtin::Unexcluded { .. } => "unexcluded",
+            Builtin::RowHolds { .. } => "row_holds",
             Builtin::Other(name) => name,
         }
     }
@@ -1625,6 +1737,39 @@ impl Term {
         }
     }
 
+    /// Returns the array column and the claim key of `@row(<column> holds claim <key>)`.
+    #[must_use]
+    pub fn row_holds(&self) -> Option<(&str, &str)> {
+        match self.builtin_ref() {
+            Some(Builtin::RowHolds { col, claim }) => Some((col, claim)),
+            _ => None,
+        }
+    }
+
+    /// Returns the exclusion and the reason of an `@unexcluded` term.
+    #[must_use]
+    pub fn unexcluded(&self) -> Option<(&str, &str)> {
+        match self.builtin_ref() {
+            Some(Builtin::Unexcluded { exclusion, why }) => Some((exclusion, why)),
+            _ => None,
+        }
+    }
+
+    /// Reports whether an `@excluded` term asks of anybody rather than of the caller.
+    #[must_use]
+    pub fn excluded_for_anyone(&self) -> bool {
+        matches!(self.builtin_ref(), Some(Builtin::Excluded { anyone: true, .. }))
+    }
+
+    /// Returns the exclusion and the access of an `@excluded` term.
+    #[must_use]
+    pub fn excluded(&self) -> Option<(&str, &str)> {
+        match self.builtin_ref() {
+            Some(Builtin::Excluded { exclusion, access, .. }) => Some((exclusion, access)),
+            _ => None,
+        }
+    }
+
     /// Returns the lookup, the row column and the claim key of an `@nearest` term.
     #[must_use]
     pub fn nearest(&self) -> Option<(&str, &str, &str)> {
@@ -1728,6 +1873,16 @@ impl MarkerClosure {
     }
 }
 
+/// `lend markers for <operations> to <permission>`: a row passes its containers' markers for the operations where a predicate-only permission holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkerLend {
+    /// The operations the markers are lent for.
+    pub ops: Vec<String>,
+    /// The object's own predicate-only permission that passes the markers.
+    pub verb: String,
+    pub pos: Pos,
+}
+
 /// A `beneath` clause: an object scoped only above a level whose rows still name one of the level's containers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Beneath {
@@ -1735,11 +1890,43 @@ pub struct Beneath {
     pub pos: Pos,
 }
 
+/// A value a `projection` takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GivenValue {
+    pub name: String,
+    pub ty: String,
+}
+
+impl GivenValue {
+    /// Returns the name of the function's parameter that carries the value.
+    #[must_use]
+    pub fn parameter(&self) -> String {
+        format!("p_{}", self.name)
+    }
+}
+
+/// How a row must match the values a `projection` takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Matching {
+    /// `<column> = <value>`.
+    Equals { col: String, value: String },
+    /// `<column> holds <value>`: the array column has the value among its elements.
+    Holds { col: String, value: String },
+    /// `<predicate>(<column or value>, …)`: a declared `external predicate` of the row's columns and the values.
+    External { func: String, args: Vec<String> },
+}
+
 /// A `projection`: named columns of the rows an expression admits, read without the object's own permission.
 #[derive(Debug, Clone)]
 pub struct Projection {
     pub name: String,
     pub columns: Vec<ExportParameter>,
+    /// `given (<value> <type>, …)`: the values the function takes.
+    pub given: Vec<GivenValue>,
+    /// `where … and …`: how a row must match them, beside the rule that admits it.
+    pub matching: Vec<Matching>,
+    pub unexcluded: Vec<Unexcluded>,
     pub tree: PermNode,
     pub pos: Pos,
 }

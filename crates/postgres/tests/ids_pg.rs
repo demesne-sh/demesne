@@ -353,6 +353,8 @@ fn each_function_admits_and_refuses(w: &World, db: &mut Client, c: &Callers) {
         ("{}", false, format!("{a}.docs_admits({}, '{member}')", i(NOBODYS)), false),
         ("{}", false, format!("{} IN (SELECT principal_id FROM {a}.docs_accessors({}))", i(MEMBER), i(CHILD)), true),
         ("{}", false, format!("{} IN (SELECT principal_id FROM {a}.docs_accessors({}))", i(MEMBER), i(NOBODYS)), false),
+        (member, false, format!("{} IN (SELECT principal_id FROM {a}.docs_accessors_shown({}))", i(MEMBER), i(CHILD)), true),
+        (member, false, format!("{} IN (SELECT principal_id FROM {a}.docs_accessors_shown({}))", i(MEMBER), i(NOBODYS)), false),
         ("{}", false, format!("{} IN (SELECT principal_id FROM {a}.docs_direct_accessors({}))", i(MEMBER), i(TEAMED)), true),
         ("{}", false, format!("{} IN (SELECT principal_id FROM {a}.docs_direct_accessors({}))", i(STRANGER), i(TEAMED)), false),
     ];
