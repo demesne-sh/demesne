@@ -930,6 +930,10 @@ impl Sql<'_> {
             "kind" => Ok(vec![format!("{} = {}", self.claim("kind"), quote_literal(t.kind_val()))]),
             "claim" if t.claim_absent() => Ok(vec![format!("{} IS NULL", self.claim(t.claim_key()))]),
             "claim" => Ok(vec![format!("{} = {}", self.claim(t.claim_key()), quote_literal(t.claim_val()))]),
+            "row_holds" => {
+                let (col, claim) = t.row_holds().expect("a row_holds term carries its column and claim");
+                Ok(vec![format!("{col} @> ARRAY[{}]", self.id_claim(claim))])
+            }
             "row" | "element" | "slot" | "clock" => Ok(vec![row_term_sql(t)]),
             "slot_held" => {
                 let (col, claim) = t.slot_held().expect("a slot_held term carries its column and claim");

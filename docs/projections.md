@@ -36,3 +36,43 @@ A projection is not inlined into the query that calls it. It computes every
 admitted row first and the caller filters afterwards, so it suits small tables
 of declarations, not large tables of content. Callers a projection admits are
 not in the object's reader listing, which lists who reads whole rows.
+
+## Taking a value
+
+A projection over a large table should not compute every row it admits. Give it
+the value to look for, and an index can find the rows:
+
+```demesne context=estate-spaces
+object doc {
+  table docs
+  scoped estate
+  permission view = @scoped and @row(status, "open") @rls maps select
+  projection docs_naming(id text) given (topic text) where topic_ids holds topic = @kind("member")
+}
+```
+
+`given (<value> <type>, …)` names the function's parameters, each `p_<value>`; a
+type followed by `list` is an array. `where` says how a row must match them, each
+test joined with `and`:
+
+| Test | Compiles to |
+|---|---|
+| `<column> = <value>` | `column = p_value` |
+| `<column> holds <value>` | `column @> ARRAY[p_value]`, which a GIN index serves |
+| `<predicate>(<column or value>, …)` | a declared `external predicate` |
+
+A value only narrows. The rule after `=` still decides which rows the caller
+may have, and it never reads a value, so a caller can't widen what they see by
+what they pass. Every value taken must be read, and a NULL value matches nothing.
+
+An external predicate is your own SQL. Write it `LANGUAGE sql`, without
+`SECURITY DEFINER` or a `SET` clause, and Postgres puts its body in the query, so
+the indexes behind the operators it uses still serve. Written any other way it is
+called for each row.
+
+## An array that holds the caller's claim
+
+`@row(<column> holds claim <key>)` is true of a row whose array column has the
+claim among its elements. It compiles to `column @> ARRAY[<claim>]`, and a
+request without the claim passes no row. Beside an `or` the index may not be
+used, so give such a rule a projection of its own where the table is large.

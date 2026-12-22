@@ -1,11 +1,11 @@
 use crate::Error;
 use crate::ast::{
     Admit, ArgSrc, Beneath, Builtin, Changelog, ClaimsAccessor, Closure, ClosureBase, CompPath, Counted, Covered, DeclaredScope, DeclaredSource, ExcludedBy,
-    ExcludedKind, ExcludedUse, Exclusion, ExportParameter, Extension, External, ExternalArg, FieldRule, FieldScopeEntry, FieldScopes, Gate, Grant, GrantAdmits,
-    GrantAnyone, GrantRole, GrantScope, GrantUse, Guard, GuardOp, Implication, Level, Marker, MarkerClosure, MarkerLend, Membership, Nearest, Object, Perm,
-    PermNode, PermissionExport, PointCheck, Pos, Preset, Probe, ProbeAnswer, ProcEntry, Procedures, Projection, Quantifier, Relation, RelationKind, Repr,
-    Require, RoleForm, RoleStore, SessionRel, SomeScope, Spec, Subject, Template, Term, TermKind, Topology, TrackOwner, UngovEntry, Ungoverned, ViaClosure,
-    ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant, ViaGroup, ViaMemberIn, ViaObject, Vocabulary,
+    ExcludedKind, ExcludedUse, Exclusion, ExportParameter, Extension, External, ExternalArg, FieldRule, FieldScopeEntry, FieldScopes, Gate, GivenValue, Grant,
+    GrantAdmits, GrantAnyone, GrantRole, GrantScope, GrantUse, Guard, GuardOp, Implication, Level, Marker, MarkerClosure, MarkerLend, Matching, Membership,
+    Nearest, Object, Perm, PermNode, PermissionExport, PointCheck, Pos, Preset, Probe, ProbeAnswer, ProcEntry, Procedures, Projection, Quantifier, Relation,
+    RelationKind, Repr, Require, RoleForm, RoleStore, SessionRel, SomeScope, Spec, Subject, Template, Term, TermKind, Topology, TrackOwner, UngovEntry,
+    Ungoverned, ViaClosure, ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant, ViaGroup, ViaMemberIn, ViaObject, Vocabulary,
 };
 use crate::lexer::{Tok, Token, is_plain_identifier, lex, lex_from};
 use demesne_gocompat::quote;
@@ -484,7 +484,7 @@ impl Parser {
             return Ok(ExcludedBy::Held { claim, store });
         }
         if !self.accept_kw("member") {
-            return Err(self.err("an exclusion's kind needs `named`, `held <claim>` or `member via <table>(<person>, <group>)`".to_string()));
+            return Err(self.err("an exclusion's kind needs `named`, `held <claim>` or `member via <table>(<person>, <group>)`"));
         }
         self.expect_kw("via")?;
         let (table, cols) = self.parse_table_cols()?;
@@ -1640,14 +1640,7 @@ impl Parser {
                 Builtin::External { func, args }
             }
             "holds" => self.parse_term_holds()?,
-            "excluded" => {
-                self.expect(Tok::LParen)?;
-                let exclusion = self.ident()?;
-                self.expect(Tok::Comma)?;
-                let access = self.ident()?;
-                self.expect(Tok::RParen)?;
-                Builtin::Excluded { exclusion, access }
-            }
+            "excluded" => self.parse_term_excluded()?,
             "nearest" => {
                 self.expect(Tok::LParen)?;
                 let lookup = self.ident()?;
@@ -1661,6 +1654,15 @@ impl Parser {
             }
             _ => Builtin::Other(name),
         })
+    }
+
+    fn parse_term_excluded(&mut self) -> PResult<Builtin> {
+        self.expect(Tok::LParen)?;
+        let exclusion = self.ident()?;
+        self.expect(Tok::Comma)?;
+        let access = self.ident()?;
+        self.expect(Tok::RParen)?;
+        Ok(Builtin::Excluded { exclusion, access })
     }
 
     fn parse_term_slot(&mut self) -> PResult<Builtin> {
@@ -1714,6 +1716,12 @@ impl Parser {
     fn parse_term_row(&mut self) -> PResult<Builtin> {
         self.expect(Tok::LParen)?;
         let col = self.ident()?;
+        if self.accept_kw("holds") {
+            self.expect_kw("claim")?;
+            let claim = self.ident()?;
+            self.expect(Tok::RParen)?;
+            return Ok(Builtin::RowHolds { col, claim });
+        }
         self.expect(Tok::Comma)?;
         if self.accept_kw("null") {
             self.expect(Tok::RParen)?;
@@ -2101,10 +2109,52 @@ impl Parser {
         self.expect(Tok::LParen)?;
         let columns = self.parse_bound_columns()?;
         self.expect(Tok::RParen)?;
+        let given = if self.accept_kw("given") { self.parse_given_values()? } else { Vec::new() };
+        let mut matching = Vec::new();
+        if self.accept_kw("where") {
+            matching.push(self.parse_matching()?);
+            while self.accept_kw("and") {
+                matching.push(self.parse_matching()?);
+            }
+        }
         self.expect(Tok::Eq)?;
         let tree = self.parse_perm_union()?;
-        o.projections.push(Projection { name, columns, tree, pos });
+        o.projections.push(Projection { name, columns, given, matching, tree, pos });
         Ok(())
+    }
+
+    fn parse_given_values(&mut self) -> PResult<Vec<GivenValue>> {
+        self.expect(Tok::LParen)?;
+        let mut given = Vec::new();
+        loop {
+            let name = self.ident()?;
+            let mut ty = self.ident()?;
+            if self.accept_kw("list") {
+                ty.push_str("[]");
+            }
+            given.push(GivenValue { name, ty });
+            if self.peek() != Tok::Comma {
+                break;
+            }
+            self.advance();
+        }
+        self.expect(Tok::RParen)?;
+        Ok(given)
+    }
+
+    fn parse_matching(&mut self) -> PResult<Matching> {
+        let first = self.ident()?;
+        if self.accept_kw("holds") {
+            return Ok(Matching::Holds { col: first, value: self.ident()? });
+        }
+        if self.peek() == Tok::LParen {
+            self.advance();
+            let args = self.ident_list()?;
+            self.expect(Tok::RParen)?;
+            return Ok(Matching::External { func: first, args });
+        }
+        self.expect(Tok::Eq)?;
+        Ok(Matching::Equals { col: first, value: self.ident()? })
     }
 
     fn parse_point_check(&mut self, o: &mut Object) -> PResult<()> {

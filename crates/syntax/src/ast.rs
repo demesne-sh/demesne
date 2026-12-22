@@ -1332,6 +1332,11 @@ pub enum Builtin {
         col: String,
         claim: String,
     },
+    /// `@row(<column> holds claim <key>)`: the row's array column has the claim among its elements.
+    RowHolds {
+        col: String,
+        claim: String,
+    },
     /// `@excluded(<exclusion>, <access>)`: an exclusion covering the row takes the access from the caller.
     Excluded {
         exclusion: String,
@@ -1395,6 +1400,7 @@ impl Builtin {
             Builtin::External { func, .. } => format!("@external({func})"),
             Builtin::Row { col, val } => format!("@row({col}, {})", quote(val)),
             Builtin::RowNull(col) => format!("@row({col}, null)"),
+            Builtin::RowHolds { col, claim } => format!("@row({col} holds claim {claim})"),
             Builtin::ClaimAbsent(key) => format!("@claim({}, null)", quote(key)),
             Builtin::WithinExact(level) => format!("@within({level} exact)"),
             Builtin::Nearest { lookup, col, claim } => format!("@nearest({lookup}, {col} from claim {claim})"),
@@ -1426,6 +1432,7 @@ impl Builtin {
             Builtin::Row { .. } | Builtin::RowNull(_) => "row",
             Builtin::Nearest { .. } => "nearest",
             Builtin::Excluded { .. } => "excluded",
+            Builtin::RowHolds { .. } => "row_holds",
             Builtin::Other(name) => name,
         }
     }
@@ -1708,6 +1715,15 @@ impl Term {
         }
     }
 
+    /// Returns the array column and the claim key of `@row(<column> holds claim <key>)`.
+    #[must_use]
+    pub fn row_holds(&self) -> Option<(&str, &str)> {
+        match self.builtin_ref() {
+            Some(Builtin::RowHolds { col, claim }) => Some((col, claim)),
+            _ => None,
+        }
+    }
+
     /// Returns the exclusion and the access of an `@excluded` term.
     #[must_use]
     pub fn excluded(&self) -> Option<(&str, &str)> {
@@ -1837,11 +1853,42 @@ pub struct Beneath {
     pub pos: Pos,
 }
 
+/// A value a `projection` takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GivenValue {
+    pub name: String,
+    pub ty: String,
+}
+
+impl GivenValue {
+    /// Returns the name of the function's parameter that carries the value.
+    #[must_use]
+    pub fn parameter(&self) -> String {
+        format!("p_{}", self.name)
+    }
+}
+
+/// How a row must match the values a `projection` takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Matching {
+    /// `<column> = <value>`.
+    Equals { col: String, value: String },
+    /// `<column> holds <value>`: the array column has the value among its elements.
+    Holds { col: String, value: String },
+    /// `<predicate>(<column or value>, …)`: a declared `external predicate` of the row's columns and the values.
+    External { func: String, args: Vec<String> },
+}
+
 /// A `projection`: named columns of the rows an expression admits, read without the object's own permission.
 #[derive(Debug, Clone)]
 pub struct Projection {
     pub name: String,
     pub columns: Vec<ExportParameter>,
+    /// `given (<value> <type>, …)`: the values the function takes.
+    pub given: Vec<GivenValue>,
+    /// `where … and …`: how a row must match them, beside the rule that admits it.
+    pub matching: Vec<Matching>,
     pub tree: PermNode,
     pub pos: Pos,
 }

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### A projection that takes a value
+
+`projection <name>(…) given (<value> <type>, …) where <tests> = <rule>` emits a
+function with parameters, so an index can find its rows. The tests compare a
+column with a value, ask whether an array column holds one, or call a declared
+external predicate. The rule still decides which rows the caller may have.
+`@row(<column> holds claim <key>)` asks the array test of the caller's own claim.
+A projection that takes no value emits what it did.
+
+`demesne_syntax::Projection` gains `given` and `matching`, and `Builtin` gains
+`RowHolds`. New types: `GivenValue` and `Matching`.
+
 ### Exclusions
 
 `exclusion <name> { … }` declares a table whose rows keep a principal from what

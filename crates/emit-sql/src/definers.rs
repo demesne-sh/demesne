@@ -19,8 +19,8 @@ use demesne_model::{ClaimMatch, ClaimValue, ConditionalAdmission, ConditionalExt
 use demesne_model::{ListedBorrow, SomeListing, SpecExt};
 use demesne_runtime::quote_literal;
 use demesne_syntax::{
-    ArgSrc, Closure, DeclaredScope, Grant, MarkerClosure, Nearest, Object, Perm, PermNode, ProbeAnswer, Relation, Repr, RoleStore, Subject, Term, ViaClosure,
-    ViaColumn, ViaComposition, ViaGrant, ViaGroup, ViaObject, Vocabulary,
+    ArgSrc, Closure, DeclaredScope, Grant, MarkerClosure, Matching, Nearest, Object, Perm, PermNode, ProbeAnswer, Relation, Repr, RoleStore, Subject, Term,
+    ViaClosure, ViaColumn, ViaComposition, ViaGrant, ViaGroup, ViaObject, Vocabulary,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -2359,15 +2359,35 @@ impl Sql<'_> {
             let pred = self.admit_arm_predicate(obj, &p.admit(), "select", self.s.owner_subject(leaf(obj)), virt)?;
             let returned: Vec<String> = p.columns.iter().map(|c| format!("{} {}", c.name.as_deref().unwrap_or(&c.column), c.ty)).collect();
             let selected: Vec<String> = p.columns.iter().map(|c| format!("{}.{}::{}", obj.table, c.column, c.ty)).collect();
+            let matched = self.matched_by_the_values(obj, p);
+            let admitted = if matched.is_empty() { pred } else { format!("{} AND ({pred})", matched.join(" AND ")) };
             out.push(GenFn {
                 name: p.name.clone(),
+                params: p.given.iter().map(|g| Param::typed(g.parameter(), g.ty.clone())).collect(),
                 returns: format!("TABLE({})", returned.join(", ")),
                 raw_body: true,
-                body: format!("  SELECT {} FROM {} WHERE {pred};", selected.join(", "), obj.table),
+                body: format!("  SELECT {} FROM {} WHERE {admitted};", selected.join(", "), obj.table),
                 ..Default::default()
             });
         }
         Ok(())
+    }
+
+    fn matched_by_the_values(&self, obj: &Object, p: &demesne_syntax::Projection) -> Vec<String> {
+        let table = &obj.table;
+        let value = |name: &str| p.given.iter().find(|g| g.name == name).map(demesne_syntax::GivenValue::parameter);
+        p.matching
+            .iter()
+            .filter_map(|m| match m {
+                Matching::Equals { col, value: v } => value(v).map(|v| format!("{table}.{col} = {v}")),
+                Matching::Holds { col, value: v } => value(v).map(|v| format!("{table}.{col} @> ARRAY[{v}]")),
+                Matching::External { func, args } => {
+                    let args: Vec<String> = args.iter().map(|a| value(a).unwrap_or_else(|| format!("{table}.{a}"))).collect();
+                    Some(format!("{}.{func}({})", self.s.definer_schema(), args.join(", ")))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     fn def_emit_point_checks(&self, out: &mut Vec<GenFn>, virt: &Virtual) -> R<()> {

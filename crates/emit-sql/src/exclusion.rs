@@ -20,7 +20,7 @@ impl Judged<'_> {
         self.exclusion
             .scoped
             .iter()
-            .map(|lvl| (sql.s.level_by_name(lvl).map_or_else(|| format!("{lvl}_id"), |l| l.scope_column()), sql.s.scope_col(self.object, lvl)))
+            .map(|lvl| (sql.s.level_by_name(lvl).map_or_else(|| format!("{lvl}_id"), demesne_syntax::Level::scope_column), sql.s.scope_col(self.object, lvl)))
             .collect()
     }
 
@@ -189,14 +189,16 @@ impl Sql<'_> {
             return Err(format!("object {} says no `excluded by {name}`, so {} covers none of its rows", quote(&obj.name), t.display()));
         };
         let schema = self.s.definer_schema();
-        let elsewhere = judged
-            .exclusion
-            .scoped
-            .iter()
-            .map(|lvl| format!(" OR {} IS DISTINCT FROM {}", self.s.scope_col(obj, lvl), self.id_claim(&self.s.claim_key_for_level(lvl))))
-            .collect::<String>();
+        let mut binds = vec![format!("(SELECT {schema}.{name}_any())")];
+        binds.extend(
+            judged
+                .exclusion
+                .scoped
+                .iter()
+                .map(|lvl| format!("{} IS DISTINCT FROM {}", self.s.scope_col(obj, lvl), self.id_claim(&self.s.claim_key_for_level(lvl)))),
+        );
         let args: Vec<String> = std::iter::once(quote_literal(access)).chain(judged.row_cols(self)).collect();
-        Ok(format!("(((SELECT {schema}.{name}_any()){elsewhere}) AND {schema}.{}({}))", judged.function(), args.join(", ")))
+        Ok(format!("(({}) AND {schema}.{}({}))", binds.join(" OR "), judged.function(), args.join(", ")))
     }
 
     pub(crate) fn exclusion_definers(&self) -> R<Vec<GenFn>> {
@@ -211,7 +213,7 @@ impl Sql<'_> {
                 .scoped
                 .iter()
                 .map(|lvl| {
-                    let col = self.s.level_by_name(lvl).map_or_else(|| format!("{lvl}_id"), |l| l.scope_column());
+                    let col = self.s.level_by_name(lvl).map_or_else(|| format!("{lvl}_id"), demesne_syntax::Level::scope_column);
                     format!("x.{col} = {}", self.id_claim(&self.s.claim_key_for_level(lvl)))
                 })
                 .collect();

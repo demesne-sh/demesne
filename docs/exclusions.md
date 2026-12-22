@@ -105,5 +105,7 @@ leave out stay listed, though the policy refuses them:
 
 `<table>_<exclusion>_excluded(<id>)` lists whom the row's exclusions name, with
 each access taken, so a screen can show the listing and then "except". It
-answers only a caller who may read and update the row. Like the listing it is
-granted to nobody until you grant it.
+answers only a caller who may read and update the row, and it names every
+exclusion that covers it, whoever made each one. If some who may edit a row
+may not know of all of them, read the table under its own rules for them
+instead. Like the listing it is granted to nobody until you grant it.

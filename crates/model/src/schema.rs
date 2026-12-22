@@ -4,7 +4,8 @@ use crate::conditional::in_some_brackets;
 use crate::error::{Error, refuse_any};
 use demesne_gocompat::quote;
 use demesne_syntax::{
-    Closure, ExcludedBy, Exclusion, ExternalArg, Finding, Grant, Level, Object, Perm, Relation, Repr, RoleStore, Spec, Subject, Term, ViaConditions,
+    Closure, ExcludedBy, Exclusion, ExternalArg, Finding, Grant, Level, Matching, Object, Perm, Projection, Relation, Repr, RoleStore, Spec, Subject, Term,
+    ViaConditions,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -157,6 +158,9 @@ pub(crate) fn check_object_refs(s: &Spec, b: &mut Binder, o: &Object) {
         for c in &p.columns {
             b.req_col(&o.table, &c.column, &format!("{oc} projection {}", p.name));
         }
+        for col in p.matching.iter().flat_map(|m| matched_columns(p, m)) {
+            b.req_col(&o.table, col, &format!("{oc} projection {}", p.name));
+        }
     }
     for u in &o.excluded {
         for col in u.covers.iter().map(|c| &c.col).chain(&u.spares).chain(&u.narrowed) {
@@ -177,6 +181,9 @@ pub(crate) fn check_object_refs(s: &Spec, b: &mut Binder, o: &Object) {
             b.req_col(&o.table, sc, &format!("{oc} selfcheck"));
         }
         for t in pm.tree.leaves().into_iter().chain(in_some_brackets(&pm.tree)) {
+            if let Some((col, _)) = t.row_holds() {
+                b.req_col(&o.table, col, &format!("{oc} @row term"));
+            }
             if let Some(m) = t.mode_col() {
                 b.req_col(&o.table, m, &format!("{oc} mode term"));
             }
@@ -409,6 +416,14 @@ pub fn validate_against(s: &Spec, sc: &Schema) -> Result<(), Error> {
     }
     b.errs.sort();
     refuse_any(b.errs.into_iter().map(Finding::unplaced).collect(), ())
+}
+
+fn matched_columns<'a>(p: &'a Projection, m: &'a Matching) -> Vec<&'a String> {
+    match m {
+        Matching::Equals { col, .. } | Matching::Holds { col, .. } => vec![col],
+        Matching::External { args, .. } => args.iter().filter(|a| !p.given.iter().any(|g| &g.name == *a)).collect(),
+        _ => Vec::new(),
+    }
 }
 
 fn check_exclusion_refs(s: &Spec, b: &mut Binder<'_>, x: &Exclusion) {

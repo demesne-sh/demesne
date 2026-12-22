@@ -11,14 +11,15 @@ use crate::topology;
 use crate::vocab::to_runtime;
 use demesne_gocompat::{fmt_slice, quote};
 use demesne_syntax::{
-    Admit, ArgSrc, DeclaredSource, ExcludedBy, Exclusion, Finding, Grant, GrantUse, Level, Marker, MarkerClosure, Object, Perm, PermNode, PermissionExport,
-    PointCheck, ProbeAnswer, Quantifier, Relation, Repr, Require, Spec, Subject, Term, TrackOwner, ViaClosure, ViaComposition, ViaGrant, ViaMemberIn,
-    ViaObject, Vocabulary,
+    Admit, ArgSrc, DeclaredSource, ExcludedBy, Exclusion, Finding, Grant, GrantUse, Level, Marker, MarkerClosure, Matching, Object, Perm, PermNode,
+    PermissionExport, PointCheck, ProbeAnswer, Projection, Quantifier, Relation, Repr, Require, Spec, Subject, Term, TrackOwner, ViaClosure, ViaComposition,
+    ViaGrant, ViaMemberIn, ViaObject, Vocabulary,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const KNOWN_LAYERS: [&str; 4] = ["rls", "pdp", "kernel", "check"];
-const KNOWN_BUILTINS: [&str; 23] = [
+const KNOWN_BUILTINS: [&str; 24] = [
+    "row_holds",
     "excluded",
     "nearest",
     "clock",
@@ -1491,6 +1492,21 @@ fn require_only(t: &Term) -> Option<String> {
     }
 }
 
+fn claim_term_faults(t: &Term, has_rls: bool) -> Vec<&'static str> {
+    let mut faults = Vec::new();
+    if t.claim_absent() {
+        if t.claim_key().is_empty() {
+            faults.push("uses @claim with an empty key — `@claim(\"<key>\", null)`");
+        }
+    } else if t.claim_key().is_empty() || t.claim_val().is_empty() {
+        faults.push("uses @claim with an empty key or value — `@claim(\"<key>\", \"<value>\")`");
+    }
+    if !has_rls {
+        faults.push("uses @claim but is not @rls — a claim is a row-layer test and the decision point cannot read it");
+    }
+    faults
+}
+
 #[expect(clippy::many_single_char_names, reason = "s, o, t, g and u name the spec, object, term, grant and grant use throughout this crate")]
 fn check_builtin_term(s: &Spec, o: &Object, pm: &Perm, t: &Term, rels: &Rels, has_rls: bool, has_pdp: bool) -> Vec<Finding> {
     let mut errs = Vec::new();
@@ -1528,20 +1544,10 @@ fn check_builtin_term(s: &Spec, o: &Object, pm: &Perm, t: &Term, rels: &Rels, ha
                 errs.push(at("uses @kind but is not @rls"));
             }
         }
-        "claim" if t.claim_absent() => {
-            if t.claim_key().is_empty() {
-                errs.push(at("uses @claim with an empty key — `@claim(\"<key>\", null)`"));
-            }
+        "claim" => errs.extend(claim_term_faults(t, has_rls).iter().map(|e| at(e))),
+        "row_holds" => {
             if !has_rls {
-                errs.push(at("uses @claim but is not @rls — a claim is a row-layer test and the decision point cannot read it"));
-            }
-        }
-        "claim" => {
-            if t.claim_key().is_empty() || t.claim_val().is_empty() {
-                errs.push(at("uses @claim with an empty key or value — `@claim(\"<key>\", \"<value>\")`"));
-            }
-            if !has_rls {
-                errs.push(at("uses @claim but is not @rls — a claim is a row-layer test and the decision point cannot read it"));
+                errs.push(at(&format!("uses {} but is not @rls — it reads an array column of the row", t.display())));
             }
         }
         "self" => {
@@ -1954,6 +1960,11 @@ fn check_externals(s: &Spec) -> Vec<Finding> {
             used.insert(t.external_fn().to_string());
         }
     }
+    for m in s.objects.iter().flat_map(|o| &o.projections).flat_map(|p| &p.matching) {
+        if let Matching::External { func, .. } = m {
+            used.insert(func.clone());
+        }
+    }
     s.externals
         .iter()
         .filter(|e| !used.contains(&e.name))
@@ -2354,11 +2365,50 @@ fn validate_projections(s: &Spec) -> Vec<Finding> {
                 errs.push(at(format!("column {} has unsupported type {}", quote(&c.column), quote(&c.ty))));
             }
         }
+        errs.extend(projection_value_faults(s, p).into_iter().map(at));
         let pm = p.admit().perm("select");
         errs.extend(check_perm_polarity(obj, &pm));
         errs.extend(check_perm_terms(s, obj, &pm, &crate::analysis::rels_of(obj)));
     }
     errs
+}
+
+fn projection_value_faults(s: &Spec, p: &Projection) -> Vec<String> {
+    let mut faults = Vec::new();
+    let mut given: HashSet<&str> = HashSet::new();
+    for g in &p.given {
+        if !given.insert(&g.name) {
+            faults.push(format!("takes {} twice", quote(&g.name)));
+        }
+        if !EXPORT_PARAMETER_TYPES.contains(&g.ty.strip_suffix("[]").unwrap_or(&g.ty)) {
+            faults.push(format!("takes {} of unsupported type {}", quote(&g.name), quote(&g.ty)));
+        }
+    }
+    let mut used: HashSet<&str> = HashSet::new();
+    for m in &p.matching {
+        match m {
+            Matching::Equals { col, value } | Matching::Holds { col, value } => {
+                if given.contains(value.as_str()) {
+                    used.insert(value);
+                } else {
+                    faults.push(format!("matches {} with {}, which it does not take: name it in `given`", quote(col), quote(value)));
+                }
+            }
+            Matching::External { func, args } => {
+                used.extend(args.iter().map(String::as_str).filter(|a| given.contains(a)));
+                match s.external_by_name(func) {
+                    None => faults.push(format!("calls {func} with no `external predicate {func}(...)` declaration")),
+                    Some(ext) if ext.arg_types.len() != args.len() => {
+                        faults.push(format!("calls {func} with {} argument(s); it is declared with {}", args.len(), ext.arg_types.len()));
+                    }
+                    Some(_) => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    faults.extend(p.given.iter().filter(|g| !used.contains(g.name.as_str())).map(|g| format!("takes {}, which its `where` never reads", quote(&g.name))));
+    faults
 }
 
 fn validate_point_checks(s: &Spec) -> Vec<Finding> {
@@ -2714,25 +2764,29 @@ fn validate_marker_lends(s: &Spec) -> Vec<Finding> {
         let mut lent: HashSet<&str> = HashSet::new();
         for l in &o.marker_lends {
             let at = |msg: String| Finding::at(l.pos.line, format!("object {}: lending markers to {} {msg}", quote(&o.name), quote(&l.verb)));
-            match o.perms.iter().find(|pm| pm.verb == l.verb) {
-                None => errs.push(at("names no permission of the object".into())),
-                Some(pm) if !pm.predicate_only => {
-                    errs.push(at("names a permission that is not predicate-only: markers are lent to one marked `@rls predicate`".into()))
-                }
-                Some(_) => {}
-            }
-            for op in &l.ops {
-                if !ORDERED_TABLE_OPS.contains(&op.as_str()) {
-                    errs.push(at(format!("is for {}, which is no table operation", quote(op))));
-                } else if !lent.insert(op) {
-                    errs.push(at(format!("is for {}, whose markers the object already lends", quote(op))));
-                } else if !confined_by_a_marker(s, o, op) {
-                    errs.push(at(format!("is for {}, which no marker confines on this object", quote(op))));
-                }
-            }
+            errs.extend(lent_permission_fault(o, &l.verb).map(at));
+            errs.extend(l.ops.iter().filter_map(|op| lent_op_fault(s, o, op, !lent.insert(op))).map(at));
         }
     }
     errs
+}
+
+fn lent_permission_fault(o: &Object, verb: &str) -> Option<String> {
+    match o.perms.iter().find(|pm| pm.verb == verb) {
+        None => Some("names no permission of the object".into()),
+        Some(pm) if !pm.predicate_only => Some("names a permission that is not predicate-only: markers are lent to one marked `@rls predicate`".into()),
+        Some(_) => None,
+    }
+}
+
+fn lent_op_fault(s: &Spec, o: &Object, op: &str, already: bool) -> Option<String> {
+    if !ORDERED_TABLE_OPS.contains(&op) {
+        return Some(format!("is for {}, which is no table operation", quote(op)));
+    }
+    if already {
+        return Some(format!("is for {}, whose markers the object already lends", quote(op)));
+    }
+    (!confined_by_a_marker(s, o, op)).then(|| format!("is for {}, which no marker confines on this object", quote(op)))
 }
 
 fn confined_by_a_marker(s: &Spec, o: &Object, op: &str) -> bool {
