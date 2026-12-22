@@ -406,7 +406,8 @@ object note {{
   relation told_any: told_spaces via space_id
   relation told_elsewhere: told_space via from_space
   relation told_site: told_space via site_id
-  permission add = @self(author_id) @rls maps insert
+  relation author: member via author_id
+  permission add = author @rls maps insert
   admit insert at site = {arm}
 }}
 "

@@ -28,8 +28,9 @@ object note {
   relation in_site: member via object site->view on site_id
   relation in_space: member via object space->view on space_id
   relation told: told_space via space_id
-  permission view = @self(author_id) @rls maps select
-  permission add  = @self(author_id) @rls maps insert
+  relation author: member via author_id
+  permission view = author @rls maps select
+  permission add  = author @rls maps insert
   admit select, insert at site = (in_site and @row(space_id, null)) + (in_site and (told + in_space))
 }
 ";
