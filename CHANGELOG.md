@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v17.1.0
 
 ### Text tests in a projection's `where`
 
