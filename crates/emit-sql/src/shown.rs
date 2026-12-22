@@ -135,7 +135,7 @@ impl<'a> Shown<'a> {
 #[cfg(test)]
 mod tests {
     use super::{Asked, Shown};
-    use crate::write_reach::{Expr, implications};
+    use crate::write_reach::{Expr, Implications, implications};
     use std::collections::BTreeSet;
 
     const ATOMS: [&str; 6] = ["a", "b", "c", "true", "holds('note:write')", "holds('note:read')"];
@@ -152,14 +152,14 @@ mod tests {
 
         fn expr(&mut self, depth: u32) -> Expr {
             let kind = if depth == 0 { 0 } else { self.below(6) };
-            match kind {
-                0 | 1 => Expr::Atom(ATOMS[usize::try_from(self.below(6)).expect("below six")].to_string()),
-                2 => Expr::Not(Box::new(self.expr(depth - 1))),
-                n => {
-                    let kids = (0..self.below(4)).map(|_| self.expr(depth - 1)).collect();
-                    if n == 3 { Expr::Or(kids) } else { Expr::And(kids) }
-                }
+            if kind < 2 {
+                return Expr::Atom(ATOMS[usize::try_from(self.below(6)).expect("below six")].to_string());
             }
+            if kind == 2 {
+                return Expr::Not(Box::new(self.expr(depth - 1)));
+            }
+            let kids = (0..self.below(4)).map(|_| self.expr(depth - 1)).collect();
+            if kind == 3 { Expr::Or(kids) } else { Expr::And(kids) }
         }
     }
 
@@ -173,6 +173,11 @@ mod tests {
                 out.iter().flat_map(|x| more.iter().map(move |y| x.union(y).cloned().collect())).collect()
             }),
         }
+    }
+
+    fn gives(imp: &Implications<'_>, held: &Conj, wanted: &Conj) -> bool {
+        let implied = |a: &str| a == "true" || held.iter().any(|(neg, h)| !neg && imp.atom(h, a));
+        wanted.iter().all(|(neg, a)| if *neg { held.contains(&(true, a.clone())) } else { implied(a) })
     }
 
     #[test]
@@ -189,12 +194,7 @@ mod tests {
             if held.len() > 200 {
                 continue;
             }
-            let by_hand = held.iter().all(|h| {
-                wanted.iter().any(|w| {
-                    w.iter()
-                        .all(|(neg, a)| if *neg { h.contains(&(true, a.clone())) } else { a == "true" || h.iter().any(|(n, held)| !n && imp.atom(held, a)) })
-                })
-            });
+            let by_hand = held.iter().all(|h| wanted.iter().any(|w| gives(&imp, h, w)));
             let asked = Shown::by(&imp, &rule).every_way(&[&write, &requirement]);
             assert_eq!(asked, Ok(if by_hand { Asked::Shown } else { Asked::NotShown }), "{write:?} with {requirement:?} against {rule:?}");
             met[usize::from(by_hand)] += 1;
