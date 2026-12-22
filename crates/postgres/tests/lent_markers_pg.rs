@@ -24,7 +24,7 @@ object event {
   permission remove = @scoped @rls maps delete
   permission closing = @scoped and @row(kind, "closed") and @claim("act", "close") @rls predicate
   lend markers for insert to closing
-  require insert = @row(state, "whole")
+  require record = @row(state, "whole")
 }
 object note {
   table notes
@@ -53,7 +53,7 @@ fn connect() -> Client {
     ))
     .expect("fresh schemas and tables");
     for stmt in [demesne_emit_sql::definers_sql(&defs), rls.enablement_sql(), rls.policy_sql(CALLER)] {
-        db.batch_execute(&stmt).unwrap_or_else(|e| panic!("apply: {e}\n{stmt}"));
+        db.batch_execute(&stmt).unwrap_or_else(|e| panic!("apply: {e:?}\n{stmt}"));
     }
     db.batch_execute(&format!(
         "GRANT USAGE ON SCHEMA {ROWS}, {AUTH} TO {CALLER};
@@ -80,7 +80,7 @@ fn affected_as(db: &mut Client, claims: &str, statement: &str) -> u64 {
     let rows = match done {
         Ok(n) => n,
         Err(e) if e.code().is_some_and(|c| c.code() == "42501") => 0,
-        Err(e) => panic!("{statement}: {e}"),
+        Err(e) => panic!("{statement}: {e:?}"),
     };
     tx.rollback().expect("rollback");
     rows

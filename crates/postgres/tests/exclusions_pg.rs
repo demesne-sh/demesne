@@ -106,6 +106,7 @@ const THE_DOC: (&str, &str) = ("doc", "d1");
 const NAMED: (&str, &str) = ("staff", "ann");
 
 fn install(db: &mut Client) {
+    db.batch_execute("SELECT pg_advisory_lock(55918)").expect("one test at a time");
     let s = demesne_syntax::parse(&format!("definers schema \"{AUTH}\"\ntables schema \"{ROWS}\"\n{SPEC}")).expect("the spec parses");
     demesne_emit_sql::validate(&s).expect("the spec validates");
     let sql = demesne_emit_sql::Sql::new(&s);
@@ -129,7 +130,7 @@ fn install(db: &mut Client) {
     ))
     .expect("fresh schemas and tables");
     for stmt in [demesne_emit_sql::definers_sql(&defs), sql.triggers_sql(), rls.enablement_sql(), rls.policy_sql(CALLER)] {
-        db.batch_execute(&stmt).unwrap_or_else(|e| panic!("apply: {e}\n{stmt}"));
+        db.batch_execute(&stmt).unwrap_or_else(|e| panic!("apply: {e:?}\n{stmt}"));
     }
     db.batch_execute(&format!(
         "GRANT USAGE ON SCHEMA {ROWS}, {AUTH} TO {CALLER}; GRANT SELECT, INSERT, UPDATE, DELETE ON {ROWS}.docs, {ROWS}.remarks TO {CALLER};
@@ -321,7 +322,7 @@ fn an_exclusion_binds_a_projection_and_a_second_object_that_ask_it() {
     let finding = |person: &str| format!(r#"{{"sub":"{person}","estate_id":"e1","act":"find","teams_held":["t1"],"crews_held":[]}}"#);
     let ids = |db: &mut Client, bars: &[Bar], claims: &str, from: &str| -> Vec<String> {
         under(db, bars, claims, |tx| {
-            tx.query(&format!("SELECT id FROM {from} ORDER BY id"), &[]).unwrap_or_else(|e| panic!("{from}: {e}")).iter().map(|r| r.get(0)).collect()
+            tx.query(&format!("SELECT id FROM {from} ORDER BY id"), &[]).unwrap_or_else(|e| panic!("{from}: {e:?}")).iter().map(|r| r.get(0)).collect()
         })
     };
     let function = |name: &str| format!("{AUTH}.{name}()");
