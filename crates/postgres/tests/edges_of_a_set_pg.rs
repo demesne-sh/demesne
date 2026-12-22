@@ -4,7 +4,8 @@ const ROWS: &str = "demesne_edges_of_a_set_rows";
 const AUTH: &str = "demesne_edges_of_a_set_auth";
 const CALLER: &str = "demesne_edges_of_a_set_caller";
 
-const NEVER_BEFORE: &str = r#"{"sub":"bea","estate_id":"e1","kind":"member"}"#;
+const NEVER_SAID: &str = r#"{"sub":"bea","estate_id":"e1","kind":"member"}"#;
+const SAID_AS_NULL: &str = r#"{"sub":"bea","estate_id":"e1","kind":"member","were":null}"#;
 const NO_ONE_BEFORE: &str = r#"{"sub":"bea","estate_id":"e1","kind":"member","were":[]}"#;
 const ONCE_ANN: &str = r#"{"sub":"bea","estate_id":"e1","kind":"member","were":["zed","ann"]}"#;
 const ONCE_ANN_AS_TEXT: &str = r#"{"sub":"bea","estate_id":"e1","kind":"member","were":"[\"ann\"]"}"#;
@@ -34,8 +35,10 @@ tables schema \"{ROWS}\"
 topology {{ level estate }}
 subject member {{ anchor estate; reach self; identifies sub; roles none }}
 subject past_self {{ anchor estate; reach self; identifies were; roles none; transient set }}
-{}{}{}",
+{}{}{}{}{}",
         object("barred_note", barred),
+        object("excused_note", "some r in rules_live (@kind(\"member\") and not named and (@claim(\"were\", null) + not named_before))"),
+        object("shelved_note", &barred.replace("slotted_before", "(slotted_before and not @claim(\"were\", null))")),
         object("other_note", "some r in rules_live (@kind(\"member\") and not (named + named_before))"),
         object("named_note", "some r in rules_live (named + named_before)"),
     )
@@ -54,12 +57,16 @@ fn connect() -> Client {
          SET search_path = {ROWS};
          CREATE TABLE barred_notes (id text PRIMARY KEY, estate_id text, rules_live text[]);
          CREATE TABLE other_notes (LIKE barred_notes INCLUDING ALL);
+         CREATE TABLE excused_notes (LIKE barred_notes INCLUDING ALL);
+         CREATE TABLE shelved_notes (LIKE barred_notes INCLUDING ALL);
          CREATE TABLE named_notes (LIKE barred_notes INCLUDING ALL);
          CREATE TABLE edges (who_id text, what_id text, rule text, slot text, kind text);
          CREATE TABLE rule_slots (rule text, role text, kind text, slot text);
          INSERT INTO barred_notes VALUES ('of_ann', 'e1', '{{x}}'), ('of_bea', 'e1', '{{x}}'), ('of_nobody', 'e1', '{{x}}'),
            ('of_ann_elsewhere', 'e1', '{{x}}'), ('far', 'e2', '{{x}}');
          INSERT INTO other_notes SELECT * FROM barred_notes;
+         INSERT INTO excused_notes SELECT * FROM barred_notes;
+         INSERT INTO shelved_notes SELECT * FROM barred_notes;
          INSERT INTO named_notes SELECT * FROM barred_notes;
          INSERT INTO rule_slots VALUES ('x', 'except', 'named', 'owner');
          INSERT INTO edges VALUES ('ann', 'of_ann', 'x', 'owner', 'person'), ('bea', 'of_bea', 'x', 'owner', 'person'), (NULL, 'of_nobody', 'x', 'owner', 'person'),
@@ -69,7 +76,7 @@ fn connect() -> Client {
     for stmt in [demesne_emit_sql::definers_sql(&defs), rls.enablement_sql(), rls.policy_sql(CALLER)] {
         db.batch_execute(&stmt).unwrap_or_else(|e| panic!("apply: {e}\n{stmt}"));
     }
-    db.batch_execute(&format!("GRANT USAGE ON SCHEMA {ROWS}, {AUTH} TO {CALLER}; GRANT SELECT ON barred_notes, other_notes, named_notes TO {CALLER}"))
+    db.batch_execute(&format!("GRANT USAGE ON SCHEMA {ROWS}, {AUTH} TO {CALLER}; GRANT SELECT ON ALL TABLES IN SCHEMA {ROWS} TO {CALLER}"))
         .expect("the caller's grants");
     db
 }
@@ -98,10 +105,21 @@ fn an_edge_naming_any_id_the_claim_lists_is_the_callers_own() {
         }
         assert_eq!(read(&mut db, "named_notes", claims), ["of_ann", "of_bea"], "and is let in where ann is, for {claims}");
     }
-    for claims in [NEVER_BEFORE, NO_ONE_BEFORE] {
-        for table in ["barred_notes", "other_notes"] {
-            assert_eq!(read(&mut db, table, claims), ["of_ann", "of_ann_elsewhere", "of_nobody"], "{table}: no earlier id matches no edge, for {claims}");
+    for table in ["barred_notes", "other_notes"] {
+        assert_eq!(read(&mut db, table, NO_ONE_BEFORE), ["of_ann", "of_ann_elsewhere", "of_nobody"], "{table}: no earlier id matches no edge");
+        for claims in [NEVER_SAID, SAID_AS_NULL] {
+            assert_eq!(
+                read(&mut db, table, claims),
+                [] as [&str; 0],
+                "{table}: an exclusion refuses a request that does not say who else its caller was, for {claims}"
+            );
         }
+    }
+    for table in ["excused_notes", "shelved_notes"] {
+        assert_eq!(read(&mut db, table, NEVER_SAID), ["of_ann", "of_ann_elsewhere", "of_nobody"], "{table}: the rule says an absent list is nobody");
+        assert_eq!(read(&mut db, table, ONCE_ANN), ["of_ann_elsewhere", "of_nobody"], "{table}");
+    }
+    for claims in [NO_ONE_BEFORE, NEVER_SAID, SAID_AS_NULL] {
         assert_eq!(read(&mut db, "named_notes", claims), ["of_bea"], "{claims}");
     }
     for table in ["barred_notes", "other_notes"] {

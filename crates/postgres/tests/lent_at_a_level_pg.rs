@@ -98,6 +98,7 @@ fn markers_lent_at_a_level_are_passed_from_above_it_only_where_a_term_binds_the_
         ("an insert the arm does not admit, though the lent permission holds", tidy, add("e1", "'bobs'"), 0),
         ("an insert into another estate", sweep, add("e2", "'far'"), 0),
         ("an insert into the kept space under another estate's name", sweep, add("e2", "'anns'"), 0),
+        ("an insert under the caller's estate into another estate's space they keep", sweep, add("e1", "'far'"), 0),
         ("an insert into no space", sweep, add("e1", "NULL"), 0),
         ("an update is lent to nobody", sweep, format!("UPDATE {ROWS}.leaflets SET estate_id = 'e1' WHERE id = 'in_anns'"), 0),
         ("the plain lending asks for the caller's own space", close, remove("cats"), 0),

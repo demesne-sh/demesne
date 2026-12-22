@@ -38,6 +38,16 @@ operation may be lent once plainly and once at the level. See `docs/markers.md`.
 `demesne_syntax::MarkerLend` gains `at` and is now `#[non_exhaustive]`.
 `Object::markers_lent_to` is replaced by `Object::marker_lends_for`.
 
+### An exclusion by a transient set refuses a request without the claim
+
+A relation to a `transient set` that narrows a rule, under a `not` or inside a
+`none`, now counts as holding when the claim is absent or `null`, so the request is
+refused. It read as an empty list, and a request that lost the claim was let in.
+`[]` still means none. **Before upgrading, check that sessions mint `[]`**, or write
+`@claim("<key>", null) + not <relation>` where an absent claim means none.
+`validate` names each such term, unless `--carries` names the claim, and names a
+borrow under a `not` whose rule reads such a list. See `docs/transient-subjects.md`.
+
 ## v15.0.0
 
 ### A projection that takes a value

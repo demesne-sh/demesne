@@ -67,8 +67,14 @@ values are strings carries a set as `["a","b"]`.
 
 Three cases are worth knowing:
 
-- **No claim, or an empty array, admits nothing.** The relation is false, not
-  an error.
+- **No claim, or an empty array, admits nothing** where the relation widens a
+  rule. The relation is false, not an error.
+- **Where the relation narrows a rule, no claim refuses.** Under a `not`, or
+  inside a `none`, an empty array is "none of them" and the request passes. A
+  claim that is absent, or `null`, can't say, so the relation counts as holding
+  and the request is refused. Mint `[]` for a request with none. Where an
+  absent claim does mean none, the rule says so: `@claim("curates", null) + not
+  curated`.
 - **A claim that is not an array is an error.** One bare value, or an object,
   fails the statement. A set that was minted wrongly refuses loudly; it is
   never read as empty or as everything.
@@ -136,8 +142,11 @@ What the warning cannot know:
   requests it decides on, and an `@claim` test. A standing subject's claim
   (`sub`, say), the facts a `via conditions` relation compares (where an
   undecided answer is meant to bar; see `nonempty`), and a row's NULL column
-  leave a term undecided in the same way, and are not named. Nor is a
-  `transient set`, which a missing claim makes an empty set, decided.
+  leave a term undecided in the same way, and are not named.
+- **Which lists a borrowed rule needs.** A `not` over a `via object` borrow asks
+  that rule as it stands, where an absent list is empty and admits nobody, so
+  the `not` passes. Its rule may read the list for other callers only, so the
+  borrow is not refused; the warning names each list it reads.
 - **Whether another term decides the rule first.** `@row(locked, "yes") and
   acting_for` is false for every unlocked row, whatever the claim. The warning
   names a term wherever it could leave the rule undecided.

@@ -1575,6 +1575,10 @@ impl Sql<'_> {
         Ok(vec![call])
     }
 
+    fn kept_out_without_the_list(&self, r: &Relation, claim_key: &str, frag: String) -> String {
+        if self.s.transient_set(Some(r)) && self.bounds_above() { format!("({} IS NULL OR {frag})", self.claim(claim_key)) } else { frag }
+    }
+
     fn keyed_edge_call(&self, obj: &Object, r: &Relation, e: &ViaEdge, claim_key: &str) -> String {
         let object = format!("{}.{}", obj.table, e.on.as_deref().unwrap_or(obj.pk()));
         let slot = e.slot.as_ref().map(|(_, from)| format!(", {SLOT}.{from}")).unwrap_or_default();
@@ -1599,12 +1603,12 @@ impl Sql<'_> {
                 if let Some(d) = &vc.discrim_col {
                     base = format!("({} AND {} = {})", base, d, quote_literal(vc.discrim_val.as_deref().unwrap_or("")));
                 }
-                Ok(vec![base])
+                Ok(vec![self.kept_out_without_the_list(r, claim_key, base)])
             }
             Repr::Edge(e) if e.key.is_some() => {
                 let claim_key = self.s.relation_claim(Some(r), cust_claim);
                 req_claim(claim_key, obj, &format!("keyed relation {}", t.ident()))?;
-                Ok(vec![self.keyed_edge_call(obj, r, e, claim_key)])
+                Ok(vec![self.kept_out_without_the_list(r, claim_key, self.keyed_edge_call(obj, r, e, claim_key))])
             }
             Repr::Edge(e) => {
                 req_claim(cust_claim, obj, &format!("edge relation {}", t.ident()))?;
