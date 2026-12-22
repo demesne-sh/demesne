@@ -198,6 +198,8 @@ pub struct ExcludedUse {
     pub spares: Option<String>,
     /// `narrowed <column>`: the row's column an exclusion's own narrowing value must equal.
     pub narrowed: Option<String>,
+    /// `within claims`: the exclusions asked are those of the request's own levels, not of the row's.
+    pub within_claims: bool,
     pub pos: Pos,
 }
 

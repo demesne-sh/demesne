@@ -33,7 +33,7 @@ fn an_exclusion_stands_in_the_restrictive_policy_and_asks_first_whether_the_scop
     let sql = Sql::new(&s);
     let rls = sql.emit_rls().expect("the policies compile");
     let policy = rls.policies.iter().find(|p| p.name == "docs_select_require").expect("the read's restrictive policy");
-    let elsewhere = format!("estate_id IS DISTINCT FROM {}", sql.id_claim("estate_id"));
+    let elsewhere = format!("(estate_id = {}) IS NOT TRUE", sql.id_claim("estate_id"));
     assert!(policy.restrictive);
     assert_eq!(policy.using, format!("((((SELECT auth.barred_any()) OR {elsewhere}) AND auth.docs_barred('read', estate_id, id))) IS NOT TRUE"));
 }
@@ -266,4 +266,19 @@ fn an_alternative_that_says_why_leaves_every_other_to_ask() {
         let err = refusal(&src).unwrap_or_else(|| panic!("{what} is accepted"));
         assert!(err.contains(want), "{what}: {err}");
     }
+}
+
+#[test]
+fn within_claims_asks_the_requests_levels_and_needs_none_of_the_rows() {
+    let person = "object person {\n  table people\n  scoped platform\n  excluded by barred covers \"doc\" id within claims\n  projection people_open(id text) = @claim(\"act\", \"find\") and not @excluded(barred, read)\n}\n";
+    let declared = |object: &str| {
+        format!("{}{object}", spec(BARRED, &format!("{COVERS}{READS}"))).replacen("level estate ", "level platform virtual level estate parent platform ", 1)
+    };
+    let src = declared(person);
+    assert_eq!(refusal(&src), None);
+    let s = demesne_syntax::parse(&src).expect("parses");
+    let defs = Sql::new(&s).emit_definers().expect("the definers compile");
+    let check = defs.iter().find(|f| f.name == "people_barred").expect("the check over people");
+    assert_eq!(check.params.len(), 2, "the access and the id, and no level of the row");
+    assert!(refusal(&declared(&person.replace(" within claims", ""))).is_some_and(|e| e.contains("which the object is not scoped at")));
 }

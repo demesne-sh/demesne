@@ -62,6 +62,27 @@ A row of `bars` covers a `doc` when all of these hold:
 
 The columns are handed to the check, so a new row is judged by its own values.
 
+**A row at no level is excluded.** Where the row's column for one of the
+exclusion's levels is null, no exclusion can match it, so the row counts as
+excluded for every person the exclusion judges. `demesne check` names each
+object whose column may be null.
+
+Some tables hold rows that belong to no level, such as a person who works across
+them all. Say `within claims` after the covers, and the exclusions asked are
+those of the request's own levels, whatever the row's columns hold:
+
+```demesne context=barred-docs
+object person {
+  table people
+  scoped estate wildcard
+  excluded by barred covers "owner" id spares id within claims
+  projection people_met(id text) = @claim("act", "find") and not @excluded(barred, read)
+}
+```
+
+A request whose claim for one of those levels is empty or missing is shown no row,
+except one that `spares` it.
+
 ## Whom it names
 
 The person is the request's `sub`, the identity claim of the `person` subject.

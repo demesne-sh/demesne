@@ -588,3 +588,27 @@ pub(crate) fn exported_columns(s: &Spec, row: &Object) -> BTreeSet<String> {
     }
     b.columns.expect("the coverage binder is built with a column map").remove(&row.table).unwrap_or_default()
 }
+
+/// Names each object that asks an exclusion by its row's own levels where the live column of such a level may be NULL.
+///
+/// Such a row matches no exclusion, so it counts as excluded and nobody the exclusion judges is shown it.
+#[must_use]
+pub fn exclusions_over_nullable_scopes(s: &Spec, sc: &Schema) -> Vec<String> {
+    let mut out = Vec::new();
+    for o in &s.objects {
+        for u in o.excluded.iter().filter(|u| !u.within_claims) {
+            let scoped = s.exclusions.iter().filter(|x| x.name == u.exclusion).flat_map(|x| &x.scoped);
+            for col in scoped.map(|lvl| s.scope_col(o, lvl)) {
+                if sc.column(&o.table, &col).is_some_and(|c| c.nullable) {
+                    out.push(format!(
+                        "object {} asks exclusion {} by {}.{col}, which may be NULL: a row where it is counts as excluded, so nobody is shown it. Say `within claims` if the request's own levels are the ones to ask, or make the column NOT NULL",
+                        quote(&o.name),
+                        quote(&u.exclusion),
+                        o.table
+                    ));
+                }
+            }
+        }
+    }
+    out
+}

@@ -2727,7 +2727,7 @@ fn validate_exclusions(s: &Spec) -> Vec<Finding> {
                 errs.push(at("names no `exclusion` of the spec".into()));
                 continue;
             };
-            for lvl in x.scoped.iter().filter(|lvl| !contains(&o.scoped, lvl)) {
+            for lvl in x.scoped.iter().filter(|lvl| !u.within_claims && !contains(&o.scoped, lvl)) {
                 errs.push(at(format!("compares level {}, which the object is not scoped at", quote(lvl))));
             }
             for table in u.covers.iter().filter_map(|c| c.closure.as_ref()).filter(|table| s.closure_by_table(table).is_none()) {

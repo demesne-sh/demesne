@@ -520,7 +520,11 @@ impl Parser {
         }
         let spares = if self.accept_kw("spares") { Some(self.ident()?) } else { None };
         let narrowed = if self.accept_kw("narrowed") { Some(self.ident()?) } else { None };
-        o.excluded.push(ExcludedUse { exclusion, covers, spares, narrowed, pos });
+        let within_claims = self.accept_kw("within");
+        if within_claims {
+            self.expect_kw("claims")?;
+        }
+        o.excluded.push(ExcludedUse { exclusion, covers, spares, narrowed, within_claims, pos });
         Ok(())
     }
 

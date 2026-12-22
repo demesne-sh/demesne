@@ -6,6 +6,7 @@ use demesne_model::SpecExt;
 use demesne_model::analysis::object_select_policy_perm;
 use demesne_runtime::quote_literal;
 use demesne_syntax::{ExcludedBy, ExcludedUse, Exclusion, Object, RoleStore, Term};
+use std::fmt::Write as _;
 
 type R<T> = Result<T, String>;
 
@@ -16,17 +17,41 @@ struct Judged<'a> {
 }
 
 impl Judged<'_> {
-    fn scope_cols(&self, sql: &Sql<'_>) -> Vec<(String, String)> {
-        self.exclusion
-            .scoped
-            .iter()
-            .map(|lvl| (sql.s.level_by_name(lvl).map_or_else(|| format!("{lvl}_id"), demesne_syntax::Level::scope_column), sql.s.scope_col(self.object, lvl)))
-            .collect()
+    fn scope_cols(&self, sql: &Sql<'_>) -> Vec<String> {
+        self.exclusion.scoped.iter().map(|lvl| sql.s.level_by_name(lvl).map_or_else(|| format!("{lvl}_id"), demesne_syntax::Level::scope_column)).collect()
+    }
+
+    fn row_scope(&self, sql: &Sql<'_>) -> Vec<String> {
+        if self.used.within_claims {
+            return Vec::new();
+        }
+        self.exclusion.scoped.iter().map(|lvl| sql.s.scope_col(self.object, lvl)).collect()
+    }
+
+    fn scope_values(&self, sql: &Sql<'_>, row: &impl Fn(&str) -> String) -> Vec<String> {
+        if self.used.within_claims {
+            return self.exclusion.scoped.iter().map(|lvl| sql.session_claim(&sql.s.claim_key_for_level(lvl))).collect();
+        }
+        self.row_scope(sql).iter().map(|col| row(col)).collect()
+    }
+
+    fn scope_unknown(&self, sql: &Sql<'_>, row: &impl Fn(&str) -> String) -> Vec<String> {
+        let of = |value: &String| if self.used.within_claims { format!("coalesce({value}::text, '') = ''") } else { format!("{value} IS NULL") };
+        self.scope_values(sql, row).iter().map(of).collect()
+    }
+
+    fn or_unknown(&self, sql: &Sql<'_>, row: &impl Fn(&str) -> String, covered: String) -> String {
+        let mut any = self.scope_unknown(sql, row);
+        if any.is_empty() {
+            return covered;
+        }
+        any.push(covered);
+        format!("({})", any.join(" OR "))
     }
 
     fn row_cols(&self, sql: &Sql<'_>) -> Vec<String> {
         let mut cols: Vec<String> = Vec::new();
-        let scope = self.scope_cols(sql).into_iter().map(|(_, col)| col);
+        let scope = self.row_scope(sql).into_iter();
         let covered = self.used.covers.iter().map(|c| c.col.clone());
         for col in scope.chain(covered).chain(self.used.spares.clone()).chain(self.used.narrowed.clone()) {
             if !cols.contains(&col) {
@@ -38,7 +63,11 @@ impl Judged<'_> {
 
     fn covers_as(&self, other: &Judged<'_>) -> bool {
         let (ours, theirs) = (self.used, other.used);
-        self.object.scoped == other.object.scoped && ours.covers == theirs.covers && ours.spares == theirs.spares && ours.narrowed == theirs.narrowed
+        self.object.scoped == other.object.scoped
+            && ours.covers == theirs.covers
+            && ours.spares == theirs.spares
+            && ours.narrowed == theirs.narrowed
+            && ours.within_claims == theirs.within_claims
     }
 
     fn function(&self, sql: &Sql<'_>) -> String {
@@ -51,7 +80,8 @@ impl Judged<'_> {
 
     fn covering(&self, sql: &Sql<'_>, access: &str, row: &impl Fn(&str) -> String) -> String {
         let x = self.exclusion;
-        let mut conds: Vec<String> = self.scope_cols(sql).iter().map(|(theirs, ours)| format!("x.{theirs} = {}", row(ours))).collect();
+        let mut conds: Vec<String> =
+            self.scope_cols(sql).iter().zip(self.scope_values(sql, row)).map(|(theirs, ours)| format!("x.{theirs} = {ours}")).collect();
         if let Some(until) = &x.until {
             conds.push(format!("(x.{until} IS NULL OR x.{until} > now())"));
         }
@@ -132,7 +162,7 @@ impl Judged<'_> {
         let mut conds = crate::definers::assignment_in_force(rs, "ra", "r");
         conds.push(format!("ra.{} = {person}", of(&rs.subject_col)));
         conds.push(format!("ra.{} = x.{id}", of(&rs.role_col)));
-        let ours: Vec<String> = self.scope_cols(sql).into_iter().map(|(theirs, _)| theirs).collect();
+        let ours = self.scope_cols(sql);
         conds.extend(
             rs.scope_cols.iter().map(|col| if ours.contains(col) { format!("(ra.{col} IS NULL OR ra.{col} = x.{col})") } else { format!("ra.{col} IS NULL") }),
         );
@@ -161,9 +191,13 @@ impl Judged<'_> {
             };
             people.extend(by.map(|by| format!("({of} AND {by})")));
         }
+        format!("({} AND ({}))", self.a_person(sql, spared), people.join(" OR "))
+    }
+
+    fn a_person(&self, sql: &Sql<'_>, spared: Option<&str>) -> String {
         let kinds: Vec<String> = self.person_kinds(sql).iter().map(|k| quote_literal(k)).collect();
-        let not_spared = spared.map(|col| format!(" AND {col} IS DISTINCT FROM {person}")).unwrap_or_default();
-        format!("(a.principal_kind IN ({}){not_spared} AND ({}))", kinds.join(", "), people.join(" OR "))
+        let not_spared = spared.map(|col| format!(" AND {col} IS DISTINCT FROM a.principal_id")).unwrap_or_default();
+        format!("a.principal_kind IN ({}){not_spared}", kinds.join(", "))
     }
 
     fn person_kinds(&self, sql: &Sql<'_>) -> Vec<String> {
@@ -200,16 +234,21 @@ impl Sql<'_> {
         let schema = self.s.definer_schema();
         let args: Vec<String> = std::iter::once(quote_literal(access)).chain(judged.row_cols(self)).collect();
         if t.excluded_for_anyone() {
-            return Ok(format!("((SELECT {schema}.{name}_stands()) AND {schema}.{}_anyone({}))", judged.function(self), args.join(", ")));
+            let stands = judged.or_unknown(self, &str::to_string, format!("(SELECT {schema}.{name}_stands())"));
+            return Ok(format!("({stands} AND {schema}.{}_anyone({}))", judged.function(self), args.join(", ")));
         }
         let mut binds = vec![format!("(SELECT {schema}.{name}_any())")];
-        binds.extend(
-            judged
-                .exclusion
-                .scoped
-                .iter()
-                .map(|lvl| format!("{} IS DISTINCT FROM {}", self.s.scope_col(obj, lvl), self.id_claim(&self.s.claim_key_for_level(lvl)))),
-        );
+        if judged.used.within_claims {
+            binds.extend(judged.scope_unknown(self, &str::to_string));
+        } else {
+            binds.extend(
+                judged
+                    .exclusion
+                    .scoped
+                    .iter()
+                    .map(|lvl| format!("({} = {}) IS NOT TRUE", self.s.scope_col(obj, lvl), self.id_claim(&self.s.claim_key_for_level(lvl)))),
+            );
+        }
         Ok(format!("(({}) AND {schema}.{}({}))", binds.join(" OR "), judged.function(self), args.join(", ")))
     }
 
@@ -266,10 +305,17 @@ impl Sql<'_> {
             name: judged.function(self),
             params: std::iter::once(Param::typed("p_access", "text")).chain(judged.row_cols(self).iter().map(|col| Param::id(row(col)))).collect(),
             body: format!(
-                "{person} IS NOT NULL{spared} AND EXISTS (SELECT 1 FROM {} x WHERE {} AND {})",
-                judged.exclusion.table,
-                judged.covering(self, &judged.accesses(), &row),
-                judged.names_the_caller(self, person)
+                "{person} IS NOT NULL{spared} AND {}",
+                judged.or_unknown(
+                    self,
+                    &row,
+                    format!(
+                        "EXISTS (SELECT 1 FROM {} x WHERE {} AND {})",
+                        judged.exclusion.table,
+                        judged.covering(self, &judged.accesses(), &row),
+                        judged.names_the_caller(self, person)
+                    )
+                )
             ),
             ..Default::default()
         }
@@ -280,7 +326,11 @@ impl Sql<'_> {
         GenFn {
             name: format!("{}_anyone", judged.function(self)),
             params: std::iter::once(Param::typed("p_access", "text")).chain(judged.row_cols(self).iter().map(|col| Param::id(row(col)))).collect(),
-            body: format!("EXISTS (SELECT 1 FROM {} x WHERE {})", judged.exclusion.table, judged.covering(self, &judged.accesses(), &row)),
+            body: judged.or_unknown(
+                self,
+                &row,
+                format!("EXISTS (SELECT 1 FROM {} x WHERE {})", judged.exclusion.table, judged.covering(self, &judged.accesses(), &row)),
+            ),
             ..Default::default()
         }
     }
@@ -312,6 +362,18 @@ impl Sql<'_> {
                 obj.pk(),
                 judged.names_the_listed(self, spared.as_deref())
             );
+            let unknown = judged.scope_unknown(self, &row);
+            if !unknown.is_empty() {
+                write!(
+                    out,
+                    "\n    AND NOT EXISTS (SELECT 1 FROM {} r WHERE r.{} = p_id AND ({}) AND {})",
+                    obj.table,
+                    obj.pk(),
+                    unknown.join(" OR "),
+                    judged.a_person(self, spared.as_deref())
+                )
+                .expect("fmt::Write for String never fails");
+            }
         }
         out
     }

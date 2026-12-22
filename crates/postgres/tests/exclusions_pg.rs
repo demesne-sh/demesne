@@ -67,6 +67,20 @@ object doc_mover {
   relation movable: staff via object doc_moved->moved on id
   projection moves(id text) = movable
 }
+object person {
+  table people
+  scoped estate wildcard
+  excluded by barred covers "owner" id spares id
+  projection people_open(id text) = @claim("act", "find") and not @excluded(barred, read)
+  projection people_open_to_all(id text) = @claim("act", "find") and not @excluded(barred, read, anyone)
+}
+object person_met {
+  table people
+  scoped estate wildcard
+  excluded by barred covers "owner" id spares id within claims
+  projection people_met(id text) = @claim("act", "find") and not @excluded(barred, read)
+  projection people_met_by_all(id text) = @claim("act", "find") and not @excluded(barred, read, anyone)
+}
 object remark {
   table remarks
   scoped estate
@@ -120,6 +134,7 @@ fn install(db: &mut Client) {
          CREATE TABLE spaces (id text PRIMARY KEY, parent_id text);
          CREATE TABLE paths (anc text, des text, PRIMARY KEY (anc, des));
          CREATE TABLE docs (id text PRIMARY KEY, estate_id text, space_id text, owner_id text, topic_id text, body text);
+         CREATE TABLE people (id text PRIMARY KEY, estate_id text);
          CREATE TABLE remarks (id text PRIMARY KEY, estate_id text, doc_id text);
          CREATE TABLE doc_grants (doc_id text, principal_kind text, principal_id text, access text);
          CREATE TABLE roles (id text PRIMARY KEY, key text, permissions text[]);
@@ -138,6 +153,7 @@ fn install(db: &mut Client) {
          INSERT INTO spaces VALUES ('s1', NULL), ('s2', 's1'), ('s3', NULL);
          INSERT INTO paths VALUES ('s1','s1'), ('s1','s2'), ('s2','s2'), ('s3','s3') ON CONFLICT DO NOTHING;
          INSERT INTO docs VALUES ('d1', 'e1', 's2', 'bob', 'p1', 'first'), ('open', 'e1', NULL, 'bob', NULL, 'first');
+         INSERT INTO people VALUES ('ann', NULL), ('bob', NULL), ('cat', 'e1'), ('dan', NULL);
          INSERT INTO remarks VALUES ('r1', 'e1', 'd1');
          INSERT INTO doc_grants VALUES ('d1', 'staff', 'ann', 'write'), ('d1', 'staff', 'cat', 'read'), ('d1', 'team', 't1', 'read'), ('open', 'anyone', NULL, 'read');
          INSERT INTO roles VALUES ('t1', 'one', '{{}}'), ('t2', 'two', '{{}}');
@@ -380,4 +396,53 @@ fn a_second_object_is_judged_by_its_own_covers_and_one_alternative_may_say_why_i
     assert_eq!(moves(&mut db, &[bar(THE_DOC, NAMED)], "look"), ["d1", "open"], "one under the first object's cover is not the second's");
     assert_eq!(moves(&mut db, &sheet(), "merge"), ["d1", "open"], "the alternative that says why passes it");
     assert!(reads(&mut db, &sheet(), ANN, "d1"), "the first object does not take the second's cover");
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_row_at_no_level_is_excluded_unless_the_requests_own_levels_are_asked() {
+    let mut db = connect();
+    db.batch_execute(&format!("SET search_path = {ROWS}")).expect("the search path");
+    let finding = |estate: &str| format!(r#"{{"sub":"ann","act":"find","teams_held":["t1"],"crews_held":[]{estate}}}"#);
+    let here = finding(r#","estate_id":"e1""#);
+    let ids = |db: &mut Client, bars: &[Bar], claims: &str, from: &str| -> Vec<String> {
+        under(db, bars, claims, |tx| {
+            tx.query(&format!("SELECT id FROM {AUTH}.{from}() ORDER BY id"), &[]).unwrap_or_else(|e| panic!("{from}: {e:?}")).iter().map(|r| r.get(0)).collect()
+        })
+    };
+    let none = [] as [&str; 0];
+    let by_bob = |who| bar(("owner", "bob"), who);
+    let elsewhere = || by_bob(NAMED).with("'e2', NULL, NULL, true, true");
+
+    assert_eq!(ids(&mut db, &[], &here, "people_open"), ["ann", "cat"], "by the row, one at no estate is excluded, and the caller is spared");
+    assert_eq!(ids(&mut db, &[elsewhere()], &here, "people_open_to_all"), ["cat"], "for everybody too");
+    assert_eq!(ids(&mut db, &[], r#"{"estate_id":"e1","act":"find"}"#, "people_open"), ["ann", "bob", "cat", "dan"], "a request for nobody is not judged");
+
+    assert_eq!(ids(&mut db, &[], &here, "people_met"), ["ann", "bob", "cat", "dan"], "by the claims, with no exclusion");
+    for who in [NAMED, ("team", "t1"), ("guild", "s1")] {
+        assert_eq!(ids(&mut db, &[by_bob(who)], &here, "people_met"), ["ann", "cat", "dan"], "bob keeps ann out, as {who:?}");
+        assert_eq!(ids(&mut db, &[by_bob(who)], &here, "people_met_by_all"), ["ann", "cat", "dan"], "and is left out for everybody");
+    }
+    assert_eq!(ids(&mut db, &[elsewhere()], &here, "people_met"), ["ann", "bob", "cat", "dan"], "one of another estate does not count");
+    assert_eq!(ids(&mut db, &[by_bob(("staff", "cat"))], &here, "people_met"), ["ann", "bob", "cat", "dan"], "nor one naming somebody else");
+    for (what, estate) in [("empty", r#","estate_id":"""#), ("null", r#","estate_id":null"#), ("missing", "")] {
+        assert_eq!(ids(&mut db, &[], &finding(estate), "people_met"), ["ann"], "with the estate {what}, only the spared caller");
+        assert_eq!(ids(&mut db, &[], &finding(estate), "people_met_by_all"), none, "with the estate {what}, nobody");
+    }
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn the_listing_names_nobody_an_exclusion_would_judge_on_a_row_at_no_level() {
+    let mut db = connect();
+    db.batch_execute(&format!("SET search_path = {ROWS}")).expect("the search path");
+    let listed = |db: &mut Client| {
+        let mut tx = db.transaction().expect("a transaction");
+        let sql = format!("SELECT DISTINCT principal_kind, principal_id FROM {AUTH}.docs_accessors('d1') ORDER BY 1, 2");
+        tx.batch_execute("UPDATE docs SET estate_id = NULL WHERE id = 'd1'").expect("the row leaves its estate");
+        let found: Vec<(String, Option<String>)> = tx.query(&sql, &[]).expect("the listing").iter().map(|r| (r.get(0), r.get(1))).collect();
+        tx.rollback().expect("rollback");
+        found
+    };
+    assert_eq!(listed(&mut db), pairs(&[("staff", "bob"), ("team", "t1")]), "the spared owner and a team, and no other person");
 }

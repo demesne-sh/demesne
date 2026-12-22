@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Exclusions on rows at no level
+
+A row whose own column for a level of the exclusion is null matched no
+exclusion, so it was shown. It now counts as excluded, for each person the
+exclusion judges and in the accessor listing. `demesne check` warns of each
+object whose column may be null.
+
+`excluded by <name> covers … within claims` asks the exclusions of the request's
+own levels in place of the row's, for a table whose rows may belong to none. A
+request with an empty or missing claim for a level is shown nothing.
+
+`demesne_syntax::ExcludedUse` gains `within_claims`, and
+`demesne_model::exclusions_over_nullable_scopes` is new.
+
 ## v15.0.0
 
 ### A projection that takes a value
