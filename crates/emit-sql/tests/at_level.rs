@@ -423,7 +423,12 @@ fn an_arm_at_a_level_above_the_innermost_drops_that_level_and_those_beneath_it()
     }
     assert_eq!(arm.matches("estate_id = ").count(), 1, "the arm keeps the estate's: {arm}");
     assert_eq!(arm.matches("site_id = ").count() + arm.matches("space_id = ").count(), 0, "and neither of the two it binds itself: {arm}");
-    assert!(arm.contains("site_can_view(site_id)") && arm.contains("space_can_view(space_id)"), "{arm}");
+    for borrowed in [
+        "public.sites AS demesne_borrowed WHERE demesne_borrowed.id = notes.site_id",
+        "public.spaces AS demesne_borrowed WHERE demesne_borrowed.id = notes.space_id",
+    ] {
+        assert!(arm.contains(borrowed), "{borrowed}: {arm}");
+    }
 }
 
 #[test]
