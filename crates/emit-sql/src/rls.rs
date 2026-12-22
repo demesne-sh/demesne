@@ -13,8 +13,8 @@ use demesne_model::conditional::{ELEMENT, SLOT, declared_columns, mode_row_sql, 
 use demesne_model::topology;
 use demesne_runtime::quote_literal;
 use demesne_syntax::{
-    Admit, ArgSrc, Counted, DeclaredSource, Grant, Guard, GuardOp, Level, Membership, Object, Perm, PermNode, Quantifier, Relation, Repr, Require, Subject,
-    Term, ViaClosure, ViaColumn, ViaComposition, ViaEdge, ViaGrant, ViaGroup, ViaObject,
+    Admit, ArgSrc, Counted, DeclaredSource, Grant, Guard, GuardOp, Level, MarkerLend, Membership, Object, Perm, PermNode, Quantifier, Relation, Repr, Require,
+    Subject, Term, ViaClosure, ViaColumn, ViaComposition, ViaEdge, ViaGrant, ViaGroup, ViaObject,
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
@@ -497,12 +497,14 @@ impl Sql<'_> {
                 quote(&pm.verb)
             ));
         }
-        let mut pred = branches.join(" OR ");
-        if let Some(sc) = &pm.self_check {
-            let guard = format!("({sc} IS NULL OR {sc} = {})", self.id_claim(self.s.admin_identify()));
-            pred = format!("{guard} AND ({pred})");
+        Ok(self.self_checked(pm, branches.join(" OR ")))
+    }
+
+    fn self_checked(&self, pm: &Perm, pred: String) -> String {
+        match &pm.self_check {
+            None => pred,
+            Some(sc) => format!("({sc} IS NULL OR {sc} = {}) AND ({pred})", self.id_claim(self.s.admin_identify())),
         }
-        Ok(pred)
     }
 
     pub(crate) fn structural_branches(&self, obj: &Object, virt: &Virtual, op: &str) -> Vec<String> {
@@ -1931,41 +1933,47 @@ impl Sql<'_> {
         if marked.is_empty() {
             return Ok(own);
         }
-        let marked = match obj.markers_lent_to(pm.maps()) {
-            None => marked,
-            Some(verb) => format!("(({marked}) OR ({}))", self.lent_the_markers(obj, verb, pm.maps(), cust)?),
-        };
+        let lent = obj.marker_lends_for(pm.maps()).map(|lend| self.lent_the_markers(obj, lend, pm.maps(), cust)).collect::<R<Vec<_>>>()?;
+        let marked = if lent.is_empty() { marked } else { format!("(({marked}) OR ({}))", lent.join(") OR (")) };
         if own.is_empty() {
             return Ok(marked);
         }
         Ok(format!("({own}) AND {marked}"))
     }
 
-    fn lent_the_markers(&self, obj: &Object, verb: &str, op: &str, cust: Option<&Subject>) -> R<String> {
-        let Some(pm) = obj.perms.iter().find(|pm| pm.verb == verb) else {
-            return Err(format!("object {} lends its markers for {op} to unknown permission {}", quote(&obj.name), quote(verb)));
+    fn lent_the_markers(&self, obj: &Object, lend: &MarkerLend, op: &str, cust: Option<&Subject>) -> R<String> {
+        let Some(own) = obj.perms.iter().find(|pm| pm.verb == lend.verb) else {
+            return Err(format!("object {} lends its markers for {op} to unknown permission {}", quote(&obj.name), quote(&lend.verb)));
         };
-        let mut lent = pm.clone();
-        lent.maps = Some(op.to_string());
+        let mut pm = own.clone();
+        pm.maps = Some(op.to_string());
         let virt = self.virtual_levels()?;
-        let mut pred = self.rls_predicate(obj, &lent, cust, &virt)?;
-        if !self.structural_branches(obj, &virt, op).is_empty() {
-            if let Some(t) = lent.tree.leaves().into_iter().find(|t| !t.grant_ref().is_empty() || matches!(t.builtin(), "self" | "public")) {
-                return Err(format!(
-                    "object {} lends its markers to {}, whose term {} admits a row by itself; a subject reaches the object without its terms, so lend to a permission that uses none",
-                    quote(&obj.name),
-                    quote(verb),
-                    quote(&t.display())
-                ));
-            }
-            let terms = self.node_frags(obj, &lent, &lent.tree, &rels_of(obj), cust.map_or("", demesne_syntax::Subject::identifies))?;
+        let reached_from_above = !self.structural_branches(obj, &virt, op).is_empty();
+        if (reached_from_above || lend.at.is_some())
+            && let Some(t) = pm.tree.leaves().into_iter().find(|t| !t.grant_ref().is_empty() || matches!(t.builtin(), "self" | "public"))
+        {
+            return Err(format!(
+                "object {} lends its markers to {}, whose term {} admits a row by itself; a subject reaches the object without its terms, so lend to a permission that uses none",
+                quote(&obj.name),
+                quote(&lend.verb),
+                quote(&t.display())
+            ));
+        }
+        let mut pred = if lend.at.is_some() {
+            let arm = Admit { ops: vec![op.to_string()], tree: pm.tree.clone(), at: lend.at.clone(), pos: lend.pos };
+            self.self_checked(&pm, self.admit_arm_predicate(obj, &arm, op, cust, &virt)?)
+        } else {
+            self.rls_predicate(obj, &pm, cust, &virt)?
+        };
+        if reached_from_above && lend.at.is_none() {
+            let terms = self.node_frags(obj, &pm, &pm.tree, &rels_of(obj), cust.map_or("", demesne_syntax::Subject::identifies))?;
             if !terms.is_empty() {
                 pred = format!("({pred}) AND ({})", terms.join(" OR "));
             }
         }
-        match obj.require_for(verb) {
+        match obj.require_for(&lend.verb) {
             None => Ok(pred),
-            Some(rq) => Ok(format!("({pred}) AND ({})", self.require_predicate(obj, &lent, rq, cust)?)),
+            Some(rq) => Ok(format!("({pred}) AND ({})", self.require_predicate(obj, &pm, rq, cust)?)),
         }
     }
 

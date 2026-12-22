@@ -1,7 +1,7 @@
 use crate::SpecExt;
 use crate::analysis::{
     GRANT_TO_ROLE_OR_ANYONE, ORDERED_TABLE_OPS, Rels, contains, go_type_name, grant_relation, grant_selector, is_perm_key_lit, mapped_perm, object_grant_edge,
-    object_uses_store_manage, op_to_cmd,
+    object_uses_store_manage, op_to_cmd, rels_of,
 };
 use crate::closure;
 use crate::conditional::{declared_columns, is_row_leaf};
@@ -11,9 +11,9 @@ use crate::topology;
 use crate::vocab::to_runtime;
 use demesne_gocompat::{fmt_slice, quote};
 use demesne_syntax::{
-    Admit, ArgSrc, DeclaredSource, ExcludedBy, Exclusion, Finding, Grant, GrantUse, Level, Marker, MarkerClosure, Matching, Object, Perm, PermNode,
-    PermissionExport, PointCheck, ProbeAnswer, Projection, Quantifier, Relation, Repr, Require, Spec, Subject, Term, TrackOwner, ViaClosure, ViaComposition,
-    ViaGrant, ViaMemberIn, ViaObject, Vocabulary,
+    ArgSrc, DeclaredSource, ExcludedBy, Exclusion, Finding, Grant, GrantUse, Level, Marker, MarkerClosure, Matching, Object, Perm, PermNode, PermissionExport,
+    PointCheck, ProbeAnswer, Projection, Quantifier, Relation, Repr, Require, Spec, Subject, Term, TrackOwner, ViaClosure, ViaComposition, ViaGrant,
+    ViaMemberIn, ViaObject, Vocabulary,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -1749,14 +1749,18 @@ fn validate_admits(s: &Spec, o: &Object, rels: &Rels) -> Vec<Finding> {
         errs.extend(check_perm_polarity(o, &pm));
         errs.extend(check_perm_terms(s, o, &pm, rels));
         if let Some(level) = &a.at {
-            errs.extend(check_admit_level(s, o, a, level, rels));
+            let what = format!("admit {}", a.ops.join(", "));
+            errs.extend(
+                check_dropped_level(s, o, &a.tree, level, rels)
+                    .map(|why| Finding::at(a.pos.line, format!("object {} {what} at {}: {why}", quote(&o.name), quote(level)))),
+            );
         }
     }
     errs
 }
 
-fn check_admit_level(s: &Spec, o: &Object, a: &Admit, level: &str, rels: &Rels) -> Option<Finding> {
-    let refuse = |what: String| Some(Finding::at(a.pos.line, format!("object {} admit {} at {}: {what}", quote(&o.name), a.ops.join(", "), quote(level))));
+fn check_dropped_level(s: &Spec, o: &Object, tree: &PermNode, level: &str, rels: &Rels) -> Option<String> {
+    let refuse = |why: String| Some(why);
     if o.scoped.last().map(String::as_str) != Some(level) {
         return refuse(format!("an arm may name only the innermost level of the object's scope {}, whose containment it drops", fmt_slice(&o.scoped)));
     }
@@ -1774,11 +1778,11 @@ fn check_admit_level(s: &Spec, o: &Object, a: &Admit, level: &str, rels: &Rels) 
         Some(Repr::Object(vo)) if t.walk_verb().is_empty() && vo.object == entity.name && vo.col == col && !vo.pinned => Some(vo),
         _ => None,
     };
-    if let Some(branch) = unbound_branch(&a.tree, &|t: &Term| binding(t).is_some()) {
+    if let Some(branch) = unbound_branch(tree, &|t: &Term| binding(t).is_some()) {
         return refuse(format!("the branch `{branch}` binds no {level}: each branch must borrow, unpinned, from {} on {col}", quote(&entity.name)));
     }
     let bound = bound_level(s, entity, level);
-    a.tree.leaves().into_iter().filter_map(|t| binding(t).map(|vo| (t, vo))).find_map(|(t, vo)| {
+    tree.leaves().into_iter().filter_map(|t| binding(t).map(|vo| (t, vo))).find_map(|(t, vo)| {
         borrowed_nameless(s, vo, 0, bound.as_ref()).and_then(|branch| {
             let claim = bound.as_ref().map_or_else(|| format!("{level}_id"), |b| b.claim.clone());
             refuse(format!(
@@ -2989,11 +2993,14 @@ fn excluded_faults(s: &Spec, o: &Object, n: &PermNode, negated: bool, projected:
 fn validate_marker_lends(s: &Spec) -> Vec<Finding> {
     let mut errs = Vec::new();
     for o in &s.objects {
-        let mut lent: HashSet<&str> = HashSet::new();
+        let mut lent: HashSet<(&str, bool)> = HashSet::new();
         for l in &o.marker_lends {
             let at = |msg: String| Finding::at(l.pos.line, format!("object {}: lending markers to {} {msg}", quote(&o.name), quote(&l.verb)));
             errs.extend(lent_permission_fault(o, &l.verb).map(at));
-            errs.extend(l.ops.iter().filter_map(|op| lent_op_fault(s, o, op, !lent.insert(op))).map(at));
+            errs.extend(l.ops.iter().filter_map(|op| lent_op_fault(s, o, op, !lent.insert((op.as_str(), l.at.is_some())))).map(at));
+            if let (Some(level), Some(pm)) = (&l.at, o.perms.iter().find(|pm| pm.verb == l.verb)) {
+                errs.extend(check_dropped_level(s, o, &pm.tree, level, &rels_of(o)).map(|why| at(format!("at {}: {why}", quote(level)))));
+            }
         }
     }
     errs

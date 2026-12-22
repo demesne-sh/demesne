@@ -28,6 +28,16 @@ condition whose claim already sends one may now be decided. See
 where `past_self` is a `transient set`, holds when any value the claim lists has the
 edge. It was refused at validation. See `docs/transient-subjects.md`.
 
+### Markers may be lent to a permission that binds its own level
+
+`lend markers for <operations> to <permission> at <level>` drops the level's
+containment from what is lent, as `admit <operations> at <level>` does, so a caller
+who stands above the level can pass its markers through an arm written there. An
+operation may be lent once plainly and once at the level. See `docs/markers.md`.
+
+`demesne_syntax::MarkerLend` gains `at` and is now `#[non_exhaustive]`.
+`Object::markers_lent_to` is replaced by `Object::marker_lends_for`.
+
 ## v15.0.0
 
 ### A projection that takes a value

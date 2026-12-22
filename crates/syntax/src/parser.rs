@@ -2128,7 +2128,8 @@ impl Parser {
         let ops = self.ident_list()?;
         self.expect_kw("to")?;
         let verb = self.ident()?;
-        o.marker_lends.push(MarkerLend { ops, verb, pos });
+        let at = if self.accept_kw("at") { Some(self.ident()?) } else { None };
+        o.marker_lends.push(MarkerLend { ops, verb, at, pos });
         Ok(())
     }
 

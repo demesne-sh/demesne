@@ -96,6 +96,32 @@ fn a_subject_that_reaches_the_object_from_the_top_still_meets_the_lent_permissio
     assert!(err.contains("admits a row by itself"), "{err}");
 }
 
+const KEPT: &str = "  relation keeper: member via keeper_id\n  permission keeps = keeper @rls predicate";
+const BOUND: &str = "  relation space_writer: member via object space->keeps on space_id";
+const WRITING: &str = "  permission writing = space_writer and @claim(\"act\", \"close\") @rls predicate";
+
+#[test]
+fn markers_lent_at_a_level_drop_that_levels_containment_and_no_other() {
+    let insert = |lends: &str| {
+        let kept = if lends.contains(BOUND) { KEPT } else { "" };
+        named(&policies(&spec(&format!("{MADE_BY}\n{kept}"), lends)), "notes_insert_require").check.clone()
+    };
+    let src = spec(MADE_BY, "");
+    let marked = format!("(space_id IS NULL OR auth.spaces_made_by_marker_admits(space_id, {}))", claim(&src, "job_id"));
+    let writing = format!("{BOUND}\n{WRITING}\n  lend markers for insert to writing at space");
+    let closing = format!("{CLOSING}\n  lend markers for insert, update to closing");
+    let at_space = insert(&writing);
+    let lent = at_space.strip_prefix(&format!("(({marked}) OR (")).unwrap_or_else(|| panic!("the markers or the permission: {at_space}"));
+    assert!(lent.starts_with(&format!("estate_id = {} AND (", claim(&src, "estate_id"))), "the estate still holds the row: {lent}");
+    assert!(!lent.contains(&claim(&src, "space_id")), "the caller's own space does not: {lent}");
+    assert!(lent.contains("space_can_keeps(space_id)") && lent.contains(&claim(&src, "act")), "{lent}");
+
+    let plain = insert(&closing);
+    let both = insert(&format!("{writing}\n{closing}"));
+    let lent_plainly = plain.strip_prefix(&format!("(({marked}) OR ")).and_then(|rest| rest.strip_suffix(')')).expect("the plain lending");
+    assert_eq!(both, format!("{} OR {lent_plainly})", at_space.strip_suffix(')').expect("a bracket")), "either lending passes the markers");
+}
+
 #[test]
 fn lending_markers_is_refused_where_it_could_lend_nothing() {
     let cases = [
@@ -104,9 +130,22 @@ fn lending_markers_is_refused_where_it_could_lend_nothing() {
         ("an unknown operation", format!("{CLOSING}\n  lend markers for truncate to closing"), "is for \"truncate\", which is no table operation"),
         ("an operation twice", format!("{CLOSING}\n  lend markers for insert, insert to closing"), "is for \"insert\", whose markers the object already lends"),
         ("an operation no marker confines", format!("{CLOSING}\n  lend markers for select to closing"), "is for \"select\", which no marker confines"),
+        ("an operation twice at the level", format!("{BOUND}\n{WRITING}\n  lend markers for insert, insert to writing at space"), "whose markers the object already lends"),
+        ("a level that is not the innermost", format!("{BOUND}\n{WRITING}\n  lend markers for insert to writing at estate"), "may name only the innermost level"),
+        ("a level no term binds", format!("{CLOSING}\n  lend markers for insert to closing at space"), "binds no space"),
+        (
+            "a level one branch leaves open",
+            format!("{BOUND}\n  permission writing = space_writer + @claim(\"act\", \"close\") @rls predicate\n  lend markers for insert to writing at space"),
+            "binds no space",
+        ),
+        (
+            "a level bound by a borrow that names nobody",
+            "  relation any_space: member via object space->edit on space_id\n  permission writing = any_space @rls predicate\n  lend markers for insert to writing at space".to_string(),
+            "names nobody",
+        ),
     ];
     for (what, note, want) in cases {
-        let err = compiled(&spec(MADE_BY, &note)).map(|(p, _)| p.len()).expect_err(what);
+        let err = compiled(&spec(&format!("{MADE_BY}\n{KEPT}"), &note)).map(|(p, _)| p.len()).expect_err(what);
         assert!(err.contains(want), "{what}: {err}");
     }
 }

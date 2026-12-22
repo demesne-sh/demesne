@@ -620,10 +620,9 @@ impl Object {
         self.pk_cols.is_empty()
     }
 
-    /// Returns the permission the containers' markers are lent to for `op`, if any.
-    #[must_use]
-    pub fn markers_lent_to(&self, op: &str) -> Option<&str> {
-        self.marker_lends.iter().find(|l| l.ops.iter().any(|o| o == op)).map(|l| l.verb.as_str())
+    /// Returns each lending of the containers' markers for `op`, in the order written: at most one plain and one at a level.
+    pub fn marker_lends_for(&self, op: &str) -> impl Iterator<Item = &MarkerLend> {
+        self.marker_lends.iter().filter(move |l| l.ops.iter().any(|o| o == op))
     }
 
     #[must_use]
@@ -1873,13 +1872,17 @@ impl MarkerClosure {
     }
 }
 
-/// `lend markers for <operations> to <permission>`: a row passes its containers' markers for the operations where a predicate-only permission holds.
+/// `lend markers for <operations> to <permission> [at <level>]`: a row passes its containers' markers for the operations where a predicate-only
+/// permission holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct MarkerLend {
     /// The operations the markers are lent for.
     pub ops: Vec<String>,
     /// The object's own predicate-only permission that passes the markers.
     pub verb: String,
+    /// `at <level>`: the level the permission's own terms bind, whose containment it drops here.
+    pub at: Option<String>,
     pub pos: Pos,
 }
 
