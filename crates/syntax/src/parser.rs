@@ -1,11 +1,11 @@
 use crate::Error;
 use crate::ast::{
-    Admit, ArgSrc, Beneath, Builtin, Changelog, ClaimsAccessor, Closure, ClosureBase, CompPath, Counted, DeclaredScope, DeclaredSource, ExportParameter,
-    Extension, External, ExternalArg, FieldRule, FieldScopeEntry, FieldScopes, Gate, Grant, GrantAdmits, GrantAnyone, GrantRole, GrantScope, GrantUse, Guard,
-    GuardOp, Implication, Level, Marker, MarkerClosure, MarkerLend, Membership, Nearest, Object, Perm, PermNode, PermissionExport, PointCheck, Pos, Preset,
-    Probe, ProbeAnswer, ProcEntry, Procedures, Projection, Quantifier, Relation, RelationKind, Repr, Require, RoleForm, RoleStore, SessionRel, SomeScope, Spec,
-    Subject, Template, Term, TermKind, Topology, TrackOwner, UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant,
-    ViaGroup, ViaMemberIn, ViaObject, Vocabulary,
+    Admit, ArgSrc, Beneath, Builtin, Changelog, ClaimsAccessor, Closure, ClosureBase, CompPath, Counted, Covered, DeclaredScope, DeclaredSource, ExcludedBy,
+    ExcludedKind, ExcludedUse, Exclusion, ExportParameter, Extension, External, ExternalArg, FieldRule, FieldScopeEntry, FieldScopes, Gate, Grant, GrantAdmits,
+    GrantAnyone, GrantRole, GrantScope, GrantUse, Guard, GuardOp, Implication, Level, Marker, MarkerClosure, MarkerLend, Membership, Nearest, Object, Perm,
+    PermNode, PermissionExport, PointCheck, Pos, Preset, Probe, ProbeAnswer, ProcEntry, Procedures, Projection, Quantifier, Relation, RelationKind, Repr,
+    Require, RoleForm, RoleStore, SessionRel, SomeScope, Spec, Subject, Template, Term, TermKind, Topology, TrackOwner, UngovEntry, Ungoverned, ViaClosure,
+    ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant, ViaGroup, ViaMemberIn, ViaObject, Vocabulary,
 };
 use crate::lexer::{Tok, Token, is_plain_identifier, lex, lex_from};
 use demesne_gocompat::quote;
@@ -126,6 +126,7 @@ pub(crate) enum Kind {
     Identifiers,
     External,
     Closure,
+    Exclusion,
     Changelog,
     Extension,
 }
@@ -149,6 +150,7 @@ impl Kind {
             "identifiers" => Kind::Identifiers,
             "external" => Kind::External,
             "closure" => Kind::Closure,
+            "exclusion" => Kind::Exclusion,
             "changelog" => Kind::Changelog,
             "extension" => Kind::Extension,
             _ => return None,
@@ -173,6 +175,7 @@ impl Kind {
             Kind::Identifiers => "identifiers",
             Kind::External => "external",
             Kind::Closure => "closure",
+            Kind::Exclusion => "exclusion",
             Kind::Changelog => "changelog",
             Kind::Extension => "extension",
         }
@@ -195,6 +198,7 @@ impl Kind {
             Kind::Grant => s.grants.len(),
             Kind::External => s.externals.len(),
             Kind::Closure => s.closures.len(),
+            Kind::Exclusion => s.exclusions.len(),
             Kind::Extension => s.extensions.len(),
             Kind::Topology | Kind::Claims | Kind::Definers | Kind::Tables | Kind::Identifiers | Kind::Changelog => 0,
         }
@@ -344,6 +348,7 @@ impl Parser {
             }
             "external" => self.parse_external(s)?,
             "closure" => s.closures.push(self.parse_closure()?),
+            "exclusion" => s.exclusions.push(self.parse_exclusion()?),
             "extension" => {
                 self.advance();
                 let name = self.ident()?;
@@ -432,6 +437,91 @@ impl Parser {
                 return Ok(c);
             }
         }
+    }
+
+    fn parse_exclusion(&mut self) -> PResult<Exclusion> {
+        let pos = self.pos();
+        self.advance();
+        let name = self.ident()?;
+        self.expect(Tok::LBrace)?;
+        self.expect_kw("table")?;
+        let table = self.ident()?;
+        self.expect_kw("scoped")?;
+        let LevelChain { chain: scoped, wildcards, exact, .. } = self.parse_level_chain()?;
+        if !wildcards.is_empty() || !exact.is_empty() {
+            return Err(self.err(format!("exclusion {name} names a level `wildcard` or `exact`: an exclusion covers rows whose scope columns equal its own")));
+        }
+        self.expect_kw("covers")?;
+        let scope_cols = (self.ident()?, self.ident()?);
+        self.expect_kw("principal")?;
+        let principal_cols = (self.ident()?, self.ident()?);
+        let until = if self.accept_kw("until") { Some(self.ident()?) } else { None };
+        let narrowed = if self.accept_kw("narrowed") { Some(self.ident()?) } else { None };
+        self.expect_kw("access")?;
+        let mut access = vec![(self.ident()?, self.ident()?)];
+        while self.peek() == Tok::Comma {
+            self.advance();
+            access.push((self.ident()?, self.ident()?));
+        }
+        self.expect_kw("person")?;
+        let person = self.ident()?;
+        let mut kinds = Vec::new();
+        while self.accept_kw("kind") {
+            let kind = self.string()?;
+            kinds.push(ExcludedKind { kind, by: self.parse_excluded_by()? });
+        }
+        self.expect(Tok::RBrace)?;
+        Ok(Exclusion { name, table, scoped, scope_cols, principal_cols, until, narrowed, access, person, kinds, pos })
+    }
+
+    fn parse_excluded_by(&mut self) -> PResult<ExcludedBy> {
+        if self.accept_kw("named") {
+            return Ok(ExcludedBy::Named);
+        }
+        if self.accept_kw("held") {
+            let claim = self.ident()?;
+            let store = if self.accept_kw("by") { Some(self.ident()?) } else { None };
+            return Ok(ExcludedBy::Held { claim, store });
+        }
+        if !self.accept_kw("member") {
+            return Err(self.err("an exclusion's kind needs `named`, `held <claim>` or `member via <table>(<person>, <group>)`".to_string()));
+        }
+        self.expect_kw("via")?;
+        let (table, cols) = self.parse_table_cols()?;
+        let [person_col, group_col] =
+            <[String; 2]>::try_from(cols).map_err(|cols| self.err(format!("member via {table} needs 2 columns (person, group), got {}", cols.len())))?;
+        let filter = self.parse_where()?;
+        Ok(ExcludedBy::Member { table, person_col, group_col, filter, closure: self.parse_through_closure()? })
+    }
+
+    fn parse_through_closure(&mut self) -> PResult<Option<String>> {
+        if !self.accept_kw("through") {
+            return Ok(None);
+        }
+        self.expect_kw("closure")?;
+        Ok(Some(self.ident()?))
+    }
+
+    fn parse_excluded_use(&mut self, o: &mut Object) -> PResult<()> {
+        let pos = self.pos();
+        self.advance();
+        self.expect_kw("by")?;
+        let exclusion = self.ident()?;
+        self.expect_kw("covers")?;
+        let mut covers = Vec::new();
+        loop {
+            let kind = self.string()?;
+            let col = self.ident()?;
+            covers.push(Covered { kind, col, closure: self.parse_through_closure()? });
+            if self.peek() != Tok::Comma {
+                break;
+            }
+            self.advance();
+        }
+        let spares = if self.accept_kw("spares") { Some(self.ident()?) } else { None };
+        let narrowed = if self.accept_kw("narrowed") { Some(self.ident()?) } else { None };
+        o.excluded.push(ExcludedUse { exclusion, covers, spares, narrowed, pos });
+        Ok(())
     }
 
     fn set_closure_option(&self, table: &str, option: &str, set: bool) -> PResult<()> {
@@ -703,6 +793,8 @@ impl Parser {
             o.fields.push(f);
         } else if self.is_kw("marker") {
             self.parse_marker(o)?;
+        } else if self.is_kw("excluded") {
+            self.parse_excluded_use(o)?;
         } else if self.is_kw("lend") {
             self.parse_marker_lend(o)?;
         } else if self.is_kw("beneath") {
@@ -1548,6 +1640,14 @@ impl Parser {
                 Builtin::External { func, args }
             }
             "holds" => self.parse_term_holds()?,
+            "excluded" => {
+                self.expect(Tok::LParen)?;
+                let exclusion = self.ident()?;
+                self.expect(Tok::Comma)?;
+                let access = self.ident()?;
+                self.expect(Tok::RParen)?;
+                Builtin::Excluded { exclusion, access }
+            }
             "nearest" => {
                 self.expect(Tok::LParen)?;
                 let lookup = self.ident()?;

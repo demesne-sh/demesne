@@ -11,6 +11,7 @@ mod conditions;
 mod definers;
 mod dispatch;
 mod error;
+mod exclusion;
 mod explain;
 mod files;
 mod genfn;

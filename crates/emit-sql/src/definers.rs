@@ -359,6 +359,14 @@ fn role_in_force(rs: &RoleStore, alias: &str) -> Vec<String> {
     role_row_tests(&rs.active, alias)
 }
 
+pub(crate) fn assignment_in_force(rs: &RoleStore, assignment: &str, role: &str) -> Vec<String> {
+    let at = format!("{assignment}.");
+    let mut conds = kind_cond(rs, &at);
+    conds.extend(revoked_cond(rs, &at));
+    conds.extend(role_in_force(rs, role));
+    conds
+}
+
 impl Sql<'_> {
     fn role_form_value(&self, rs: &RoleStore, alias: &str, base: &str, of: impl Fn(&demesne_syntax::RoleForm) -> String) -> String {
         let Some(first) = rs.forms.first() else { return format!("{alias}.{base}") };
@@ -447,6 +455,7 @@ impl Sql<'_> {
         self.def_emit_keyed_edges(&mut defs);
         self.def_emit_declared(&mut defs);
         defs.add_each_once(self.conditions_definers());
+        defs.add_each_once(self.exclusion_definers()?);
         self.def_emit_cross_object(&mut defs, &virt)?;
         self.def_emit_composition(&mut defs, &virt)?;
         self.def_emit_evaluators(&mut defs, &virt)?;
@@ -1689,6 +1698,9 @@ impl Sql<'_> {
 
     fn accessor_definers(&self, obj: &Object, conditional: bool) -> Vec<GenFn> {
         let mut fns = self.pure_accessor_definers(obj);
+        for f in &mut fns {
+            f.body = self.without_the_excluded(obj, &f.body);
+        }
         if !conditional || fns.is_empty() {
             return fns;
         }

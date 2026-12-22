@@ -1,0 +1,310 @@
+use crate::Sql;
+use crate::genfn::{Execute, GenFn, Language, Param};
+use crate::rls::leaf;
+use demesne_gocompat::quote;
+use demesne_model::SpecExt;
+use demesne_model::analysis::object_select_policy_perm;
+use demesne_runtime::quote_literal;
+use demesne_syntax::{ExcludedBy, ExcludedUse, Exclusion, Object, RoleStore, Term};
+
+type R<T> = Result<T, String>;
+
+struct Judged<'a> {
+    object: &'a Object,
+    exclusion: &'a Exclusion,
+    used: &'a ExcludedUse,
+}
+
+impl Judged<'_> {
+    fn scope_cols(&self, sql: &Sql<'_>) -> Vec<(String, String)> {
+        self.exclusion
+            .scoped
+            .iter()
+            .map(|lvl| (sql.s.level_by_name(lvl).map_or_else(|| format!("{lvl}_id"), |l| l.scope_column()), sql.s.scope_col(self.object, lvl)))
+            .collect()
+    }
+
+    fn row_cols(&self, sql: &Sql<'_>) -> Vec<String> {
+        let mut cols: Vec<String> = Vec::new();
+        let scope = self.scope_cols(sql).into_iter().map(|(_, col)| col);
+        let covered = self.used.covers.iter().map(|c| c.col.clone());
+        for col in scope.chain(covered).chain(self.used.spares.clone()).chain(self.used.narrowed.clone()) {
+            if !cols.contains(&col) {
+                cols.push(col);
+            }
+        }
+        cols
+    }
+
+    fn function(&self) -> String {
+        format!("{}_{}", self.object.table, self.exclusion.name)
+    }
+
+    fn covering(&self, sql: &Sql<'_>, access: &str, row: &impl Fn(&str) -> String) -> String {
+        let x = self.exclusion;
+        let mut conds: Vec<String> = self.scope_cols(sql).iter().map(|(theirs, ours)| format!("x.{theirs} = {}", row(ours))).collect();
+        if let Some(until) = &x.until {
+            conds.push(format!("(x.{until} IS NULL OR x.{until} > now())"));
+        }
+        conds.push(access.to_string());
+        if let Some(narrowed) = &x.narrowed {
+            conds.push(match &self.used.narrowed {
+                Some(ours) => format!("(x.{narrowed} IS NULL OR x.{narrowed} = {})", row(ours)),
+                None => format!("x.{narrowed} IS NULL"),
+            });
+        }
+        let (kind, id) = &x.scope_cols;
+        let covers: Vec<String> = self
+            .used
+            .covers
+            .iter()
+            .map(|c| {
+                let at = row(&c.col);
+                let of = format!("x.{kind} = {}", quote_literal(&c.kind));
+                match c.closure.as_deref().and_then(|table| sql.s.closure_by_table(table)) {
+                    None => format!("({of} AND x.{id} = {at})"),
+                    Some(clo) => format!(
+                        "({of} AND (x.{id} = {at} OR EXISTS (SELECT 1 FROM {} c WHERE c.{} = {at} AND c.{} = x.{id})))",
+                        clo.table, clo.descendant_col, clo.ancestor_col
+                    ),
+                }
+            })
+            .collect();
+        conds.push(format!("({})", covers.join(" OR ")));
+        conds.join(" AND ")
+    }
+
+    fn accesses(&self) -> String {
+        let each: Vec<String> = self.exclusion.access.iter().map(|(name, col)| format!("(p_access = {} AND x.{col})", quote_literal(name))).collect();
+        format!("({})", each.join(" OR "))
+    }
+
+    fn membership(&self, sql: &Sql<'_>, by: &ExcludedBy, person: &str) -> Option<String> {
+        let ExcludedBy::Member { table, person_col, group_col, filter, closure } = by else { return None };
+        let id = &self.exclusion.principal_cols.1;
+        let mut conds = vec![format!("m.{person_col} = {person}")];
+        if let Some((col, val)) = filter {
+            conds.push(format!("m.{col} = {}", quote_literal(val)));
+        }
+        conds.push(match closure.as_deref().and_then(|table| sql.s.closure_by_table(table)) {
+            None => format!("m.{group_col} = x.{id}"),
+            Some(clo) => format!(
+                "(m.{group_col} = x.{id} OR EXISTS (SELECT 1 FROM {} c WHERE c.{} = m.{group_col} AND c.{} = x.{id}))",
+                clo.table, clo.descendant_col, clo.ancestor_col
+            ),
+        });
+        Some(format!("EXISTS (SELECT 1 FROM {table} m WHERE {})", conds.join(" AND ")))
+    }
+
+    fn names_the_caller(&self, sql: &Sql<'_>, person: &str) -> String {
+        let (kind, id) = &self.exclusion.principal_cols;
+        let arms: Vec<String> = self
+            .exclusion
+            .kinds
+            .iter()
+            .map(|k| {
+                let named = match &k.by {
+                    ExcludedBy::Named => format!("x.{id} = {person}"),
+                    ExcludedBy::Held { claim, .. } => {
+                        let held = sql.session_claim_object(claim);
+                        format!("(jsonb_typeof({held}) IS DISTINCT FROM 'array' OR {held} ? x.{id}::text)")
+                    }
+                    ExcludedBy::Member { .. } => self.membership(sql, &k.by, person).expect("a member kind has its table"),
+                };
+                format!("(x.{kind} = {} AND {named})", quote_literal(&k.kind))
+            })
+            .collect();
+        format!("({})", arms.join(" OR "))
+    }
+
+    fn holds_everywhere(&self, sql: &Sql<'_>, rs: &RoleStore, person: &str) -> String {
+        let id = &self.exclusion.principal_cols.1;
+        let of = |col: &Option<String>| col.clone().expect("a role store the exclusion names is checked to have its columns");
+        let mut conds = crate::definers::assignment_in_force(rs, "ra", "r");
+        conds.push(format!("ra.{} = {person}", of(&rs.subject_col)));
+        conds.push(format!("ra.{} = x.{id}", of(&rs.role_col)));
+        let ours: Vec<String> = self.scope_cols(sql).into_iter().map(|(theirs, _)| theirs).collect();
+        conds.extend(
+            rs.scope_cols.iter().map(|col| if ours.contains(col) { format!("(ra.{col} IS NULL OR ra.{col} = x.{col})") } else { format!("ra.{col} IS NULL") }),
+        );
+        format!(
+            "EXISTS (SELECT 1 FROM {} ra JOIN {} r ON r.{} = ra.{} WHERE {})",
+            of(&rs.assignments),
+            of(&rs.roles_table),
+            of(&rs.roles_id),
+            of(&rs.role_col),
+            conds.join(" AND ")
+        )
+    }
+
+    fn names_the_listed(&self, sql: &Sql<'_>, spared: Option<&str>) -> String {
+        let (kind, id) = &self.exclusion.principal_cols;
+        let person = "a.principal_id";
+        let mut people: Vec<String> = Vec::new();
+        let mut groups: Vec<String> = Vec::new();
+        for k in &self.exclusion.kinds {
+            let of = format!("x.{kind} = {}", quote_literal(&k.kind));
+            let by = match &k.by {
+                ExcludedBy::Named => Some(format!("x.{id} = {person}")),
+                ExcludedBy::Held { store, .. } => {
+                    store.as_deref().and_then(|name| sql.s.role_stores.iter().find(|rs| rs.name == name)).map(|rs| self.holds_everywhere(sql, rs, person))
+                }
+                ExcludedBy::Member { .. } => self.membership(sql, &k.by, person),
+            };
+            people.extend(by.map(|by| format!("({of} AND {by})")));
+            if !matches!(k.by, ExcludedBy::Named) {
+                groups.push(format!("(a.principal_kind = {0} AND {of} AND x.{id} = {person})", quote_literal(&k.kind)));
+            }
+        }
+        let kinds: Vec<String> = self.person_kinds(sql).iter().map(|k| quote_literal(k)).collect();
+        let not_spared = spared.map(|col| format!(" AND {col} IS DISTINCT FROM {person}")).unwrap_or_default();
+        groups.insert(0, format!("(a.principal_kind IN ({}){not_spared} AND ({}))", kinds.join(", "), people.join(" OR ")));
+        format!("({})", groups.join(" OR "))
+    }
+
+    fn person_kinds(&self, sql: &Sql<'_>) -> Vec<String> {
+        let claim = sql.s.subject_by_name(&self.exclusion.person).map_or("", demesne_syntax::Subject::identifies);
+        let subjects = sql.s.subjects.iter().filter(|s| s.identifies() == claim && !s.transient).map(|s| s.name.clone());
+        let named = self.exclusion.kinds.iter().filter(|k| matches!(k.by, ExcludedBy::Named)).map(|k| k.kind.clone());
+        let mut kinds: Vec<String> = Vec::new();
+        for kind in subjects.chain(named) {
+            if !kinds.contains(&kind) {
+                kinds.push(kind);
+            }
+        }
+        kinds
+    }
+}
+
+impl Sql<'_> {
+    fn excluded_by<'o>(&'o self, object: &'o Object, name: &str) -> Option<Judged<'o>> {
+        let used = object.excluded.iter().find(|u| u.exclusion == name)?;
+        let exclusion = self.s.exclusions.iter().find(|x| x.name == name)?;
+        Some(Judged { object, exclusion, used })
+    }
+
+    pub(crate) fn excluded_sql(&self, obj: &Object, t: &Term) -> R<String> {
+        let Some((name, access)) = t.excluded() else { return Err(format!("term {} names no exclusion", quote(&t.display()))) };
+        let Some(judged) = self.excluded_by(obj, name) else {
+            return Err(format!("object {} says no `excluded by {name}`, so {} covers none of its rows", quote(&obj.name), t.display()));
+        };
+        let schema = self.s.definer_schema();
+        let elsewhere = judged
+            .exclusion
+            .scoped
+            .iter()
+            .map(|lvl| format!(" OR {} IS DISTINCT FROM {}", self.s.scope_col(obj, lvl), self.id_claim(&self.s.claim_key_for_level(lvl))))
+            .collect::<String>();
+        let args: Vec<String> = std::iter::once(quote_literal(access)).chain(judged.row_cols(self)).collect();
+        Ok(format!("(((SELECT {schema}.{name}_any()){elsewhere}) AND {schema}.{}({}))", judged.function(), args.join(", ")))
+    }
+
+    pub(crate) fn exclusion_definers(&self) -> R<Vec<GenFn>> {
+        let mut out = Vec::new();
+        for x in &self.s.exclusions {
+            let uses: Vec<Judged<'_>> = self.s.objects.iter().filter_map(|o| self.excluded_by(o, &x.name)).collect();
+            if uses.is_empty() {
+                continue;
+            }
+            let person = self.excluded_person(x);
+            let scope: Vec<String> = x
+                .scoped
+                .iter()
+                .map(|lvl| {
+                    let col = self.s.level_by_name(lvl).map_or_else(|| format!("{lvl}_id"), |l| l.scope_column());
+                    format!("x.{col} = {}", self.id_claim(&self.s.claim_key_for_level(lvl)))
+                })
+                .collect();
+            out.push(GenFn {
+                name: format!("{}_any", x.name),
+                body: format!("{person} IS NOT NULL AND EXISTS (SELECT 1 FROM {} x WHERE {})", x.table, scope.join(" AND ")),
+                ..Default::default()
+            });
+            for judged in uses {
+                out.push(self.exclusion_definer(&judged, &person));
+                out.extend(self.exclusion_listing(&judged)?);
+            }
+        }
+        Ok(out)
+    }
+
+    fn excluded_person(&self, x: &Exclusion) -> String {
+        self.session_claim(self.s.subject_by_name(&x.person).map_or("", demesne_syntax::Subject::identifies))
+    }
+
+    fn exclusion_definer(&self, judged: &Judged<'_>, person: &str) -> GenFn {
+        let row = |col: &str| format!("p_{col}");
+        let spared = judged.used.spares.as_deref().map(|col| format!(" AND {} IS DISTINCT FROM {person}", row(col))).unwrap_or_default();
+        GenFn {
+            name: judged.function(),
+            params: std::iter::once(Param::typed("p_access", "text")).chain(judged.row_cols(self).iter().map(|col| Param::id(row(col)))).collect(),
+            body: format!(
+                "{person} IS NOT NULL{spared} AND EXISTS (SELECT 1 FROM {} x WHERE {} AND {})",
+                judged.exclusion.table,
+                judged.covering(self, &judged.accesses(), &row),
+                judged.names_the_caller(self, person)
+            ),
+            ..Default::default()
+        }
+    }
+
+    fn exclusions_of_the_read<'o>(&'o self, obj: &'o Object) -> Vec<(Judged<'o>, String)> {
+        let Some(rq) = object_select_policy_perm(obj).and_then(|pm| obj.require_for(&pm.verb)) else { return Vec::new() };
+        let mut out: Vec<(Judged<'o>, String)> = Vec::new();
+        for (name, access) in rq.tree.leaves_deep().into_iter().filter_map(Term::excluded) {
+            let Some(judged) = self.excluded_by(obj, name) else { continue };
+            let Some((_, col)) = judged.exclusion.access.iter().find(|(a, _)| a == access) else { continue };
+            let access = format!("x.{col}");
+            if !out.iter().any(|(j, a)| j.exclusion.name == name && *a == access) {
+                out.push((judged, access));
+            }
+        }
+        out
+    }
+
+    pub(crate) fn without_the_excluded(&self, obj: &Object, listing: &str) -> String {
+        let row = |col: &str| format!("r.{col}");
+        let mut out = listing.to_string();
+        for (judged, access) in self.exclusions_of_the_read(obj) {
+            let spared = judged.used.spares.as_deref().map(row);
+            out = format!(
+                "  SELECT a.source, a.principal_kind, a.principal_id, a.access FROM (\n{out}\n  ) a(source, principal_kind, principal_id, access)\n  WHERE NOT EXISTS (SELECT 1 FROM {} r JOIN {} x ON {} WHERE r.{} = p_id AND {})",
+                obj.table,
+                judged.exclusion.table,
+                judged.covering(self, &access, &row),
+                obj.pk(),
+                judged.names_the_listed(self, spared.as_deref())
+            );
+        }
+        out
+    }
+
+    fn exclusion_listing(&self, judged: &Judged<'_>) -> R<Option<GenFn>> {
+        let obj = judged.object;
+        let Some(read) = object_select_policy_perm(obj).filter(|_| obj.point_checkable()) else { return Ok(None) };
+        let policy = Sql { definer_body: false, ..self.statement_asking() };
+        let virt = policy.virtual_levels()?;
+        let reads = policy.admission_with_require(obj, read, self.s.owner_subject(leaf(obj)), &virt)?;
+        let Ok(edits) = policy.object_admission_for(obj, "update", &virt) else { return Ok(None) };
+        let (kind, id) = &judged.exclusion.principal_cols;
+        let accesses: Vec<String> = judged.exclusion.access.iter().map(|(name, col)| format!("({}, x.{col})", quote_literal(name))).collect();
+        let row = |col: &str| format!("r.{col}");
+        Ok(Some(GenFn {
+            name: format!("{}_excluded", judged.function()),
+            params: vec![Param::id("p_id")],
+            returns: format!("TABLE(principal_kind text, principal_id {}, access text)", self.s.id_type()),
+            raw_body: true,
+            language: Language::Plpgsql,
+            execute: Execute::Grantable,
+            body: format!(
+                "#variable_conflict use_column\nBEGIN\n  IF NOT EXISTS (SELECT 1 FROM {table} WHERE {pk} = p_id AND ({reads}) AND ({edits})) THEN\n    RETURN;\n  END IF;\n  RETURN QUERY SELECT DISTINCT x.{kind}, x.{id}, v.access FROM {table} r JOIN {excluded} x ON {covering} CROSS JOIN LATERAL (VALUES {accesses}) v(access, excluded) WHERE r.{pk} = p_id AND v.excluded;\nEND",
+                table = obj.table,
+                pk = obj.pk(),
+                excluded = judged.exclusion.table,
+                covering = judged.covering(self, "true", &row),
+                accesses = accesses.join(", "),
+            ),
+            ..Default::default()
+        }))
+    }
+}

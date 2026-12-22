@@ -1830,6 +1830,9 @@ impl Sql<'_> {
             let frag = self.external_call_sql(t).map_err(|e| format!("object {} require {}: {e}", quote(&obj.name), quote(&pm.verb)))?;
             return Ok(vec![frag]);
         }
+        if b == "excluded" {
+            return Ok(vec![self.excluded_sql(obj, t)?]);
+        }
         if b == "self" {
             return Ok(vec![format!("{} = {}", t.self_col(), self.id_claim(self.s.admin_identify()))]);
         }

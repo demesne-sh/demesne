@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Exclusions
+
+`exclusion <name> { … }` declares a table whose rows keep a principal from what
+they cover, whatever else admits them. An object says `excluded by <name> covers
+…`, and `not @excluded(<name>, <access>)` in a `require` asks it. A person is
+matched by name, by a list a claim carries, or by a membership table, and a list
+that is missing binds rather than lets through. The accessor listing leaves out
+whom an exclusion of the read names, and `<table>_<name>_excluded` lists them.
+See `docs/exclusions.md`.
+
+`demesne_syntax::Spec` gains `exclusions`, `Object` gains `excluded`, `Term`
+gains `excluded()` and `Builtin` gains `Excluded`. New types: `Exclusion`,
+`ExcludedKind`, `ExcludedBy`, `ExcludedUse` and `Covered`.
+
 ### Markers lent to one named permission
 
 `lend markers for <operations> to <permission>` lets a predicate-only permission

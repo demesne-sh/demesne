@@ -3,7 +3,9 @@ use crate::analysis::contains;
 use crate::conditional::in_some_brackets;
 use crate::error::{Error, refuse_any};
 use demesne_gocompat::quote;
-use demesne_syntax::{Closure, ExternalArg, Finding, Grant, Object, Perm, Relation, Repr, RoleStore, Spec, Subject, Term, ViaConditions};
+use demesne_syntax::{
+    Closure, ExcludedBy, Exclusion, ExternalArg, Finding, Grant, Level, Object, Perm, Relation, Repr, RoleStore, Spec, Subject, Term, ViaConditions,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,6 +156,11 @@ pub(crate) fn check_object_refs(s: &Spec, b: &mut Binder, o: &Object) {
     for p in &o.projections {
         for c in &p.columns {
             b.req_col(&o.table, &c.column, &format!("{oc} projection {}", p.name));
+        }
+    }
+    for u in &o.excluded {
+        for col in u.covers.iter().map(|c| &c.col).chain(&u.spares).chain(&u.narrowed) {
+            b.req_col(&o.table, col, &format!("{oc} excluded by {}", u.exclusion));
         }
     }
     for n in &o.nearests {
@@ -397,8 +404,28 @@ pub fn validate_against(s: &Spec, sc: &Schema) -> Result<(), Error> {
     for c in &s.closures {
         check_closure_refs(&mut b, c);
     }
+    for x in &s.exclusions {
+        check_exclusion_refs(s, &mut b, x);
+    }
     b.errs.sort();
     refuse_any(b.errs.into_iter().map(Finding::unplaced).collect(), ())
+}
+
+fn check_exclusion_refs(s: &Spec, b: &mut Binder<'_>, x: &Exclusion) {
+    let ctx = format!("exclusion {}", x.name);
+    let scope: Vec<String> = x.scoped.iter().filter_map(|lvl| s.level_by_name(lvl)).map(Level::scope_column).collect();
+    let pairs = [&x.scope_cols, &x.principal_cols];
+    let named = pairs.into_iter().flat_map(|(kind, id)| [kind, id]).chain(&x.until).chain(&x.narrowed).chain(x.access.iter().map(|(_, col)| col));
+    for col in scope.iter().chain(named) {
+        b.req_col(&x.table, col, &ctx);
+    }
+    for k in &x.kinds {
+        if let ExcludedBy::Member { table, person_col, group_col, filter, .. } = &k.by {
+            for col in [person_col, group_col].into_iter().chain(filter.as_ref().map(|(col, _)| col)) {
+                b.req_col(table, col, &format!("{ctx} kind {}", k.kind));
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -432,6 +459,14 @@ pub fn table_coverage(s: &Spec, db_tables: &[String]) -> TableCoverage {
     for c in &s.closures {
         add(&c.table);
         add(c.base.as_ref().map_or("", |b| b.table.as_str()));
+    }
+    for x in &s.exclusions {
+        add(&x.table);
+        for k in &x.kinds {
+            if let ExcludedBy::Member { table, .. } = &k.by {
+                add(table);
+            }
+        }
     }
     for o in &s.objects {
         for r in &o.relations {
