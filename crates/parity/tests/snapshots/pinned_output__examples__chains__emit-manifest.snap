@@ -291,7 +291,7 @@ exit: 0
     },
     {
       "object": "function auth.paths_maintain()",
-      "digest": "5ff3ccaafa91b96c668ed5852ce10c648aff1576cd9f388d03d2353dce3f60ce"
+      "digest": "869b1880e1cd27bc9182ad8c6eace3ae392db6189b07280937ffd87102d4b9fb"
     },
     {
       "object": "function auth.paths_path(text)",
