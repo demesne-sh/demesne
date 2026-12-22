@@ -122,8 +122,27 @@ object doc_entry {
 
 `for <names>` names the permissions and projections the reason speaks for. Without it the
 reason speaks for every read of the object, and for one added next year. A second
-object over the table needs its own `excluded by` to ask. A reason for an
+object over the table needs its own `excluded by` to ask, and is judged by the
+covers it lists there. A reason for an
 exclusion the table's read does not ask is refused.
+
+A read with several alternatives must ask in each of them. One that must not ask
+carries its reason itself, so that every other still has to:
+
+```demesne context=barred-docs
+object doc_text {
+  table docs
+  scoped estate
+  relation owner: member via owner_id
+  excluded by barred covers "doc" id
+  permission text = @scoped @rls predicate
+  check text as doc_text_readable(id text)
+  require text = @claim("act", "merge") and @unexcluded(barred, "a merge moves every row")
+    or owner and not @excluded(barred, read)
+}
+```
+
+`@unexcluded` compiles to nothing. A borrow of such a permission counts as asking.
 
 ## One answer for everybody
 

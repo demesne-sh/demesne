@@ -28,7 +28,8 @@ A projection's rule may ask it too. Once a table's read asks an exclusion, every
 projection of the table and every second object that reads it must ask it, borrow
 a permission on the same row that does, or say why not: `unexcluded <name>
 "<why>"`. The compiler refuses one that does none of these, and an object that
-maps a write and forgets an access another object asks. `@excluded(<name>,
+maps a write and forgets an access another object asks. One alternative of a rule
+that must not ask says so beside its own terms, `@unexcluded(<name>, "<why>")`. `@excluded(<name>,
 <access>, anyone)` asks whether any exclusion covers the row, whoever asks, for an
 answer many callers share.
 

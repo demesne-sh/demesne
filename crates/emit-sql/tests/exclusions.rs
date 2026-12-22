@@ -125,6 +125,11 @@ fn a_read_of_an_excluded_table_that_neither_asks_nor_says_why_is_refused() {
             "admit a caller by itself",
         ),
         (
+            "a projection of nothing but exclusions",
+            whole(&format!("{COVERS}{READS}  projection ids(id text) = @excluded(barred, read, anyone) and not @excluded(barred, read)\n")),
+            "admit a caller by itself",
+        ),
+        (
             "a projection of covered rows that says no reason",
             whole(&format!("{COVERS}{READS}  projection ids(id text) = @claim(\"act\", \"find\") and @excluded(barred, read, anyone)\n")),
             "projection \"ids\" reads table \"docs\"",
@@ -202,4 +207,63 @@ fn an_access_one_object_asks_and_another_forgets_is_named() {
     assert!(err.contains("object \"sheet\": excluded by \"barred\" never asks \"write\""), "{err}");
     assert_eq!(refusal(&format!("{doc}{}", sheet(writes, "  unexcluded barred for write \"a job alone writes it\"\n"))), None, "a reason");
     assert_eq!(refusal(&format!("{doc}{}", sheet("", ""))), None, "an object nobody writes through its rules");
+}
+
+#[test]
+fn each_object_over_a_table_is_judged_by_its_own_covers() {
+    let doc = spec(BARRED, &format!("{COVERS}{READS}"));
+    let names = |covers: &str| {
+        let src = format!("{doc}{}", shelf(&format!("  excluded by barred {covers}\n  require known = not @excluded(barred, read)\n")));
+        assert_eq!(refusal(&src), None, "{covers}");
+        let s = demesne_syntax::parse(&src).expect("parses");
+        let defs = Sql::new(&s).emit_definers().expect("the definers compile");
+        let judges: Vec<(String, String)> = defs.iter().filter(|d| d.sig().starts_with("p_access")).map(|d| (d.name.clone(), d.body.clone())).collect();
+        let asks = defs.iter().find(|d| d.name == "doc_known").expect("the check").body.clone();
+        (judges, asks)
+    };
+    let (same, asks) = names("covers \"doc\" id");
+    assert_eq!(same.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["docs_barred"], "the same covers share one check");
+    assert!(asks.contains("auth.docs_barred('read'"), "{asks}");
+    let (apart, asks) = names("covers \"sheet\" id");
+    assert_eq!(apart.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["docs_barred", "docs_shelf_barred"], "other covers have their own");
+    assert!(apart[0].1.contains("'doc'") && !apart[0].1.contains("'sheet'") && apart[1].1.contains("'sheet'") && !apart[1].1.contains("'doc'"), "{apart:?}");
+    assert!(asks.contains("auth.docs_shelf_barred('read'"), "{asks}");
+}
+
+#[test]
+fn an_alternative_that_says_why_leaves_every_other_to_ask() {
+    let read = |rule: &str| spec(BARRED, &format!("{COVERS}  require view = {rule}\n"));
+    let moving = "@claim(\"act\", \"merge\") and @unexcluded(barred, \"a merge moves every row\")";
+    let excused = read(&format!("{moving} or owner and not @excluded(barred, read)"));
+    assert_eq!(refusal(&excused), None, "one alternative excused, the other asks");
+    let borrowing = "  relation same: member via object doc->view on id\n  unexcluded barred for known \"a verdict\"\n  projection borrowed(id text) = same\n";
+    assert_eq!(refusal(&format!("{excused}{}", shelf(borrowing))), None, "a projection borrowing that read needs no reason of its own");
+
+    let s = demesne_syntax::parse(&excused).expect("parses");
+    let sql = Sql::new(&s);
+    let rls = sql.emit_rls().expect("the policies compile");
+    let policy = rls.policies.iter().find(|p| p.name == "docs_select_require").expect("the read's restrictive policy");
+    assert!(policy.using.starts_with(&format!("({} = 'merge') OR (", sql.claim("act"))), "the reason compiles to nothing: {}", policy.using);
+
+    let cases = [
+        (
+            "the other alternative does not ask",
+            read(&format!("{moving} or owner or @claim(\"act\", \"x\") and not @excluded(barred, read)")),
+            "permission doc.view reads table",
+        ),
+        ("a reason alone", read("@unexcluded(barred, \"why\") or not @excluded(barred, read)"), "stands alone"),
+        ("a reason beside a reason", read("(@unexcluded(barred, \"a\") and @unexcluded(barred, \"b\")) or not @excluded(barred, read)"), "stands alone"),
+        ("a reason under `not`", read("owner and not @unexcluded(barred, \"why\") or not @excluded(barred, read)"), "stands alone"),
+        ("no reason", read("owner and @unexcluded(barred, \" \") or not @excluded(barred, read)"), "gives no reason"),
+        ("a reason for another exclusion", read("owner and @unexcluded(shunned, \"why\") or not @excluded(barred, read)"), "the table's read does not ask"),
+        (
+            "a reason in a permission",
+            spec(BARRED, &format!("{COVERS}{READS}  permission seen = owner and @unexcluded(barred, \"why\") @rls maps update\n")),
+            "only in a `require` clause or a projection's rule",
+        ),
+    ];
+    for (what, src, want) in cases {
+        let err = refusal(&src).unwrap_or_else(|| panic!("{what} is accepted"));
+        assert!(err.contains(want), "{what}: {err}");
+    }
 }

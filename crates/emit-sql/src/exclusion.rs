@@ -36,8 +36,17 @@ impl Judged<'_> {
         cols
     }
 
-    fn function(&self) -> String {
-        format!("{}_{}", self.object.table, self.exclusion.name)
+    fn covers_as(&self, other: &Judged<'_>) -> bool {
+        let (ours, theirs) = (self.used, other.used);
+        self.object.scoped == other.object.scoped && ours.covers == theirs.covers && ours.spares == theirs.spares && ours.narrowed == theirs.narrowed
+    }
+
+    fn function(&self, sql: &Sql<'_>) -> String {
+        let first = sql.s.objects.iter().filter(|o| o.table == self.object.table).find_map(|o| sql.excluded_by(o, &self.exclusion.name));
+        if first.is_none_or(|first| self.covers_as(&first)) {
+            return format!("{}_{}", self.object.table, self.exclusion.name);
+        }
+        format!("{}_{}_{}", self.object.table, self.object.name, self.exclusion.name)
     }
 
     fn covering(&self, sql: &Sql<'_>, access: &str, row: &impl Fn(&str) -> String) -> String {
@@ -191,7 +200,7 @@ impl Sql<'_> {
         let schema = self.s.definer_schema();
         let args: Vec<String> = std::iter::once(quote_literal(access)).chain(judged.row_cols(self)).collect();
         if t.excluded_for_anyone() {
-            return Ok(format!("((SELECT {schema}.{name}_stands()) AND {schema}.{}_anyone({}))", judged.function(), args.join(", ")));
+            return Ok(format!("((SELECT {schema}.{name}_stands()) AND {schema}.{}_anyone({}))", judged.function(self), args.join(", ")));
         }
         let mut binds = vec![format!("(SELECT {schema}.{name}_any())")];
         binds.extend(
@@ -201,7 +210,7 @@ impl Sql<'_> {
                 .iter()
                 .map(|lvl| format!("{} IS DISTINCT FROM {}", self.s.scope_col(obj, lvl), self.id_claim(&self.s.claim_key_for_level(lvl)))),
         );
-        Ok(format!("(({}) AND {schema}.{}({}))", binds.join(" OR "), judged.function(), args.join(", ")))
+        Ok(format!("(({}) AND {schema}.{}({}))", binds.join(" OR "), judged.function(self), args.join(", ")))
     }
 
     pub(crate) fn exclusion_definers(&self) -> R<Vec<GenFn>> {
@@ -235,7 +244,15 @@ impl Sql<'_> {
                 out.extend(self.exclusion_listing(&judged)?);
             }
         }
-        Ok(out)
+        let mut kept: Vec<GenFn> = Vec::new();
+        for f in out {
+            match kept.iter().find(|k| k.name == f.name) {
+                None => kept.push(f),
+                Some(k) if k.sig() == f.sig() && k.body == f.body => {}
+                Some(_) => return Err(format!("two exclusion checks are both named {}: rename the object or the exclusion", quote(&f.name))),
+            }
+        }
+        Ok(kept)
     }
 
     fn excluded_person(&self, x: &Exclusion) -> String {
@@ -246,7 +263,7 @@ impl Sql<'_> {
         let row = |col: &str| format!("p_{col}");
         let spared = judged.used.spares.as_deref().map(|col| format!(" AND {} IS DISTINCT FROM {person}", row(col))).unwrap_or_default();
         GenFn {
-            name: judged.function(),
+            name: judged.function(self),
             params: std::iter::once(Param::typed("p_access", "text")).chain(judged.row_cols(self).iter().map(|col| Param::id(row(col)))).collect(),
             body: format!(
                 "{person} IS NOT NULL{spared} AND EXISTS (SELECT 1 FROM {} x WHERE {} AND {})",
@@ -261,7 +278,7 @@ impl Sql<'_> {
     fn anyones_definer(&self, judged: &Judged<'_>) -> GenFn {
         let row = |col: &str| format!("p_{col}");
         GenFn {
-            name: format!("{}_anyone", judged.function()),
+            name: format!("{}_anyone", judged.function(self)),
             params: std::iter::once(Param::typed("p_access", "text")).chain(judged.row_cols(self).iter().map(|col| Param::id(row(col)))).collect(),
             body: format!("EXISTS (SELECT 1 FROM {} x WHERE {})", judged.exclusion.table, judged.covering(self, &judged.accesses(), &row)),
             ..Default::default()
@@ -310,7 +327,7 @@ impl Sql<'_> {
         let accesses: Vec<String> = judged.exclusion.access.iter().map(|(name, col)| format!("({}, x.{col})", quote_literal(name))).collect();
         let row = |col: &str| format!("r.{col}");
         Ok(Some(GenFn {
-            name: format!("{}_excluded", judged.function()),
+            name: format!("{}_excluded", judged.function(self)),
             params: vec![Param::id("p_id")],
             returns: format!("TABLE(principal_kind text, principal_id {}, access text)", self.s.id_type()),
             raw_body: true,

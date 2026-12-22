@@ -931,6 +931,7 @@ impl Sql<'_> {
             "claim" if t.claim_absent() => Ok(vec![format!("{} IS NULL", self.claim(t.claim_key()))]),
             "claim" => Ok(vec![format!("{} = {}", self.claim(t.claim_key()), quote_literal(t.claim_val()))]),
             "excluded" => self.excluded_sql(obj, t).map(|sql| vec![sql]),
+            "unexcluded" => Ok(Vec::new()),
             "row_holds" => {
                 let (col, claim) = t.row_holds().expect("a row_holds term carries its column and claim");
                 Ok(vec![format!("{col} @> ARRAY[{}]", self.id_claim(claim))])
@@ -1834,6 +1835,9 @@ impl Sql<'_> {
         if b == "external" {
             let frag = self.external_call_sql(t).map_err(|e| format!("object {} require {}: {e}", quote(&obj.name), quote(&pm.verb)))?;
             return Ok(vec![frag]);
+        }
+        if b == "unexcluded" {
+            return Ok(Vec::new());
         }
         if b == "excluded" {
             return Ok(vec![self.excluded_sql(obj, t)?]);

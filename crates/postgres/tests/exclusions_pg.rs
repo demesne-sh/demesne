@@ -54,6 +54,19 @@ object doc_line {
   permission line = @scoped and seen @rls predicate
   projection lines(id text) = seen
 }
+object doc_moved {
+  table docs
+  scoped estate
+  excluded by barred covers "sheet" id
+  permission moved = @scoped @rls predicate
+  require moved = @claim("act", "merge") and @unexcluded(barred, "a merge moves every row") or not @excluded(barred, read)
+}
+object doc_mover {
+  table docs
+  scoped estate
+  relation movable: staff via object doc_moved->moved on id
+  projection moves(id text) = movable
+}
 object remark {
   table remarks
   scoped estate
@@ -347,4 +360,23 @@ fn an_exclusion_binds_a_projection_and_a_second_object_that_ask_it() {
         assert_eq!(ids(&mut db, &[], &finding("ann"), "remarks"), ["r1"], "a row that borrows through a second object");
         assert_eq!(ids(&mut db, &bars(), &finding("ann"), "remarks"), [] as [&str; 0], "is taken away with the row it borrows");
     }
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_second_object_is_judged_by_its_own_covers_and_one_alternative_may_say_why_it_does_not_ask() {
+    let mut db = connect();
+    db.batch_execute(&format!("SET search_path = {ROWS}")).expect("the search path");
+    let moves = |db: &mut Client, bars: &[Bar], act: &str| -> Vec<String> {
+        let claims = format!(r#"{{"sub":"ann","estate_id":"e1","act":"{act}","teams_held":[],"crews_held":[]}}"#);
+        under(db, bars, &claims, |tx| {
+            tx.query(&format!("SELECT id FROM {AUTH}.moves() ORDER BY id"), &[]).expect("the projection").iter().map(|r| r.get(0)).collect()
+        })
+    };
+    let sheet = || [bar(("sheet", "d1"), NAMED)];
+    assert_eq!(moves(&mut db, &[], "look"), ["d1", "open"], "with no exclusion");
+    assert_eq!(moves(&mut db, &sheet(), "look"), ["open"], "one under the second object's own cover");
+    assert_eq!(moves(&mut db, &[bar(THE_DOC, NAMED)], "look"), ["d1", "open"], "one under the first object's cover is not the second's");
+    assert_eq!(moves(&mut db, &sheet(), "merge"), ["d1", "open"], "the alternative that says why passes it");
+    assert!(reads(&mut db, &sheet(), ANN, "d1"), "the first object does not take the second's cover");
 }

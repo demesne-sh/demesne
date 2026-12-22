@@ -1348,6 +1348,11 @@ pub enum Builtin {
         col: String,
         claim: String,
     },
+    /// `@unexcluded(<exclusion>, "<why>")`: the alternative it stands in does not ask the exclusion, and why.
+    Unexcluded {
+        exclusion: String,
+        why: String,
+    },
     /// `@excluded(<exclusion>, <access>)`: an exclusion covering the row takes the access from the caller.
     /// With `, anyone`, from anybody at all, whoever asks.
     Excluded {
@@ -1417,6 +1422,7 @@ impl Builtin {
             Builtin::ClaimAbsent(key) => format!("@claim({}, null)", quote(key)),
             Builtin::WithinExact(level) => format!("@within({level} exact)"),
             Builtin::Nearest { lookup, col, claim } => format!("@nearest({lookup}, {col} from claim {claim})"),
+            Builtin::Unexcluded { exclusion, why } => format!("@unexcluded({exclusion}, \"{why}\")"),
             Builtin::Excluded { exclusion, access, anyone } => format!("@excluded({exclusion}, {access}{})", if *anyone { ", anyone" } else { "" }),
             Builtin::Session(None) | Builtin::AppScope(_) | Builtin::Other(_) => format!("@{}", self.name()),
         }
@@ -1445,6 +1451,7 @@ impl Builtin {
             Builtin::Row { .. } | Builtin::RowNull(_) => "row",
             Builtin::Nearest { .. } => "nearest",
             Builtin::Excluded { .. } => "excluded",
+            Builtin::Unexcluded { .. } => "unexcluded",
             Builtin::RowHolds { .. } => "row_holds",
             Builtin::Other(name) => name,
         }
@@ -1733,6 +1740,15 @@ impl Term {
     pub fn row_holds(&self) -> Option<(&str, &str)> {
         match self.builtin_ref() {
             Some(Builtin::RowHolds { col, claim }) => Some((col, claim)),
+            _ => None,
+        }
+    }
+
+    /// Returns the exclusion and the reason of an `@unexcluded` term.
+    #[must_use]
+    pub fn unexcluded(&self) -> Option<(&str, &str)> {
+        match self.builtin_ref() {
+            Some(Builtin::Unexcluded { exclusion, why }) => Some((exclusion, why)),
             _ => None,
         }
     }

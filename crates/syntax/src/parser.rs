@@ -1652,6 +1652,7 @@ impl Parser {
             }
             "holds" => self.parse_term_holds()?,
             "excluded" => self.parse_term_excluded()?,
+            "unexcluded" => self.parse_term_unexcluded()?,
             "nearest" => {
                 self.expect(Tok::LParen)?;
                 let lookup = self.ident()?;
@@ -1665,6 +1666,15 @@ impl Parser {
             }
             _ => Builtin::Other(name),
         })
+    }
+
+    fn parse_term_unexcluded(&mut self) -> PResult<Builtin> {
+        self.expect(Tok::LParen)?;
+        let exclusion = self.ident()?;
+        self.expect(Tok::Comma)?;
+        let why = self.string()?;
+        self.expect(Tok::RParen)?;
+        Ok(Builtin::Unexcluded { exclusion, why })
     }
 
     fn parse_term_excluded(&mut self) -> PResult<Builtin> {

@@ -18,8 +18,9 @@ use demesne_syntax::{
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const KNOWN_LAYERS: [&str; 4] = ["rls", "pdp", "kernel", "check"];
-const KNOWN_BUILTINS: [&str; 24] = [
+const KNOWN_BUILTINS: [&str; 25] = [
     "row_holds",
+    "unexcluded",
     "excluded",
     "nearest",
     "clock",
@@ -1488,6 +1489,10 @@ fn require_only(t: &Term) -> Option<String> {
             t.external_fn()
         )),
         "excluded" => Some(format!("uses {} — an exclusion only takes access away, so it may appear only in a `require` clause, as `not {0}`", t.display())),
+        "unexcluded" => Some(format!(
+            "uses {} — it says why an alternative asks no exclusion, so it may appear only in a `require` clause or a projection's rule",
+            t.display()
+        )),
         "nearest" => Some(format!("uses {} — a comparison with a nearest value names nobody, so it may appear only in a `require` clause", t.display())),
         _ => None,
     }
@@ -1679,6 +1684,9 @@ fn check_require_terms(s: &Spec, o: &Object, rq: &Require, rels: &Rels) -> Vec<F
     }
     errs.extend(check_some_scopes(&rq.tree, rels).into_iter().map(&at));
     errs.extend(excluded_faults(s, o, &rq.tree, false, false).into_iter().map(&at));
+    if reasons_alone(&rq.tree) {
+        errs.push(at("has an `@unexcluded` that stands alone: it says why the alternative it is in asks no exclusion, so write it inside an `and`, beside that alternative's own terms".into()));
+    }
     for t in rq.tree.leaves_deep() {
         let b = t.builtin();
         if matches!(b, "some" | "element" | "element_held" | "declared" | "slot" | "slot_held" | "holds_at") {
@@ -2369,7 +2377,13 @@ fn validate_projections(s: &Spec) -> Vec<Finding> {
         errs.extend(projection_value_faults(s, p).into_iter().map(at));
         let pm = p.admit().perm("select");
         errs.extend(check_perm_polarity(obj, &pm));
-        errs.extend(excluded_faults(s, obj, &p.tree, false, true).into_iter().chain(covered_alone(&p.tree)).map(at));
+        errs.extend(excluded_faults(s, obj, &p.tree, false, true).into_iter().map(at));
+        if admits_by_an_exclusion_alone(&p.tree) {
+            errs.push(at(
+                "has an alternative that would admit a caller by itself, asking only exclusions: write them inside an `and`, beside a term that grants".into(),
+            ));
+            continue;
+        }
         let narrowed = Perm { tree: without_exclusions(&p.tree), ..pm };
         errs.extend(check_perm_terms(s, obj, &narrowed, &crate::analysis::rels_of(obj)));
     }
@@ -2379,7 +2393,7 @@ fn validate_projections(s: &Spec) -> Vec<Finding> {
 fn without_exclusions(n: &PermNode) -> PermNode {
     let excludes = |k: &&PermNode| match k {
         PermNode::Not(inner) => inner.term().is_none_or(|t| t.excluded().is_none()),
-        kid => kid.term().is_none_or(|t| !t.excluded_for_anyone()),
+        kid => kid.term().is_none_or(|t| !t.excluded_for_anyone() && t.unexcluded().is_none()),
     };
     match n {
         PermNode::And(kids) => PermNode::And(kids.iter().filter(excludes).map(without_exclusions).collect()),
@@ -2388,13 +2402,21 @@ fn without_exclusions(n: &PermNode) -> PermNode {
     }
 }
 
-fn covered_alone(n: &PermNode) -> Option<String> {
+fn admits_by_an_exclusion_alone(n: &PermNode) -> bool {
     match n {
-        PermNode::Leaf(t) => t
-            .excluded_for_anyone()
-            .then(|| format!("uses {} where it would admit a caller by itself: write it inside an `and`, beside a term that grants", t.display())),
-        PermNode::Or(kids) => kids.iter().find_map(covered_alone),
-        PermNode::And(_) | PermNode::Not(_) => None,
+        PermNode::Leaf(t) => t.excluded().is_some() || t.unexcluded().is_some(),
+        PermNode::Not(k) => k.term().is_some_and(|t| t.excluded().is_some()),
+        PermNode::And(kids) => kids.iter().all(admits_by_an_exclusion_alone),
+        PermNode::Or(kids) => kids.iter().any(admits_by_an_exclusion_alone),
+    }
+}
+
+fn reasons_alone(n: &PermNode) -> bool {
+    match n {
+        PermNode::Leaf(t) => t.unexcluded().is_some(),
+        PermNode::Not(k) => k.leaves_deep().into_iter().any(|t| t.unexcluded().is_some()),
+        PermNode::And(kids) => kids.iter().all(reasons_alone) || kids.iter().any(|k| k.term().is_none() && reasons_alone(k)),
+        PermNode::Or(kids) => kids.iter().any(reasons_alone),
     }
 }
 
@@ -2778,6 +2800,7 @@ fn validate_reads_of_excluded_tables(s: &Spec) -> Vec<Finding> {
                 ));
             }
         }
+        errs.extend(arm_reason_faults(o, &asked));
         let of_object = o.unexcluded.iter().map(|u| (u, format!("object {}", quote(&o.name))));
         let of_projections = o.projections.iter().flat_map(|p| p.unexcluded.iter().map(move |u| (u, format!("projection {}", quote(&p.name)))));
         for (u, whose) in of_object.chain(of_projections) {
@@ -2800,6 +2823,24 @@ fn validate_reads_of_excluded_tables(s: &Spec) -> Vec<Finding> {
         }
     }
     errs
+}
+
+fn arm_reason_faults(o: &Object, asked: &[(&str, &str)]) -> Vec<Finding> {
+    let rules = o.requires.iter().map(|rq| (&rq.verb, rq.pos.line, &rq.tree)).chain(o.projections.iter().map(|p| (&p.name, p.pos.line, &p.tree)));
+    let reasons =
+        rules.flat_map(|(rule, line, tree)| tree.leaves_deep().into_iter().filter_map(Term::unexcluded).map(move |(name, why)| (rule, line, name, why)));
+    reasons
+        .filter_map(|(rule, line, name, why)| {
+            let fault = if why.trim().is_empty() {
+                "gives no reason"
+            } else if asked.iter().any(|(asked, _)| *asked == name) {
+                return None;
+            } else {
+                "the table's read does not ask"
+            };
+            Some(Finding::at(line, format!("{}.{rule} says @unexcluded({name}), which {fault}", o.name)))
+        })
+        .collect()
 }
 
 fn accesses_forgotten(s: &Spec, o: &Object) -> Vec<Finding> {
@@ -2856,6 +2897,7 @@ fn tree_asks(s: &Spec, o: &Object, n: &PermNode, asked: (&str, &str), depth: usi
         PermNode::Not(k) => k.term().is_some_and(|t| t.excluded() == Some(asked)),
         PermNode::And(kids) => kids.iter().any(|k| tree_asks(s, o, k, asked, depth)),
         PermNode::Or(kids) => !kids.is_empty() && kids.iter().all(|k| tree_asks(s, o, k, asked, depth)),
+        PermNode::Leaf(t) if t.unexcluded().is_some_and(|(name, _)| name == asked.0) => true,
         PermNode::Leaf(t) => {
             let Some(Repr::Object(vo)) = o.relations.iter().find(|r| r.name == t.ident()).map(|r| &r.repr) else { return false };
             let Some(row) = s.objects.iter().find(|other| other.name == vo.object) else { return false };
