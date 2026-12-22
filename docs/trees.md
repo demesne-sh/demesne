@@ -90,13 +90,16 @@ closure paths(ancestor_id, descendant_id)
 compiler emits one trigger function on it, `<closure>_maintain`, that keeps the
 closure equal to the parent pointers through an insert, a change of parent and
 a delete. It trusts the rows already there, so a closure adopted with rows in
-it must already be right.
+it must already be right. The closure table needs a unique key on exactly the
+ancestor and the descendant.
 
 - `scope` names a column the base and the closure both carry, such as the
   tenant a tree belongs to. Every pair is written with its node's value, a
   parent must be in the same scope, and a row's scope cannot change once it is
   in the tree.
-- `depth` is written on every pair.
+- `depth` is written on every pair. A unique index on the descendant and the
+  depth keeps a node from ever having two ancestors equally near. Make it
+  immediate, not deferrable: every step of a move leaves a tree.
 - Every write that changes the closure first takes a transaction-level advisory
   lock, `pg_advisory_xact_lock(hashtext('<closure>'), hashtext(<scope>))`, or
   `(hashtext('<closure>'), 0)` with no scope. Moves in one scope run one at a

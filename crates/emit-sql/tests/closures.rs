@@ -182,7 +182,7 @@ fn a_declared_base_maintains_under_a_lock_with_scope_and_depth_and_refuses_what_
                 "PERFORM pg_advisory_xact_lock(hashtext('paths'), COALESCE(hashtext(OLD.space_id::text), 0));",
                 "PERFORM pg_advisory_xact_lock(hashtext('paths'), COALESCE(hashtext(NEW.space_id::text), 0));",
                 "DELETE FROM paths WHERE des = OLD.id OR anc = OLD.id;",
-                "INSERT INTO paths (anc, des, space_id, hops) VALUES (NEW.id, NEW.id, NEW.space_id, 0) ON CONFLICT DO NOTHING;",
+                "INSERT INTO paths (anc, des, space_id, hops) VALUES (NEW.id, NEW.id, NEW.space_id, 0) ON CONFLICT (anc, des) DO NOTHING;",
                 "SELECT p.anc, sub.des, NEW.space_id, p.hops + sub.hops + 1",
                 "WHERE p.des = NEW.parent_id AND sub.anc = NEW.id",
                 "IF NEW.space_id IS DISTINCT FROM OLD.space_id THEN",
@@ -228,7 +228,7 @@ fn a_declared_base_with_no_scope_or_depth_writes_neither() {
             &[
                 "CREATE OR REPLACE FUNCTION auth.paths_maintain()",
                 "PERFORM pg_advisory_xact_lock(hashtext('paths'), 0);",
-                "INSERT INTO paths (anc, des) VALUES (NEW.id, NEW.id) ON CONFLICT DO NOTHING;",
+                "INSERT INTO paths (anc, des) VALUES (NEW.id, NEW.id) ON CONFLICT (anc, des) DO NOTHING;",
                 "SELECT p.anc, sub.des\n",
                 "IF NOT EXISTS (SELECT 1 FROM paths WHERE anc = NEW.parent_id AND des = NEW.parent_id) THEN",
                 "CONSTRAINT = 'paths_acyclic'",

@@ -63,6 +63,14 @@ at the same depth, and which one hung on the query's plan, so a write could be
 admitted or refused by turns. Each of them now confines. A closure kept from one
 parent column holds no such pair, and nothing changes there. See `docs/markers.md`.
 
+### A closure's upkeep tells a clash
+
+The trigger a closure declared with `base` generates wrote its pairs with
+`ON CONFLICT DO NOTHING`, so a clash on any unique index was passed over and left
+the pair out. It now passes over only a pair already held. The closure table needs a
+unique key on exactly the ancestor and the descendant: one with a further column
+fails every write to the base. See `docs/trees.md`.
+
 ### An exclusion by a transient set refuses a request without the claim
 
 A relation to a `transient set` that narrows a rule, under a `not` or inside a
