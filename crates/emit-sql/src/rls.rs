@@ -1576,7 +1576,12 @@ impl Sql<'_> {
     }
 
     fn kept_out_without_the_list(&self, r: &Relation, claim_key: &str, frag: String) -> String {
-        if self.s.transient_set(Some(r)) && self.bounds_above() { format!("({} IS NULL OR {frag})", self.claim(claim_key)) } else { frag }
+        if !self.s.transient_set(Some(r)) || !self.bounds_above() {
+            return frag;
+        }
+        let claim = self.claim(claim_key);
+        let lists_one_unknown = self.taken(format!("(SELECT {claim}::jsonb @> '[null]'::jsonb)"), "boolean");
+        format!("({claim} IS NULL OR {lists_one_unknown} OR {frag})")
     }
 
     fn keyed_edge_call(&self, obj: &Object, r: &Relation, e: &ViaEdge, claim_key: &str) -> String {

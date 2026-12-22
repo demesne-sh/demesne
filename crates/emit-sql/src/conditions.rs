@@ -38,7 +38,7 @@ fn ordered(op: &str, c: &ViaConditions) -> String {
 fn among_the_callers(c: &ViaConditions) -> String {
     let (num, txt) = (&c.num_col, &c.txt_col);
     format!(
-        "CASE WHEN jsonb_typeof(x_v) = 'array' THEN EXISTS (SELECT 1 FROM jsonb_array_elements(x_v) e WHERE (jsonb_typeof(e) = 'number' AND (e #>> '{{}}')::double precision = c.{num}) OR (jsonb_typeof(e) = 'string' AND (e #>> '{{}}') = c.{txt} COLLATE \"C\")) END"
+        "CASE WHEN jsonb_typeof(x_v) = 'array' THEN (SELECT CASE WHEN bool_or(jsonb_typeof(e) NOT IN ('string', 'number', 'null')) THEN NULL WHEN bool_or((jsonb_typeof(e) = 'number' AND (e #>> '{{}}')::double precision = c.{num}) OR (jsonb_typeof(e) = 'string' AND (e #>> '{{}}') = c.{txt} COLLATE \"C\")) THEN true WHEN bool_or(jsonb_typeof(e) = 'null') THEN NULL ELSE false END FROM jsonb_array_elements(x_v) e) END"
     )
 }
 

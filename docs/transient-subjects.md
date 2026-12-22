@@ -72,7 +72,9 @@ Three cases are worth knowing:
 - **Where the relation narrows a rule, no claim refuses.** Under a `not`, or
   inside a `none`, an empty array is "none of them" and the request passes. A
   claim that is absent, or `null`, can't say, so the relation counts as holding
-  and the request is refused. Mint `[]` for a request with none. Where an
+  and the request is refused. So does a list with a `null` in it, which names
+  one the caller can't: `["ann", null]` is refused on every row, not on `ann`'s
+  alone. Mint `[]` for a request with none. Where an
   absent claim does mean none, the rule says so: `@claim("curates", null) + not
   curated`.
 - **A claim that is not an array is an error.** One bare value, or an object,

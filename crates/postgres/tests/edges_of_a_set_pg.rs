@@ -10,6 +10,8 @@ const NO_ONE_BEFORE: &str = r#"{"sub":"bea","estate_id":"e1","kind":"member","we
 const ONCE_ANN: &str = r#"{"sub":"bea","estate_id":"e1","kind":"member","were":["zed","ann"]}"#;
 const ONCE_ANN_AS_TEXT: &str = r#"{"sub":"bea","estate_id":"e1","kind":"member","were":"[\"ann\"]"}"#;
 const SOMEBODY_ELSE: &str = r#"{"sub":"cat","estate_id":"e1","kind":"member","were":["zed",null]}"#;
+const ONCE_ANN_AND_UNKNOWN: &str = r#"{"sub":"bea","estate_id":"e1","kind":"member","were":["ann",null]}"#;
+const ONCE_UNKNOWN: &str = r#"{"sub":"bea","estate_id":"e1","kind":"member","were":[null]}"#;
 const ANN: &str = r#"{"sub":"ann","estate_id":"e1","kind":"member"}"#;
 
 fn object(name: &str, view: &str) -> String {
@@ -35,6 +37,13 @@ tables schema \"{ROWS}\"
 topology {{ level estate }}
 subject member {{ anchor estate; reach self; identifies sub; roles none }}
 subject past_self {{ anchor estate; reach self; identifies were; roles none; transient set }}
+object held_note {{
+  table held_notes
+  scoped estate
+  relation keeper: member via keeper_id
+  relation hidden: past_self via hidden_from
+  permission view = keeper and not hidden @rls maps select
+}}
 {}{}{}{}{}",
         object("barred_note", barred),
         object("excused_note", "some r in rules_live (@kind(\"member\") and not named and (@claim(\"were\", null) + not named_before))"),
@@ -60,6 +69,8 @@ fn connect() -> Client {
          CREATE TABLE excused_notes (LIKE barred_notes INCLUDING ALL);
          CREATE TABLE shelved_notes (LIKE barred_notes INCLUDING ALL);
          CREATE TABLE named_notes (LIKE barred_notes INCLUDING ALL);
+         CREATE TABLE held_notes (id text PRIMARY KEY, estate_id text, keeper_id text, hidden_from text);
+         INSERT INTO held_notes VALUES ('from_ann', 'e1', 'bea', 'ann'), ('from_dan', 'e1', 'bea', 'dan'), ('of_cat', 'e1', 'cat', 'dan');
          CREATE TABLE edges (who_id text, what_id text, rule text, slot text, kind text);
          CREATE TABLE rule_slots (rule text, role text, kind text, slot text);
          INSERT INTO barred_notes VALUES ('of_ann', 'e1', '{{x}}'), ('of_bea', 'e1', '{{x}}'), ('of_nobody', 'e1', '{{x}}'),
@@ -107,7 +118,7 @@ fn an_edge_naming_any_id_the_claim_lists_is_the_callers_own() {
     }
     for table in ["barred_notes", "other_notes"] {
         assert_eq!(read(&mut db, table, NO_ONE_BEFORE), ["of_ann", "of_ann_elsewhere", "of_nobody"], "{table}: no earlier id matches no edge");
-        for claims in [NEVER_SAID, SAID_AS_NULL] {
+        for claims in [NEVER_SAID, SAID_AS_NULL, ONCE_UNKNOWN, ONCE_ANN_AND_UNKNOWN, SOMEBODY_ELSE] {
             assert_eq!(
                 read(&mut db, table, claims),
                 [] as [&str; 0],
@@ -115,6 +126,19 @@ fn an_edge_naming_any_id_the_claim_lists_is_the_callers_own() {
             );
         }
     }
+    for (claims, want) in [
+        (NO_ONE_BEFORE, vec!["from_ann", "from_dan"]),
+        (ONCE_ANN, vec!["from_dan"]),
+        (ONCE_ANN_AS_TEXT, vec!["from_dan"]),
+        (NEVER_SAID, vec![]),
+        (SAID_AS_NULL, vec![]),
+        (ONCE_UNKNOWN, vec![]),
+        (ONCE_ANN_AND_UNKNOWN, vec![]),
+    ] {
+        assert_eq!(read(&mut db, "held_notes", claims), want, "a column answers as an edge does, for {claims}");
+    }
+    assert_eq!(read(&mut db, "named_notes", ONCE_ANN_AND_UNKNOWN), ["of_ann", "of_bea"], "where the list widens, what is known counts");
+    assert_eq!(read(&mut db, "named_notes", ONCE_UNKNOWN), ["of_bea"], "and what is unknown admits nobody");
     for table in ["excused_notes", "shelved_notes"] {
         assert_eq!(read(&mut db, table, NEVER_SAID), ["of_ann", "of_ann_elsewhere", "of_nobody"], "{table}: the rule says an absent list is nobody");
         assert_eq!(read(&mut db, table, ONCE_ANN), ["of_ann_elsewhere", "of_nobody"], "{table}");
@@ -123,12 +147,8 @@ fn an_edge_naming_any_id_the_claim_lists_is_the_callers_own() {
         assert_eq!(read(&mut db, "named_notes", claims), ["of_bea"], "{claims}");
     }
     for table in ["barred_notes", "other_notes"] {
-        assert_eq!(
-            read(&mut db, table, SOMEBODY_ELSE),
-            ["of_ann", "of_ann_elsewhere", "of_bea", "of_nobody"],
-            "{table}: a listed null matches no edge without a principal"
-        );
-        assert_eq!(read(&mut db, table, ANN), ["of_ann_elsewhere", "of_bea", "of_nobody"], "{table}");
+        let ann = ANN.replace('}', ",\"were\":[]}");
+        assert_eq!(read(&mut db, table, &ann), ["of_ann_elsewhere", "of_bea", "of_nobody"], "{table}");
     }
     assert_eq!(read(&mut db, "named_notes", SOMEBODY_ELSE), [] as [&str; 0]);
     assert_eq!(read(&mut db, "named_notes", ANN), ["of_ann"]);

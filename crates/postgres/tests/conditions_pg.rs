@@ -100,6 +100,7 @@ fn holds(op: &str, s: &Stored, v: &Value) -> bool {
                 || matches!((i, s.txt), (Value::Txt(c), Some(t)) if *c == t)
         })
     };
+    let decided = |items: &[Value]| items.iter().all(|i| matches!(i, Value::Num(_) | Value::Txt(_)));
     let scalar = match v {
         Value::Num(n) => Some(format!("{n}")),
         Value::Txt(t) => Some((*t).to_string()),
@@ -118,14 +119,14 @@ fn holds(op: &str, s: &Stored, v: &Value) -> bool {
         "ge" => ordering(s, v, false).map(|o| o != Less),
         "in" => {
             if let Value::List(items) = v {
-                Some(among(items))
+                decided(items).then(|| among(items))
             } else {
                 None
             }
         }
         "not_in" => {
             if let Value::List(items) = v {
-                Some(!among(items))
+                decided(items).then(|| !among(items))
             } else {
                 None
             }
@@ -508,7 +509,8 @@ fn a_list_from_the_caller_is_any_of_these_and_no_list_decides_nothing() {
     install(&mut db, "demesne_condl", "");
     db.batch_execute(
         "INSERT INTO doc_terms (object_id, term, op, txt) VALUES ('eq_x', 'who', 'eq', 'a'), ('ne_x', 'who', 'ne', 'a'), ('eq_null', 'who', 'eq', NULL),
-           ('ne_null', 'who', 'ne', NULL), ('ni_null', 'who', 'not_includes', NULL), ('prefix_x', 'who', 'prefix', 'a'), ('two', 'who', 'eq', 'a'), ('two', 'team', 'eq', 'blue');
+           ('ne_null', 'who', 'ne', NULL), ('ni_null', 'who', 'not_includes', NULL), ('prefix_x', 'who', 'prefix', 'a'), ('two', 'who', 'eq', 'a'), ('two', 'team', 'eq', 'blue'),
+           ('among', 'who', 'in', 'a'), ('outside', 'who', 'not_in', 'a');
          INSERT INTO doc_terms (object_id, term, op, list) VALUES ('in_x', 'who', 'includes', '{x,a}'), ('ni_x', 'who', 'not_includes', '{x,a}'),
            ('in_none', 'who', 'includes', '{}'), ('ni_none', 'who', 'not_includes', '{}');
          INSERT INTO doc_terms (object_id, term, op, num) VALUES ('lt_x', 'who', 'lt', 5);",
@@ -555,6 +557,20 @@ fn a_list_from_the_caller_is_any_of_these_and_no_list_decides_nothing() {
         ("eq_x", r#"{"who":["a",["a"]]}"#, None, "a list that is not of texts and numbers"),
         ("ne_x", r#"{"who":["b",{"id":"a"}]}"#, None, "a list that is not of texts and numbers"),
         ("ne_x", r#"{"who":["b",5]}"#, None, "a number cannot be told from a stored text"),
+        ("among", own, Some(true), "the known one is the stored one"),
+        ("among", unread, None, "one that cannot be told may be the stored one"),
+        ("among", nulls, None, "no one of them is known"),
+        ("among", none, Some(false), "nothing is among none"),
+        ("among", other, Some(false), "every one is known, and none is the stored one"),
+        ("among", r#"{"who":["b",true]}"#, None, "a list that is not of texts and numbers"),
+        ("among", r#"{"who":["a",true]}"#, None, "a list that is not of texts and numbers"),
+        ("outside", own, Some(false), "the known one is the stored one"),
+        ("outside", unread, None, "one that cannot be told may be the stored one"),
+        ("outside", nulls, None, "no one of them is known"),
+        ("outside", none, Some(true), "nothing is among none"),
+        ("outside", other, Some(true), "every one is known, and none is the stored one"),
+        ("outside", r#"{"who":["b",true]}"#, None, "a list that is not of texts and numbers"),
+        ("outside", r#"{"who":["b",["a"]]}"#, None, "a list that is not of texts and numbers"),
         ("lt_x", r#"{"who":[1,2]}"#, None, "an order asks one value"),
         ("prefix_x", both, None, "a test of a text asks one value"),
         ("two", r#"{"who":["b","a"],"team":"blue"}"#, Some(true), "both terms hold"),

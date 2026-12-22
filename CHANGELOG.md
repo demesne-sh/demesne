@@ -19,8 +19,14 @@ matches to an index kept `WHERE <column> IS NOT NULL`.
 
 A claim's value for `eq`, `ne`, `includes` or `not_includes` in a `via conditions`
 relation may be a JSON array, read as "any of these". It was unknown, so a
-condition whose claim already sends one may now be decided. See
-`docs/via-conditions.md`.
+condition whose claim already sends one may now be decided. A `null` element leaves
+unknown what the others don't settle.
+
+`in` and `not_in` read such a list the same way. They skipped a `null`, a boolean, an
+array or an object, so `not_in` held for a caller's `["b", null]`; it is now unknown,
+and so is `in`, unless a known element equals the stored value. A list with a
+boolean, an array or an object in it is unknown throughout. An empty list is decided
+as before. See `docs/via-conditions.md`.
 
 ### A transient set may be the principal of a keyed edge
 
@@ -41,8 +47,8 @@ operation may be lent once plainly and once at the level. See `docs/markers.md`.
 ### An exclusion by a transient set refuses a request without the claim
 
 A relation to a `transient set` that narrows a rule, under a `not` or inside a
-`none`, now counts as holding when the claim is absent or `null`, so the request is
-refused. It read as an empty list, and a request that lost the claim was let in.
+`none`, now counts as holding when the claim is absent, is `null` or lists a `null`, so the
+request is refused. It read as an empty list, and a request that lost the claim was let in.
 `[]` still means none. **Before upgrading, check that sessions mint `[]`**, or write
 `@claim("<key>", null) + not <relation>` where an absent claim means none.
 `validate` names each such term, unless `--carries` names the claim, and names a

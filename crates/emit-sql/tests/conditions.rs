@@ -46,7 +46,7 @@ fn the_function_is_false_when_a_condition_fails_and_unknown_when_one_cannot_be_d
         "ELSE (CASE WHEN c.num IS NOT NULL THEN c.num = x_num WHEN c.at IS NOT NULL THEN c.at = x_at ELSE c.txt = x_txt COLLATE \"C\" END) END;",
         "WHEN \'ne\' THEN holds := CASE WHEN jsonb_typeof(x_v) = 'array' THEN NOT (SELECT CASE WHEN count(*) FILTER (WHERE jsonb_typeof(one.v) <> 'null') = 0",
         "WHEN \'lt\' THEN holds := CASE WHEN c.num IS NOT NULL THEN c.num < x_num WHEN c.at IS NOT NULL THEN c.at < x_at END",
-        "WHEN \'not_in\' THEN holds := NOT (CASE WHEN jsonb_typeof(x_v) = 'array' THEN EXISTS (",
+        "WHEN \'not_in\' THEN holds := NOT (CASE WHEN jsonb_typeof(x_v) = 'array' THEN (SELECT CASE WHEN bool_or(jsonb_typeof(e) NOT IN ('string', 'number', 'null')) THEN NULL WHEN ",
         "WHEN \'includes\' THEN holds := CASE WHEN jsonb_typeof(x_v) = 'array' THEN (SELECT",
         "ELSE (x_scalar = ANY(c.list)) END;",
         "WHEN \'not_includes\' THEN holds := CASE WHEN jsonb_typeof(x_v) = 'array' THEN NOT (SELECT",

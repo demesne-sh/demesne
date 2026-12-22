@@ -22,7 +22,7 @@ Each comparison reads *stored, operator, caller's value*:
 | `eq`, `ne` | number, text or instant | the same |
 | `lt`, `le`, `gt`, `ge` | number or instant | the same |
 | `not_before`, `not_after` | instant | none: compared with `now()` |
-| `in`, `not_in` | number or text | a JSON array |
+| `in`, `not_in` | number or text | a JSON array of numbers and texts |
 | `includes`, `not_includes` | list | one value |
 | `contains`, `prefix`, `suffix`, and `not_` of each | text | text |
 | `caller_contains`, `caller_prefix`, `caller_suffix`, and `not_` of each | text | text, the other way round |
@@ -37,6 +37,10 @@ does. For a caller who is `["ann", null]`, `eq` holds on what `ann` owns and is
 unknown on the rest, and `ne` is never true. An empty array leaves the
 condition unknown, and so does one of nulls alone, or one with an element that
 is a boolean, an array or an object.
+
+`in` and `not_in` read a list the same way, but an empty array is decided:
+nothing is in it. With a `null` element they are unknown unless another element
+equals the stored value.
 
 The answer has three values. It is false when any condition is decided false.
 It is unknown when none is false and one cannot be decided: the claim has no
