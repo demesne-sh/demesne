@@ -60,7 +60,6 @@ object session_again {
   table sessions
   scoped estate
   relation itself: session via object session->lent on id
-  permission known = itself @rls predicate
   projection sessions_again(id text) = @claim("act", "show") and itself
 }
 object folder {
@@ -90,7 +89,6 @@ object long_session {
   table sessions
   scoped estate
   relation attached: long_rule via object long_rule->shown on id
-  permission known = attached @rls predicate
   projection sessions_long(id text) = @claim("act", "show") and attached
 }
 "#;

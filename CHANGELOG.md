@@ -15,6 +15,13 @@ migration drops it.
 `not @row(<column>, null)` is written `NOT (<column> IS NULL)`, which Postgres
 matches to an index kept `WHERE <column> IS NOT NULL`.
 
+### A stored condition may be asked of a list
+
+A claim's value for `eq`, `ne`, `includes` or `not_includes` in a `via conditions`
+relation may be a JSON array, read as "any of these". It was unknown, so a
+condition whose claim already sends one may now be decided. See
+`docs/via-conditions.md`.
+
 ## v15.0.0
 
 ### A projection that takes a value

@@ -73,6 +73,25 @@ fn text_test(name: &str, s: &Stored, v: &Value) -> Option<bool> {
     })
 }
 
+fn any_of(op: &str, s: &Stored, items: &[Value]) -> Option<bool> {
+    if items.is_empty() || items.iter().any(|i| !matches!(i, Value::Num(_) | Value::Txt(_))) {
+        return None;
+    }
+    let (positive, negated) = match op {
+        "eq" | "ne" => ("eq", op == "ne"),
+        _ => ("includes", op == "not_includes"),
+    };
+    let one = |i: &Value| match (positive, i, s.list) {
+        ("eq", _, _) => ordering(s, i, true).map(|o| o == std::cmp::Ordering::Equal),
+        (_, Value::Num(n), Some(list)) => Some(list.contains(&format!("{n}").as_str())),
+        (_, Value::Txt(t), Some(list)) => Some(list.contains(t)),
+        _ => None,
+    };
+    let each: Vec<Option<bool>> = items.iter().map(one).collect();
+    let any = if each.contains(&Some(true)) { Some(true) } else { each.into_iter().collect::<Option<Vec<_>>>().map(|_| false) };
+    any.map(|any| any != negated)
+}
+
 fn holds(op: &str, s: &Stored, v: &Value) -> bool {
     use std::cmp::Ordering::{Equal, Greater, Less};
     let among = |items: &[Value]| {
@@ -87,6 +106,9 @@ fn holds(op: &str, s: &Stored, v: &Value) -> bool {
         _ => None,
     };
     let listed = || s.list.zip(scalar.as_ref()).map(|(list, c)| list.contains(&c.as_str()));
+    if let (Value::List(items), "eq" | "ne" | "includes" | "not_includes") = (v, op) {
+        return any_of(op, s, items) == Some(true);
+    }
     let answer = match op {
         "eq" => ordering(s, v, true).map(|o| o == Equal),
         "ne" => ordering(s, v, true).map(|o| o != Equal),
@@ -195,6 +217,14 @@ fn caller_values() -> Vec<Value> {
         Value::List(&LIST_A),
         Value::List(&LIST_B),
         Value::List(&[]),
+        Value::List(&[Value::Txt("beta"), Value::Txt("alpha")]),
+        Value::List(&[Value::Txt("gamma"), Value::Txt("zeta")]),
+        Value::List(&[Value::Txt("alpha")]),
+        Value::List(&[Value::Num(5.0)]),
+        Value::List(&[Value::Txt("2026-03-01T00:00:20Z"), Value::Txt("2026-03-01T00:00:10Z")]),
+        Value::List(&[Value::Txt("2026-03-01T00:00:20Z"), Value::Txt("yesterday")]),
+        Value::List(&[Value::Txt("alpha"), Value::List(&[Value::Txt("alpha")])]),
+        Value::List(&[Value::Txt("alpha"), Value::Point(1.0, 0.0)]),
         Value::Point(1.0, 0.0),
         Value::Point(0.0, -179.5),
         Value::Point(51.5, -0.12),
@@ -469,4 +499,61 @@ fn an_exception_whose_condition_cannot_be_decided_bars() {
     }
     db.batch_execute("RESET request.jwt.claims").expect("reset the claims");
     db.batch_execute(&format!("RESET search_path; DROP SCHEMA {rows} CASCADE; DROP SCHEMA {auth} CASCADE;")).expect("drop the schemas");
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_list_from_the_caller_is_any_of_these_and_no_list_decides_nothing() {
+    let mut db = connect();
+    install(&mut db, "demesne_condl", "");
+    db.batch_execute(
+        "INSERT INTO doc_terms (object_id, term, op, txt) VALUES ('eq_x', 'who', 'eq', 'a'), ('ne_x', 'who', 'ne', 'a'), ('eq_null', 'who', 'eq', NULL),
+           ('ne_null', 'who', 'ne', NULL), ('ni_null', 'who', 'not_includes', NULL), ('prefix_x', 'who', 'prefix', 'a'), ('two', 'who', 'eq', 'a'), ('two', 'team', 'eq', 'blue');
+         INSERT INTO doc_terms (object_id, term, op, list) VALUES ('in_x', 'who', 'includes', '{x,a}'), ('ni_x', 'who', 'not_includes', '{x,a}'),
+           ('in_none', 'who', 'includes', '{}'), ('ni_none', 'who', 'not_includes', '{}');
+         INSERT INTO doc_terms (object_id, term, op, num) VALUES ('lt_x', 'who', 'lt', 5);",
+    )
+    .expect("the terms");
+    let answer = |db: &mut Client, object: &str, facts: &str| -> Option<bool> {
+        db.execute("SELECT set_config('request.jwt.claims', '{\"facts\":' || $1::text || '}', false)", &[&facts]).expect("the claims");
+        db.query_one("SELECT demesne_condl_auth.doc_fits_hold($1, ($2::text)::jsonb)", &[&object, &facts]).expect("the answer").get(0)
+    };
+    let (both, other, none) = (r#"{"who":["b","a"]}"#, r#"{"who":["b","c"]}"#, r#"{"who":[]}"#);
+    for (object, facts, want, why) in [
+        ("eq_x", both, Some(true), "one of them is the stored one"),
+        ("eq_x", other, Some(false), "none of them is"),
+        ("eq_x", none, None, "nobody is an empty list of people"),
+        ("eq_null", both, None, "nothing is stored"),
+        ("ne_x", both, Some(false), "one of them is the one kept out"),
+        ("ne_x", other, Some(true), "none of them is kept out"),
+        ("ne_x", none, None, "an empty list is not somebody else"),
+        ("ne_null", both, None, "nothing is stored"),
+        ("in_x", both, Some(true), "the stored list holds one of them"),
+        ("in_x", other, Some(false), "it holds none"),
+        ("in_x", none, None, "an empty list"),
+        ("in_none", both, Some(false), "a stored list of nobody"),
+        ("ni_x", both, Some(false), "it holds one of them"),
+        ("ni_x", other, Some(true), "it holds none"),
+        ("ni_x", none, None, "an empty list"),
+        ("ni_none", both, Some(true), "a stored list of nobody"),
+        ("ni_null", both, None, "no list is stored"),
+        ("eq_x", r#"{"who":["a",null]}"#, None, "a list that is not of texts and numbers"),
+        ("ne_x", r#"{"who":["b",{"id":"a"}]}"#, None, "a list that is not of texts and numbers"),
+        ("ne_x", r#"{"who":["b",5]}"#, None, "a number cannot be told from a stored text"),
+        ("lt_x", r#"{"who":[1,2]}"#, None, "an order asks one value"),
+        ("prefix_x", both, None, "a test of a text asks one value"),
+        ("two", r#"{"who":["b","a"],"team":"blue"}"#, Some(true), "both terms hold"),
+        ("two", r#"{"who":["b","a"],"team":"red"}"#, Some(false), "the other term fails"),
+        ("two", r#"{"who":["b","a"]}"#, None, "the other term has no value"),
+    ] {
+        assert_eq!(answer(&mut db, object, facts), want, "{object} with {facts}: {why}");
+    }
+    let mut tx = db.transaction().expect("one transaction");
+    for (facts, want) in [(both, Some(true)), (r#"{"who":"b"}"#, Some(false)), (other, Some(false)), (r#"{"who":"a"}"#, Some(true)), (none, None)] {
+        tx.execute("SELECT set_config('request.jwt.claims', '{\"facts\":' || $1::text || '}', true)", &[&facts]).expect("the claims");
+        let got: Option<bool> = tx.query_one("SELECT demesne_condl_auth.doc_fits_hold('eq_x', ($1::text)::jsonb)", &[&facts]).expect("the answer").get(0);
+        assert_eq!(got, want, "{facts}: one caller's answer is never another's");
+    }
+    tx.rollback().expect("rollback");
+    db.batch_execute("RESET search_path; DROP SCHEMA demesne_condl_rows CASCADE; DROP SCHEMA demesne_condl_auth CASCADE;").expect("drop the schemas");
 }

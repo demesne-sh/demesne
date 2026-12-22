@@ -271,11 +271,11 @@ exit: 0
     },
     {
       "object": "function auth.doc_terms_hold(text, text, jsonb)",
-      "digest": "4b783b5722af8208ad7121b0561cd10893ce8fa7059543b63032498d7698ead6"
+      "digest": "a8649dd203c05d458bde5d4de2314a837eee80b87c67093e655510a5c1ca96e9"
     },
     {
       "object": "function auth.doc_terms_hold_inside(text, text, jsonb)",
-      "digest": "ad9ad4f2514b5fcf21203046e8194bd51c7de803735409d524b1629c4af08d19"
+      "digest": "5e479fa189650346a9a7cfeeef79849fe980d7aea92a9ae84f10568d11dac3e4"
     },
     {
       "object": "function auth.keeper_memberin_space(text, text)",

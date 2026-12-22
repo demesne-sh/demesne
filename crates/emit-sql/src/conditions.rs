@@ -9,6 +9,22 @@ const SPHERE_RADIUS_KM: &str = "6371.0";
 
 const INSTANT_FN: &str = "demesne_instant";
 
+fn any_of_the_callers(schema: &str, c: &ViaConditions, of_one: &str) -> String {
+    let at = &c.at_col;
+    format!(
+        "(SELECT CASE WHEN count(*) = 0 OR bool_or(jsonb_typeof(one.v) NOT IN ('string', 'number')) THEN NULL WHEN bool_or(one.holds) THEN true WHEN bool_or(one.holds IS NULL) THEN NULL ELSE false END FROM (SELECT x.v, {of_one} AS holds FROM (SELECT e.v, CASE WHEN jsonb_typeof(e.v) = 'number' THEN (e.v #>> '{{}}')::double precision END AS num, CASE WHEN jsonb_typeof(e.v) = 'string' THEN e.v #>> '{{}}' END AS txt, CASE WHEN c.{at} IS NOT NULL AND jsonb_typeof(e.v) = 'string' THEN {schema}.{INSTANT_FN}(e.v #>> '{{}}') END AS at, CASE WHEN jsonb_typeof(e.v) IN ('string', 'number') THEN e.v #>> '{{}}' END AS scalar FROM jsonb_array_elements(x_v) e(v)) x) one)"
+    )
+}
+
+fn one_or_any(any: &str, one: &str) -> String {
+    format!("CASE WHEN jsonb_typeof(x_v) = 'array' THEN {any} ELSE ({one}) END")
+}
+
+fn equals_one(c: &ViaConditions) -> String {
+    let (num, txt, at) = (&c.num_col, &c.txt_col, &c.at_col);
+    format!("CASE WHEN c.{num} IS NOT NULL THEN c.{num} = x.num WHEN c.{at} IS NOT NULL THEN c.{at} = x.at ELSE c.{txt} = x.txt COLLATE \"C\" END")
+}
+
 fn compared(op: &str, c: &ViaConditions) -> String {
     let (num, txt, at) = (&c.num_col, &c.txt_col, &c.at_col);
     format!("CASE WHEN c.{num} IS NOT NULL THEN c.{num} {op} x_num WHEN c.{at} IS NOT NULL THEN c.{at} {op} x_at ELSE c.{txt} {op} x_txt COLLATE \"C\" END")
@@ -44,11 +60,12 @@ fn within_km(sql: &Sql, c: &ViaConditions) -> Option<String> {
 }
 
 fn operators(sql: &Sql, c: &ViaConditions) -> Vec<(String, String)> {
-    let txt = &c.txt_col;
+    let (txt, schema) = (&c.txt_col, sql.s.definer_schema());
     let mut ops: Vec<(String, String)> = Vec::new();
     let mut add = |name: &str, holds: String| ops.push((name.to_string(), holds));
-    add("eq", compared("=", c));
-    add("ne", compared("<>", c));
+    let equal = any_of_the_callers(schema, c, &equals_one(c));
+    add("eq", one_or_any(&equal, &compared("=", c)));
+    add("ne", one_or_any(&format!("NOT {equal}"), &compared("<>", c)));
     for (name, op) in [("lt", "<"), ("le", "<="), ("gt", ">"), ("ge", ">=")] {
         add(name, ordered(op, c));
     }
@@ -56,8 +73,9 @@ fn operators(sql: &Sql, c: &ViaConditions) -> Vec<(String, String)> {
     add("not_in", format!("NOT ({})", among_the_callers(c)));
     if let Some(list) = &c.list_col {
         let includes = format!("x_scalar = ANY(c.{list})");
-        add("includes", includes.clone());
-        add("not_includes", format!("CASE WHEN x_scalar IS NOT NULL AND c.{list} IS NOT NULL THEN NOT ({includes}) END"));
+        let any = any_of_the_callers(schema, c, &format!("x.scalar = ANY(c.{list})"));
+        add("includes", one_or_any(&any, &includes));
+        add("not_includes", one_or_any(&format!("NOT {any}"), &format!("CASE WHEN x_scalar IS NOT NULL AND c.{list} IS NOT NULL THEN NOT ({includes}) END")));
     }
     let text_tests = [
         ("contains", format!("strpos(c.{txt}, x_txt) > 0")),
