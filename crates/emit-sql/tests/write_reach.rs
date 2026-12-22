@@ -457,11 +457,11 @@ fn a_select_permission_or_requirement_past_the_limit_refuses_every_write_it_woul
     assert_eq!(warnings.len(), 1, "{warnings:#?}");
     assert!(warnings[0].contains("the select permission note.view expands past 512 conjunctions"), "{warnings:#?}");
     let errs = errors(&note(&format!(
-        "  permission view = owner @rls maps select\n  permission edit = owner @rls maps update\n  require edit = {}",
+        "  permission view = owner @rls maps select\n  permission edit = owner @rls maps update\n  require view = {}",
         alternatives(10)
     )));
     assert_eq!(errs.len(), 1, "{errs:#?}");
-    assert!(errs[0].contains(&format!("permission note.edit maps update, but `require edit` {PAST_LIMIT}")), "{errs:#?}");
+    assert!(errs[0].contains(&format!("permission note.edit maps update, but `require view` {PAST_LIMIT}")), "{errs:#?}");
 }
 
 #[test]
@@ -480,14 +480,13 @@ fn kinds(pairs: usize) -> String {
 }
 
 #[test]
-fn a_subjects_own_reach_is_multiplied_by_its_requirement_only_where_select_needs_it() {
+fn a_subjects_own_reach_past_the_limit_with_its_requirement_is_refused() {
     let second = "subject auditor  { anchor platform; reach via grant support; identifies aud; roles none }\nsubject admin ";
-    let past = format!("permission project.edit maps update, but a subject's own reach on this object {PAST_LIMIT}");
-    let refused = |more: &str| {
-        errors(&supported(&format!("\n  require edit = {}{more}", kinds(9))).replacen("subject admin ", second, 1)).iter().any(|e| e.contains(&past))
-    };
-    assert!(!refused(""), "select shows it whatever the requirement says");
-    assert!(refused("\n  require view = @kind(\"a0\")"));
+    let errs = errors(&supported(&format!("\n  require edit = {}", kinds(9))).replacen("subject admin ", second, 1));
+    assert!(
+        errs.iter().any(|e| e.contains(&format!("permission project.edit maps update, but a subject's own reach on this object {PAST_LIMIT}"))),
+        "{errs:#?}"
+    );
 }
 
 const TWO_WAYS: &str = r#"admit update = (owner and @row(s0, "a")) + (owner and @row(s0, "b"))"#;
@@ -499,7 +498,9 @@ fn arm_errors(view: &str, rest: &str) -> Vec<String> {
 
 #[test]
 fn an_arm_select_shows_by_itself_is_taken_however_large_its_requirement() {
-    assert_eq!(arm_errors("owner", &format!("{TWO_WAYS}\n  require edit = {}", kinds(9))), [] as [String; 0]);
+    for pairs in [9, 10] {
+        assert_eq!(arm_errors("owner", &format!("{TWO_WAYS}\n  require edit = {}", kinds(pairs))), [] as [String; 0], "{pairs} pairs");
+    }
 }
 
 #[test]
@@ -524,6 +525,17 @@ fn an_arm_select_does_not_show_is_refused_beside_any_requirement() {
         let errs = arm_errors("owner", &format!("{arm}\n  require edit = {require}"));
         assert!(errs.len() == 1 && errs[0].contains("admits callers the select permission note.view does not reach"), "{require}: {errs:#?}");
     }
+}
+
+#[test]
+fn a_requirement_past_the_limit_by_itself_refuses_only_a_write_that_needs_it() {
+    let past = |errs: &[String]| errs.len() == 1 && errs[0].contains(PAST_LIMIT);
+    let unshown = arm_errors("owner", &format!("admit update = owner + grantee:write\n  require edit = {}", kinds(10)));
+    assert!(past(&unshown), "the select permission doesn't show the arm by itself: {unshown:#?}");
+    let unread = arm_errors("owner", &format!("admit update = owner\n  require view = @kind(\"z\")\n  require edit = {}", kinds(10)));
+    assert!(past(&unread), "`require view` doesn't show the arm by itself: {unread:#?}");
+    let read = arm_errors("owner", &format!("admit update = owner and @kind(\"z\")\n  require view = @kind(\"z\")\n  require edit = {}", kinds(10)));
+    assert_eq!(read, [] as [String; 0]);
 }
 
 #[test]

@@ -405,7 +405,7 @@ struct ObjectReach<'a> {
     sel: Option<&'a Perm>,
     sel_permission: Vec<Conj>,
     sel_requirement: Vec<Conj>,
-    requirements: [(&'static str, Vec<Conj>); 2],
+    requirements: [(&'static str, Result<Vec<Conj>, TooLarge>); 2],
     writes: Vec<(&'a Perm, &'static str)>,
     admits: Vec<(&'a Admit, &'static str)>,
 }
@@ -420,17 +420,20 @@ impl<'a> ObjectReach<'a> {
         Ok(None)
     }
 
-    fn within(&self, conjs: &[Conj], requirement: &[Conj], part: &[Conj]) -> Result<bool, TooLarge> {
+    fn within(&self, conjs: &[Conj], requirement: Result<&[Conj], TooLarge>, part: &[Conj]) -> Result<bool, TooLarge> {
         let shown = |c: &Conj| part.iter().any(|e| self.imp.conj(c, e));
-        if requirement.iter().all(shown) {
+        if requirement.is_ok_and(|r| r.iter().all(shown)) {
             return Ok(true);
         }
         let not_alone: Vec<Conj> = conjs.iter().filter(|c| !shown(c)).cloned().collect();
-        Ok(with_requirement(&not_alone, requirement)?.iter().all(shown))
+        if not_alone.is_empty() {
+            return Ok(true);
+        }
+        Ok(with_requirement(&not_alone, requirement?)?.iter().all(shown))
     }
 
-    fn requirement(&self, op: &str) -> &[Conj] {
-        self.requirements.iter().find(|(o, _)| *o == op).map_or(&[], |(_, r)| r.as_slice())
+    fn requirement(&self, op: &str) -> Result<&[Conj], TooLarge> {
+        self.requirements.iter().find(|(o, _)| *o == op).map_or(Ok(&[]), |(_, r)| r.as_deref().map_err(|e| *e))
     }
 
     fn writes_op(&self, op: &str) -> bool {
@@ -466,16 +469,17 @@ fn quoted_terms(trees: &[PermNode]) -> String {
 }
 
 impl Sql<'_> {
-    fn requirement_dnf(&self, o: &Object, pm: Option<&Perm>) -> Result<Option<Vec<Conj>>, String> {
-        let Some(pm) = pm else { return Ok(Some(vec![BTreeSet::new()])) };
-        let Ok(req) = self.perm_require_sql(o, pm, self.s.owner_subject(leaf(o))) else { return Ok(None) };
-        if req.is_empty() {
-            return Ok(Some(vec![BTreeSet::new()]));
-        }
-        dnf(&parse(&req), false).map(Some).map_err(|TooLarge| format!("`require {}`", pm.verb))
+    fn requirement_dnf(&self, o: &Object, pm: Option<&Perm>) -> Option<Result<Vec<Conj>, TooLarge>> {
+        let Some(pm) = pm else { return Some(Ok(vec![BTreeSet::new()])) };
+        let req = self.perm_require_sql(o, pm, self.s.owner_subject(leaf(o))).ok()?;
+        Some(if req.is_empty() { Ok(vec![BTreeSet::new()]) } else { dnf(&parse(&req), false) })
     }
 
-    fn op_requirement(&self, o: &Object, op: &str) -> Result<Option<Vec<Conj>>, String> {
+    fn select_requirement_dnf(&self, o: &Object, sel: Option<&Perm>) -> Result<Option<Vec<Conj>>, String> {
+        self.requirement_dnf(o, sel).transpose().map_err(|TooLarge| format!("`require {}`", sel.map_or("", |p| p.verb.as_str())))
+    }
+
+    fn op_requirement(&self, o: &Object, op: &str) -> Option<Result<Vec<Conj>, TooLarge>> {
         self.requirement_dnf(o, o.perms.iter().find(|p| p.has_layer("rls") && p.maps() == op))
     }
 
@@ -506,9 +510,12 @@ impl Sql<'_> {
             return Ok(None);
         }
         let sel = select_perm(o);
-        let (Some(sel_permission), Some(sel_requirement), Some(update), Some(delete)) =
-            (self.select_permission_dnf(o, sel, virt)?, self.requirement_dnf(o, sel)?, self.op_requirement(o, "update")?, self.op_requirement(o, "delete")?)
-        else {
+        let (Some(sel_permission), Some(sel_requirement), Some(update), Some(delete)) = (
+            self.select_permission_dnf(o, sel, virt)?,
+            self.select_requirement_dnf(o, sel)?,
+            self.op_requirement(o, "update"),
+            self.op_requirement(o, "delete"),
+        ) else {
             return Ok(None);
         };
         Ok(Some(ObjectReach { imp, obj: o, sel, sel_permission, sel_requirement, requirements: [("update", update), ("delete", delete)], writes, admits }))
