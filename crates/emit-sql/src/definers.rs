@@ -21,7 +21,7 @@ use demesne_model::{ListedBorrow, SomeListing, SpecExt};
 use demesne_runtime::quote_literal;
 use demesne_syntax::{
     ArgSrc, Closure, DeclaredScope, Grant, MarkerClosure, Matching, Nearest, Object, Perm, PermNode, ProbeAnswer, Relation, Repr, RoleStore, Subject, Term,
-    ViaClosure, ViaColumn, ViaComposition, ViaGrant, ViaGroup, ViaObject, Vocabulary,
+    TextLanguage, ViaClosure, ViaColumn, ViaComposition, ViaGrant, ViaGroup, ViaObject, Vocabulary,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -2384,20 +2384,36 @@ impl Sql<'_> {
     }
 
     fn matched_by_the_values(&self, obj: &Object, p: &demesne_syntax::Projection) -> Vec<String> {
+        p.matching.iter().filter_map(|m| self.matched_by(obj, p, m)).collect()
+    }
+
+    fn matched_by(&self, obj: &Object, p: &demesne_syntax::Projection, m: &Matching) -> Option<String> {
         let table = &obj.table;
         let value = |name: &str| p.given.iter().find(|g| g.name == name).map(demesne_syntax::GivenValue::parameter);
-        p.matching
-            .iter()
-            .filter_map(|m| match m {
-                Matching::Equals { col, value: v } => value(v).map(|v| format!("{table}.{col} = {v}")),
-                Matching::Holds { col, value: v } => value(v).map(|v| format!("{table}.{col} @> ARRAY[{v}]")),
-                Matching::External { func, args } => {
-                    let args: Vec<String> = args.iter().map(|a| value(a).unwrap_or_else(|| format!("{table}.{a}"))).collect();
-                    Some(format!("{}.{func}({})", self.s.definer_schema(), args.join(", ")))
-                }
-                _ => None,
-            })
-            .collect()
+        match m {
+            Matching::Equals { col, value: v } => value(v).map(|v| format!("{table}.{col} = {v}")),
+            Matching::Holds { col, value: v } => value(v).map(|v| format!("{table}.{col} @> ARRAY[{v}]")),
+            Matching::External { func, args } => {
+                let args: Vec<String> = args.iter().map(|a| value(a).unwrap_or_else(|| format!("{table}.{a}"))).collect();
+                Some(format!("{}.{func}({})", self.s.definer_schema(), args.join(", ")))
+            }
+            Matching::Starts { col, value: v, language } => {
+                let language = match language {
+                    TextLanguage::Given(name) => value(name)?,
+                    TextLanguage::Named(name) => quote_literal(name),
+                };
+                Some(format!("{table}.{col} @@ to_tsquery({language}::regconfig, {})", words_beginning(&value(v)?)))
+            }
+            Matching::Near { col, value: v } => {
+                let trigrams = self.s.extensions.iter().find(|e| e.name == "pg_trgm")?.schema();
+                Some(format!("{table}.{col} OPERATOR({trigrams}.%>) {}", value(v)?))
+            }
+            Matching::Any(tests) => {
+                let tests: Vec<String> = tests.iter().filter_map(|t| self.matched_by(obj, p, t)).collect();
+                Some(format!("({})", tests.join(" OR ")))
+            }
+            _ => None,
+        }
     }
 
     fn def_emit_point_checks(&self, out: &mut Vec<GenFn>, virt: &Virtual) -> R<()> {
@@ -2711,6 +2727,10 @@ fn who_may_run(fns: &mut [GenFn], asked: &[(String, &str)], callable: &BTreeSet<
         };
     }
     Ok(())
+}
+
+fn words_beginning(value: &str) -> String {
+    format!(r"'''' || replace(replace(NULLIF({value}, ''), E'\\', E'\\\\'), '''', '''''') || ''':*'")
 }
 
 #[cfg(test)]

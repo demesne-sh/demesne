@@ -4,8 +4,8 @@ use crate::ast::{
     ExcludedKind, ExcludedUse, Exclusion, ExportParameter, Extension, External, ExternalArg, FieldRule, FieldScopeEntry, FieldScopes, Gate, GivenValue, Grant,
     GrantAdmits, GrantAnyone, GrantRole, GrantScope, GrantUse, Guard, GuardOp, Implication, Level, Marker, MarkerClosure, MarkerLend, Matching, Membership,
     Nearest, Object, Perm, PermNode, PermissionExport, PointCheck, Pos, Preset, Probe, ProbeAnswer, ProcEntry, Procedures, Projection, Quantifier, Relation,
-    RelationKind, Repr, Require, RoleForm, RoleStore, SessionRel, SomeScope, Spec, Subject, Template, Term, TermKind, Topology, TrackOwner, Unexcluded,
-    UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant, ViaGroup, ViaMemberIn, ViaObject, Vocabulary,
+    RelationKind, Repr, Require, RoleForm, RoleStore, SessionRel, SomeScope, Spec, Subject, Template, Term, TermKind, TextLanguage, Topology, TrackOwner,
+    Unexcluded, UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant, ViaGroup, ViaMemberIn, ViaObject, Vocabulary,
 };
 use crate::lexer::{Tok, Token, is_plain_identifier, lex, lex_from};
 use demesne_gocompat::quote;
@@ -2182,7 +2182,31 @@ impl Parser {
     }
 
     fn parse_matching(&mut self) -> PResult<Matching> {
+        if self.peek() != Tok::LParen {
+            return self.parse_match_test();
+        }
+        self.advance();
+        let mut tests = vec![self.parse_match_test()?];
+        self.expect_kw("or")?;
+        tests.push(self.parse_match_test()?);
+        while self.accept_kw("or") {
+            tests.push(self.parse_match_test()?);
+        }
+        self.expect(Tok::RParen)?;
+        Ok(Matching::Any(tests))
+    }
+
+    fn parse_match_test(&mut self) -> PResult<Matching> {
         let first = self.ident()?;
+        if self.accept_kw("starts") {
+            let value = self.ident()?;
+            self.expect_kw("in")?;
+            let language = if self.peek() == Tok::Str { TextLanguage::Named(self.string()?) } else { TextLanguage::Given(self.ident()?) };
+            return Ok(Matching::Starts { col: first, value, language });
+        }
+        if self.accept_kw("near") {
+            return Ok(Matching::Near { col: first, value: self.ident()? });
+        }
         if self.accept_kw("holds") {
             return Ok(Matching::Holds { col: first, value: self.ident()? });
         }

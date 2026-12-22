@@ -158,7 +158,7 @@ pub(crate) fn check_object_refs(s: &Spec, b: &mut Binder, o: &Object) {
         for c in &p.columns {
             b.req_col(&o.table, &c.column, &format!("{oc} projection {}", p.name));
         }
-        for col in p.matching.iter().flat_map(|m| matched_columns(p, m)) {
+        for col in p.matching.iter().flat_map(Matching::tests).flat_map(|m| matched_columns(p, m)) {
             b.req_col(&o.table, col, &format!("{oc} projection {}", p.name));
         }
     }
@@ -420,7 +420,7 @@ pub fn validate_against(s: &Spec, sc: &Schema) -> Result<(), Error> {
 
 fn matched_columns<'a>(p: &'a Projection, m: &'a Matching) -> Vec<&'a String> {
     match m {
-        Matching::Equals { col, .. } | Matching::Holds { col, .. } => vec![col],
+        Matching::Equals { col, .. } | Matching::Holds { col, .. } | Matching::Starts { col, .. } | Matching::Near { col, .. } => vec![col],
         Matching::External { args, .. } => args.iter().filter(|a| !p.given.iter().any(|g| &g.name == *a)).collect(),
         _ => Vec::new(),
     }

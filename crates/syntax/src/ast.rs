@@ -1934,6 +1934,32 @@ pub enum Matching {
     Holds { col: String, value: String },
     /// `<predicate>(<column or value>, …)`: a declared `external predicate` of the row's columns and the values.
     External { func: String, args: Vec<String> },
+    /// `<column> starts <value> in <language>`: the `tsvector` column has words that begin with the value's.
+    Starts { col: String, value: String, language: TextLanguage },
+    /// `<column> near <value>`: the text column has words close to the value, by the trigrams they share.
+    Near { col: String, value: String },
+    /// `(<test> or <test> …)`: at least one of the tests holds.
+    Any(Vec<Matching>),
+}
+
+impl Matching {
+    /// Returns the single tests this one is made of: those of an `or`, or itself.
+    #[must_use]
+    pub fn tests(&self) -> &[Self] {
+        match self {
+            Self::Any(tests) => tests,
+            _ => std::slice::from_ref(self),
+        }
+    }
+}
+
+/// The text search configuration a `starts` test reads the value in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TextLanguage {
+    /// A value the projection takes.
+    Given(String),
+    /// A configuration the spec names.
+    Named(String),
 }
 
 /// A `projection`: named columns of the rows an expression admits, read without the object's own permission.

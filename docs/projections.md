@@ -60,10 +60,36 @@ test joined with `and`:
 | `<column> = <value>` | `column = p_value` |
 | `<column> holds <value>` | `column @> ARRAY[p_value]`, which a GIN index serves |
 | `<predicate>(<column or value>, …)` | a declared `external predicate` |
+| `<column> starts <value> in <language>` | `column @@ to_tsquery(…)`, which a GIN index on the `tsvector` serves |
+| `<column> near <value>` | `column %> p_value`, which a trigram index serves |
+| `(<test> or <test> …)` | `(… OR …)` |
 
 A value only narrows. The rule after `=` still decides which rows the caller
 may have, and it never reads a value, so a caller can't widen what they see by
 what they pass. Every value taken must be read, and a NULL value matches nothing.
+
+`starts` finds the rows whose words begin with the value's. The language is a text
+search configuration: a value the projection takes, or a name in quotes. The value
+is quoted inside the query, so a sign of the query language in it is only a
+character. Several words match in their order, and an empty value matches nothing.
+
+`near` finds words close to the value, misspelt ones too. It reads the session's
+`pg_trgm.word_similarity_threshold`, and needs `extension pg_trgm` declared, with
+`schema "<name>"` where it isn't in `public`.
+
+```demesne context=estate-spaces
+extension pg_trgm
+
+object doc {
+  table docs
+  scoped estate
+  permission view = @scoped and @row(status, "open") @rls maps select
+  projection docs_found(id text) given (word text, lang text) where (words starts word in lang or title near word) = @kind("member")
+}
+```
+
+An `or` stands in brackets, between single tests. A NULL value fails its own test
+and leaves the others of an `or` to decide.
 
 An external predicate is your own SQL. Write it `LANGUAGE sql`, without
 `SECURITY DEFINER` or a `SET` clause, and Postgres puts its body in the query, so

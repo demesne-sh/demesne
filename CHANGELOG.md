@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Text tests in a projection's `where`
+
+`<column> starts <value> in <language>` finds the rows whose words begin with the
+value's, and `<column> near <value>` those with words close to it, each by the
+operator a GIN index serves. `(<test> or <test>)` asks for either. A search no
+longer needs an `external predicate` of its own. `near` needs `extension pg_trgm`
+declared. See `docs/projections.md`.
+
+A spec without these tests compiles to the same SQL. In the syntax crate
+`Matching` has the variants `Starts`, `Near` and `Any`.
+
+### The local editor answers a request it refuses
+
+`demesne visualise` closed the connection on a refused request before reading it
+to its end, so a client still sending could see a reset in place of the reason.
+
 ## v17.0.0
 
 ### A rule for the row an update leaves: `require written update`

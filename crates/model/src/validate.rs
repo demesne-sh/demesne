@@ -12,8 +12,8 @@ use crate::vocab::to_runtime;
 use demesne_gocompat::{fmt_slice, quote};
 use demesne_syntax::{
     Admit, ArgSrc, DeclaredSource, ExcludedBy, Exclusion, Finding, Grant, GrantUse, Level, Marker, MarkerClosure, Matching, Object, Perm, PermNode,
-    PermissionExport, PointCheck, ProbeAnswer, Projection, Quantifier, Relation, Repr, Require, Spec, Subject, Term, TrackOwner, ViaClosure, ViaComposition,
-    ViaGrant, ViaMemberIn, ViaObject, Vocabulary,
+    PermissionExport, PointCheck, ProbeAnswer, Projection, Quantifier, Relation, Repr, Require, Spec, Subject, Term, TextLanguage, TrackOwner, ViaClosure,
+    ViaComposition, ViaGrant, ViaMemberIn, ViaObject, Vocabulary,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -2081,7 +2081,7 @@ fn check_externals(s: &Spec) -> Vec<Finding> {
             used.insert(t.external_fn().to_string());
         }
     }
-    for m in s.objects.iter().flat_map(|o| &o.projections).flat_map(|p| &p.matching) {
+    for m in s.objects.iter().flat_map(|o| &o.projections).flat_map(|p| &p.matching).flat_map(Matching::tests) {
         if let Matching::External { func, .. } = m {
             used.insert(func.clone());
         }
@@ -2544,9 +2544,13 @@ fn projection_value_faults(s: &Spec, p: &Projection) -> Vec<String> {
         }
     }
     let mut used: HashSet<&str> = HashSet::new();
-    for m in &p.matching {
+    for m in p.matching.iter().flat_map(Matching::tests) {
+        text_match_faults(s, p, m, &mut faults);
         match m {
-            Matching::Equals { col, value } | Matching::Holds { col, value } => {
+            Matching::Equals { col, value } | Matching::Holds { col, value } | Matching::Starts { col, value, .. } | Matching::Near { col, value } => {
+                if let Matching::Starts { language: TextLanguage::Given(language), .. } = m {
+                    used.insert(language);
+                }
                 if given.contains(value.as_str()) {
                     used.insert(value);
                 } else {
@@ -2577,6 +2581,32 @@ fn projection_value_faults(s: &Spec, p: &Projection) -> Vec<String> {
     }
     faults.extend(p.given.iter().filter(|g| !used.contains(g.name.as_str())).map(|g| format!("takes {}, which its `where` never reads", quote(&g.name))));
     faults
+}
+
+fn text_match_faults(s: &Spec, p: &Projection, m: &Matching, faults: &mut Vec<String>) {
+    let mut wants_text = |name: &str, what: &str| {
+        if let Some(g) = p.given.iter().find(|g| g.name == name && g.ty != "text") {
+            faults.push(format!("takes {} of type {}, and {what} is text", quote(name), quote(&g.ty)));
+        }
+    };
+    match m {
+        Matching::Starts { value, language, .. } => {
+            wants_text(value, "the value of a `starts` test");
+            if let TextLanguage::Given(language) = language {
+                wants_text(language, "the language of a `starts` test");
+                if !p.given.iter().any(|g| &g.name == language) {
+                    faults.push(format!("reads its words in {}, which it does not take: name it in `given`, or quote a configuration's name", quote(language)));
+                }
+            }
+        }
+        Matching::Near { value, .. } => {
+            wants_text(value, "the value of a `near` test");
+            if !s.extensions.iter().any(|e| e.name == "pg_trgm") {
+                faults.push("has a `near` test, which needs the trigram extension: declare `extension pg_trgm`".to_string());
+            }
+        }
+        _ => {}
+    }
 }
 
 fn validate_point_checks(s: &Spec) -> Vec<Finding> {
