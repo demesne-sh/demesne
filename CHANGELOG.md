@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v17.0.0
 
 ### A rule for the row an update leaves: `require written update`
 
