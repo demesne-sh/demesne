@@ -158,9 +158,8 @@ fn equally_near_containers_all_decide(db: &mut Client) {
             db.batch_execute(&format!("RESET ALL; {plan}")).expect("the plan");
             for ((who, job), want) in callers.into_iter().zip([first, "-", both, "-"]) {
                 let c = claims("e1", "s_a_low", job);
-                for table in ["notes", "ledgers"] {
-                    assert_eq!(writes(db, &c, table, "s_a_low"), want, "{table} with {who}, after {tie}, planned with {plan}");
-                }
+                let got = ["notes", "ledgers"].map(|table| writes(db, &c, table, "s_a_low"));
+                assert_eq!(got, [want, want], "notes and ledgers with {who}, after {tie}, planned with {plan}");
             }
         }
     }
