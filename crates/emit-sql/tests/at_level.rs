@@ -471,6 +471,35 @@ fn an_arm_above_the_innermost_level_binds_each_level_it_drops_on_every_branch() 
 }
 
 #[test]
+fn an_update_or_delete_arm_at_a_level_needs_a_select_arm_that_drops_as_much() {
+    let bound = "in_site and in_space";
+    let with = |arms: &str| {
+        above(bound).replace(
+            &format!("  admit insert at site = {bound}\n"),
+            &format!("  permission view = author @rls maps select\n  permission edit = author @rls maps update\n  permission drop = author @rls maps delete\n{arms}\n"),
+        )
+    };
+    for (op, arms) in [
+        ("update", format!("  admit update at site = {bound}")),
+        ("delete", format!("  admit delete at site = {bound}")),
+        ("update", format!("  admit select = {bound}\n  admit update at site = {bound}")),
+        ("update", format!("  admit select at space = in_space\n  admit insert, update at site = {bound}")),
+    ] {
+        let err = validation(&with(&arms));
+        assert!(err.contains(&format!("no select arm at site shows the rows it writes: Postgres applies the {op} only")), "{arms}: {err}");
+    }
+    for arms in [
+        format!("  admit select, update, delete at site = {bound}"),
+        format!("  admit select at site = {bound}\n  admit update at site = {bound}"),
+        format!("  admit select at site = {bound}\n  admit delete at space = in_space"),
+        format!("  admit insert at site = {bound}"),
+    ] {
+        let err = validation(&with(&arms));
+        assert!(!err.contains("no select arm"), "{arms}: {err}");
+    }
+}
+
+#[test]
 fn markers_are_lent_above_the_innermost_level_on_the_same_terms() {
     let lending = |arm: &str| {
         above(arm).replace("  scoped estate > site\n", "  scoped estate > site\n  marker making from claim making confines insert\n").replace(

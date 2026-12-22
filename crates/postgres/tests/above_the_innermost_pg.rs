@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 const ROWS: &str = "demesne_above_rows";
 const AUTH: &str = "demesne_above_auth";
 const CALLER: &str = "demesne_above_caller";
+const STEP: usize = 1000;
 
 const SPEC: &str = "topology { level estate level site parent estate level space parent site }
 subject member { anchor space; reach self; identifies sub; roles none; binds owner }
@@ -31,7 +32,9 @@ object note {
   relation author: member via author_id
   permission view = author @rls maps select
   permission add  = author @rls maps insert
-  admit select, insert at site = (in_site and @row(space_id, null)) + (in_site and (told + in_space))
+  permission edit = author @rls maps update
+  permission drop = author @rls maps delete
+  admit select, insert, update, delete at site = (in_site and @row(space_id, null)) + (in_site and (told + in_space))
 }
 ";
 
@@ -151,6 +154,36 @@ fn install(db: &mut Client) {
            END LOOP;
            RETURN done;
          END $$;
+         CREATE FUNCTION removed() RETURNS int[] LANGUAGE plpgsql AS $$
+         DECLARE r tried; done int[] := '{{}}'; n int;
+         BEGIN
+           FOR r IN SELECT * FROM tried LOOP
+             BEGIN
+               DELETE FROM notes WHERE id = r.id;
+               GET DIAGNOSTICS n = ROW_COUNT;
+               IF n = 1 THEN done := done || r.id; END IF;
+               RAISE EXCEPTION USING ERRCODE = 'UNDO1';
+             EXCEPTION WHEN SQLSTATE 'UNDO1' THEN NULL;
+             END;
+           END LOOP;
+           RETURN done;
+         END $$;
+         CREATE FUNCTION moved(among int[]) RETURNS int[] LANGUAGE plpgsql AS $$
+         DECLARE was int; r tried; done int[] := '{{}}'; n int;
+         BEGIN
+           FOREACH was IN ARRAY among LOOP
+             FOR r IN SELECT * FROM tried WHERE id = ANY(among) LOOP
+               BEGIN
+                 UPDATE notes SET estate_id = r.estate_id, site_id = r.site_id, space_id = r.space_id WHERE id = was;
+                 GET DIAGNOSTICS n = ROW_COUNT;
+                 IF n = 1 THEN done := done || was * {STEP} + r.id; END IF;
+                 RAISE EXCEPTION USING ERRCODE = 'UNDO1';
+               EXCEPTION WHEN SQLSTATE 'UNDO1' OR insufficient_privilege THEN NULL;
+               END;
+             END LOOP;
+           END LOOP;
+           RETURN done;
+         END $$;
          RESET search_path;",
         sites.join(", "),
         spaces.join(", "),
@@ -160,8 +193,10 @@ fn install(db: &mut Client) {
     for stmt in [demesne_emit_sql::definers_sql(&defs), rls.enablement_sql(), rls.policy_sql(CALLER)] {
         db.batch_execute(&stmt).unwrap_or_else(|e| panic!("apply: {e}\n{stmt}"));
     }
-    db.batch_execute(&format!("GRANT USAGE ON SCHEMA {ROWS}, {AUTH} TO {CALLER}; GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA {ROWS} TO {CALLER};"))
-        .expect("the grants");
+    db.batch_execute(&format!(
+        "GRANT USAGE ON SCHEMA {ROWS}, {AUTH} TO {CALLER}; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {ROWS} TO {CALLER};"
+    ))
+    .expect("the grants");
 }
 
 fn asked(db: &mut Client, caller: &Caller, question: &str) -> BTreeSet<usize> {
@@ -171,6 +206,33 @@ fn asked(db: &mut Client, caller: &Caller, question: &str) -> BTreeSet<usize> {
     let ids: Vec<i32> = tx.query_one(question, &[]).unwrap_or_else(|e| panic!("{question} by {caller:?}: {e}")).get(0);
     tx.rollback().expect("rollback");
     ids.into_iter().map(|id| usize::try_from(id).expect("a row's place in the grid")).collect()
+}
+
+fn moves_that_differ(db: &mut Client, rows: &[Note]) -> (Vec<String>, usize) {
+    let standing = |n: &Note| {
+        n.author == "zed" && n.estate.is_some() && [Some("t1"), Some("t3"), None].contains(&n.site) && ![Some("p3"), Some("gone")].contains(&n.space)
+    };
+    let among: Vec<usize> = rows.iter().enumerate().filter(|(_, n)| standing(n)).map(|(at, _)| at).collect();
+    let listed: Vec<String> = among.iter().map(ToString::to_string).collect();
+    let question = format!("SELECT moved(ARRAY[{}])", listed.join(", "));
+    let (mut failures, mut across) = (Vec::new(), 0);
+    for caller in callers() {
+        let ways = |at: usize| {
+            let [none, told, borrowed] = caller.by_the_arm(&rows[at]);
+            [caller.by_the_permission(&rows[at]), none, told, borrowed]
+        };
+        let pairs = among.iter().flat_map(|was| among.iter().map(move |now| (*was, *now)));
+        let kept: Vec<(usize, usize)> = pairs.filter(|(was, now)| ways(*was).contains(&true) && ways(*now).contains(&true)).collect();
+        across += kept.iter().filter(|(was, now)| !ways(*was).iter().zip(ways(*now)).any(|(before, after)| *before && after)).count();
+        let want: BTreeSet<usize> = kept.iter().map(|(was, now)| was * STEP + now).collect();
+        let got = asked(db, &caller, &question);
+        failures.extend(
+            got.symmetric_difference(&want).map(|pair| {
+                format!("{caller:?} moves {:?} to {:?}: {}, want {}", rows[pair / STEP], rows[pair % STEP], got.contains(pair), want.contains(pair))
+            }),
+        );
+    }
+    (failures, across)
 }
 
 #[test]
@@ -195,14 +257,18 @@ fn an_arm_above_the_innermost_level_admits_exactly_the_rows_a_plain_model_does()
                 decided[only] += 1;
             }
         }
-        for (what, question) in [("writes", "SELECT written()"), ("reads", "SELECT coalesce(array_agg(id), '{}') FROM notes")] {
+        for (what, question) in [("writes", "SELECT written()"), ("reads", "SELECT coalesce(array_agg(id), '{}') FROM notes"), ("removes", "SELECT removed()")]
+        {
             let got = asked(&mut db, &caller, question);
             failures.extend(
                 got.symmetric_difference(&want).map(|at| format!("{caller:?} {what} {:?}: {}, want {}", rows[*at], got.contains(at), want.contains(at))),
             );
         }
     }
+    let (moves, across) = moves_that_differ(&mut db, &rows);
+    failures.extend(moves);
     db.batch_execute(&format!("DROP SCHEMA {ROWS} CASCADE; DROP SCHEMA {AUTH} CASCADE;")).expect("drop the schemas");
+    assert!(across > 0, "some row is found by one way in and written by another");
     assert!(failures.is_empty(), "{} differ: {:#?}", failures.len(), &failures[..failures.len().min(20)]);
     assert!(refused > 0 && decided.iter().all(|n| *n > 0), "each way in decides a row alone, and some are refused: {decided:?}, {refused}");
 }

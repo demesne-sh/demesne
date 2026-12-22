@@ -1752,6 +1752,8 @@ fn validate_admits(s: &Spec, o: &Object, rels: &Rels) -> Vec<Finding> {
             let what = format!("admit {}", a.ops.join(", "));
             errs.extend(
                 check_dropped_level(s, o, &a.tree, level, rels)
+                    .into_iter()
+                    .chain(writes_no_read_shows(o, a, level))
                     .map(|why| Finding::at(a.pos.line, format!("object {} {what} at {}: {why}", quote(&o.name), quote(level)))),
             );
         }
@@ -1781,6 +1783,17 @@ fn check_dropped_level(s: &Spec, o: &Object, tree: &PermNode, level: &str, rels:
     }
     borrows_a_level_naming_nobody(s, tree, rels, entity, level, &col)
         .or_else(|| dropped[1..].iter().filter(real).find_map(|beneath| check_level_beneath(s, o, tree, (level, beneath.as_str()), rels)))
+}
+
+fn writes_no_read_shows(o: &Object, a: &Admit, level: &str) -> Option<String> {
+    let op = a.ops.iter().find(|op| matches!(op.as_str(), "update" | "delete"))?;
+    let shown = o.admits.iter().filter(|arm| arm.ops.iter().any(|op| op == "select")).filter_map(|arm| arm.at.as_deref());
+    if shown.into_iter().any(|at| o.scope_from(at).iter().any(|l| l == level)) {
+        return None;
+    }
+    Some(format!(
+        "no select arm at {level} shows the rows it writes: Postgres applies the {op} only to rows the SELECT policy shows, so it would change nothing and report success; add `admit select at {level}` with the same terms"
+    ))
 }
 
 fn check_level_beneath(s: &Spec, o: &Object, tree: &PermNode, (named, level): (&str, &str), rels: &Rels) -> Option<String> {

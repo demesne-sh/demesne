@@ -354,6 +354,10 @@ object entry {
 }
 ```
 
+An `update` or a `delete` finds only the rows a read shows, so an arm for either is
+refused unless a `select` arm at the same level, or at one above it, stands beside
+it: without one the write would change nothing and say nothing.
+
 The arm doesn't prove that the folder belongs to that space: a foreign key on both
 columns, or whatever mints the claim, must hold that.
 

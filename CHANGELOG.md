@@ -53,6 +53,9 @@ bind the level by a borrow, as before, and each level beneath it by such a borro
 by `@row(<column>, null)` or by a transient subject on that column. See
 `docs/borrowing.md`.
 
+An `update` or `delete` arm at a level is refused where no `select` arm at that level,
+or at one above it, shows the rows: the write changed nothing and reported success.
+
 ### An exclusion by a transient set refuses a request without the claim
 
 A relation to a `transient set` that narrows a rule, under a `not` or inside a
