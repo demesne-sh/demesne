@@ -63,9 +63,13 @@ impl Held {
         self.choices.is_empty() && self.given.is_subset(&other.given)
     }
 
+    fn can_hold(&self) -> bool {
+        self.choices.iter().all(|c| !c.is_empty())
+    }
+
     fn any(kids: impl Iterator<Item = Self>) -> Self {
         let mut weakest: Vec<Self> = Vec::new();
-        for kid in kids {
+        for kid in kids.filter(Self::can_hold) {
             if !weakest.iter().any(|w| w.gives_no_more_than(&kid)) {
                 weakest.retain(|w| !kid.gives_no_more_than(w));
                 weakest.push(kid);
@@ -200,5 +204,21 @@ mod tests {
             met[usize::from(by_hand)] += 1;
         }
         assert!(met.iter().all(|n| *n > 1_000), "both answers must be met often: {met:?}");
+    }
+
+    #[test]
+    fn a_way_that_can_never_hold_is_not_followed() {
+        let atom = |a: String| Expr::Atom(a);
+        let spec = demesne_syntax::parse("topology { level space }").expect("the spec parses");
+        let imp = implications(&spec);
+        let write = Expr::Or((0..3).map(|i| Expr::And(vec![atom(format!("w{i}")), Expr::Or(Vec::new())])).collect());
+        for pairs in [10, 30] {
+            let requirement = Expr::And((0..pairs).map(|i| Expr::Or(vec![atom(format!("p{i}")), atom(format!("q{i}"))])).collect());
+            let more = Expr::And(vec![requirement.clone(), atom("z".to_string())]);
+            for rule in [&requirement, &more] {
+                assert_eq!(Shown::by(&imp, rule).every_way(&[&write, &requirement]), Ok(Asked::Shown), "{pairs} pairs");
+            }
+            assert_eq!(Shown::by(&imp, &more).every_way(&[&requirement]), Ok(Asked::NotShown), "{pairs} pairs with a write that can hold");
+        }
     }
 }
