@@ -514,7 +514,7 @@ fn an_arm_select_shows_only_with_its_requirement_is_taken_up_to_the_limit_and_re
     assert_eq!(
         arm_errors(
             view,
-            &format!("admit update = (owner and @kind(\"a0\")) + owner\n  require edit = (@kind(\"a0\") and @kind(\"c\")) + (@kind(\"a0\") and @kind(\"d\"))")
+            "admit update = (owner and @kind(\"a0\")) + owner\n  require edit = (@kind(\"a0\") and @kind(\"c\")) + (@kind(\"a0\") and @kind(\"d\"))"
         ),
         [] as [String; 0]
     );
