@@ -12,7 +12,7 @@ const INSTANT_FN: &str = "demesne_instant";
 fn any_of_the_callers(schema: &str, c: &ViaConditions, of_one: &str) -> String {
     let at = &c.at_col;
     format!(
-        "(SELECT CASE WHEN count(*) = 0 OR bool_or(jsonb_typeof(one.v) NOT IN ('string', 'number')) THEN NULL WHEN bool_or(one.holds) THEN true WHEN bool_and(one.holds IS NOT NULL) THEN false END FROM (SELECT x.v, {of_one} AS holds FROM (SELECT e.v, CASE WHEN jsonb_typeof(e.v) = 'number' THEN (e.v #>> '{{}}')::double precision END AS num, CASE WHEN jsonb_typeof(e.v) = 'string' THEN e.v #>> '{{}}' END AS txt, CASE WHEN c.{at} IS NOT NULL AND jsonb_typeof(e.v) = 'string' THEN {schema}.{INSTANT_FN}(e.v #>> '{{}}') END AS at, CASE WHEN jsonb_typeof(e.v) IN ('string', 'number') THEN e.v #>> '{{}}' END AS scalar FROM jsonb_array_elements(x_v) e(v)) x) one)"
+        "(SELECT CASE WHEN count(*) FILTER (WHERE jsonb_typeof(one.v) <> 'null') = 0 OR bool_or(jsonb_typeof(one.v) NOT IN ('string', 'number', 'null')) THEN NULL WHEN bool_or(one.holds) THEN true WHEN bool_and(one.holds IS NOT NULL) THEN false END FROM (SELECT x.v, {of_one} AS holds FROM (SELECT e.v, CASE WHEN jsonb_typeof(e.v) = 'number' THEN (e.v #>> '{{}}')::double precision END AS num, CASE WHEN jsonb_typeof(e.v) = 'string' THEN e.v #>> '{{}}' END AS txt, CASE WHEN c.{at} IS NOT NULL AND jsonb_typeof(e.v) = 'string' THEN {schema}.{INSTANT_FN}(e.v #>> '{{}}') END AS at, CASE WHEN jsonb_typeof(e.v) IN ('string', 'number') THEN e.v #>> '{{}}' END AS scalar FROM jsonb_array_elements(x_v) e(v)) x) one)"
     )
 }
 

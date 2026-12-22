@@ -519,6 +519,7 @@ fn a_list_from_the_caller_is_any_of_these_and_no_list_decides_nothing() {
         db.query_one("SELECT demesne_condl_auth.doc_fits_hold($1, ($2::text)::jsonb)", &[&object, &facts]).expect("the answer").get(0)
     };
     let (both, other, none) = (r#"{"who":["b","a"]}"#, r#"{"who":["b","c"]}"#, r#"{"who":[]}"#);
+    let (own, unread, nulls) = (r#"{"who":["a",null]}"#, r#"{"who":["b",null]}"#, r#"{"who":[null,null]}"#);
     for (object, facts, want, why) in [
         ("eq_x", both, Some(true), "one of them is the stored one"),
         ("eq_x", other, Some(false), "none of them is"),
@@ -537,7 +538,21 @@ fn a_list_from_the_caller_is_any_of_these_and_no_list_decides_nothing() {
         ("ni_x", none, None, "an empty list"),
         ("ni_none", both, Some(true), "a stored list of nobody"),
         ("ni_null", both, None, "no list is stored"),
-        ("eq_x", r#"{"who":["a",null]}"#, None, "a list that is not of texts and numbers"),
+        ("eq_x", own, Some(true), "the known one is the stored one, whatever the rest are"),
+        ("eq_x", unread, None, "the known one is not, and the rest cannot be told"),
+        ("ne_x", own, Some(false), "the known one is kept out"),
+        ("ne_x", unread, None, "one that cannot be told may be the one kept out"),
+        ("in_x", own, Some(true), "the stored list holds the known one"),
+        ("in_x", unread, None, "it may hold one that cannot be told"),
+        ("ni_x", own, Some(false), "the stored list holds the known one"),
+        ("ni_x", unread, None, "it may hold one that cannot be told"),
+        ("eq_x", nulls, None, "no one of them is known"),
+        ("ne_x", nulls, None, "no one of them is known"),
+        ("in_x", nulls, None, "no one of them is known"),
+        ("ni_x", nulls, None, "no one of them is known"),
+        ("ni_none", nulls, None, "no one of them is known, whatever is stored"),
+        ("eq_x", r#"{"who":["a",true]}"#, None, "a list that is not of texts and numbers"),
+        ("eq_x", r#"{"who":["a",["a"]]}"#, None, "a list that is not of texts and numbers"),
         ("ne_x", r#"{"who":["b",{"id":"a"}]}"#, None, "a list that is not of texts and numbers"),
         ("ne_x", r#"{"who":["b",5]}"#, None, "a number cannot be told from a stored text"),
         ("lt_x", r#"{"who":[1,2]}"#, None, "an order asks one value"),
@@ -545,6 +560,9 @@ fn a_list_from_the_caller_is_any_of_these_and_no_list_decides_nothing() {
         ("two", r#"{"who":["b","a"],"team":"blue"}"#, Some(true), "both terms hold"),
         ("two", r#"{"who":["b","a"],"team":"red"}"#, Some(false), "the other term fails"),
         ("two", r#"{"who":["b","a"]}"#, None, "the other term has no value"),
+        ("two", r#"{"who":["a",null],"team":"blue"}"#, Some(true), "the known one settles its term"),
+        ("two", r#"{"who":["b",null],"team":"blue"}"#, None, "one term cannot be told"),
+        ("two", r#"{"who":["b",null],"team":"red"}"#, Some(false), "the other term fails, whatever the first"),
     ] {
         assert_eq!(answer(&mut db, object, facts), want, "{object} with {facts}: {why}");
     }
