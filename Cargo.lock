@@ -157,12 +157,12 @@ name = "demesne-cli"
 version = "17.1.0"
 dependencies = [
  "demesne-emit-go",
- "demesne-emit-sql 17.0.0",
+ "demesne-emit-sql 17.1.0",
  "demesne-emit-ts",
- "demesne-gocompat 17.0.0",
- "demesne-model 17.0.0",
+ "demesne-gocompat 17.1.0",
+ "demesne-model 17.1.0",
  "demesne-postgres",
- "demesne-syntax 17.0.0",
+ "demesne-syntax 17.1.0",
  "postgres",
 ]
 
@@ -170,22 +170,22 @@ dependencies = [
 name = "demesne-emit-go"
 version = "17.1.0"
 dependencies = [
- "demesne-emit-sql 17.0.0",
+ "demesne-emit-sql 17.1.0",
  "demesne-emit-ts",
- "demesne-gocompat 17.0.0",
- "demesne-model 17.0.0",
- "demesne-runtime 17.0.0",
- "demesne-syntax 17.0.0",
+ "demesne-gocompat 17.1.0",
+ "demesne-model 17.1.0",
+ "demesne-runtime 17.1.0",
+ "demesne-syntax 17.1.0",
 ]
 
 [[package]]
 name = "demesne-emit-rust"
 version = "17.1.0"
 dependencies = [
- "demesne-emit-sql 17.0.0",
- "demesne-model 17.0.0",
- "demesne-runtime 17.0.0",
- "demesne-syntax 17.0.0",
+ "demesne-emit-sql 17.1.0",
+ "demesne-model 17.1.0",
+ "demesne-runtime 17.1.0",
+ "demesne-syntax 17.1.0",
 ]
 
 [[package]]
@@ -229,10 +229,10 @@ dependencies = [
 name = "demesne-emit-sql"
 version = "17.1.0"
 dependencies = [
- "demesne-gocompat 17.0.0",
- "demesne-model 17.0.0",
- "demesne-runtime 17.0.0",
- "demesne-syntax 17.0.0",
+ "demesne-gocompat 17.1.0",
+ "demesne-model 17.1.0",
+ "demesne-runtime 17.1.0",
+ "demesne-syntax 17.1.0",
  "sha2",
 ]
 
@@ -240,11 +240,11 @@ dependencies = [
 name = "demesne-emit-ts"
 version = "17.1.0"
 dependencies = [
- "demesne-emit-sql 17.0.0",
- "demesne-gocompat 17.0.0",
- "demesne-model 17.0.0",
- "demesne-runtime 17.0.0",
- "demesne-syntax 17.0.0",
+ "demesne-emit-sql 17.1.0",
+ "demesne-gocompat 17.1.0",
+ "demesne-model 17.1.0",
+ "demesne-runtime 17.1.0",
+ "demesne-syntax 17.1.0",
 ]
 
 [[package]]
@@ -306,9 +306,9 @@ dependencies = [
 name = "demesne-model"
 version = "17.1.0"
 dependencies = [
- "demesne-gocompat 17.0.0",
- "demesne-runtime 17.0.0",
- "demesne-syntax 17.0.0",
+ "demesne-gocompat 17.1.0",
+ "demesne-runtime 17.1.0",
+ "demesne-syntax 17.1.0",
  "insta",
 ]
 
@@ -318,13 +318,13 @@ version = "17.1.0"
 dependencies = [
  "demesne-cli",
  "demesne-emit-go",
- "demesne-emit-sql 17.0.0",
+ "demesne-emit-sql 17.1.0",
  "demesne-emit-ts",
- "demesne-gocompat 17.0.0",
- "demesne-model 17.0.0",
+ "demesne-gocompat 17.1.0",
+ "demesne-model 17.1.0",
  "demesne-postgres",
- "demesne-runtime 17.0.0",
- "demesne-syntax 17.0.0",
+ "demesne-runtime 17.1.0",
+ "demesne-syntax 17.1.0",
  "insta",
  "sha2",
 ]
@@ -333,11 +333,11 @@ dependencies = [
 name = "demesne-postgres"
 version = "17.1.0"
 dependencies = [
- "demesne-emit-sql 17.0.0",
- "demesne-gocompat 17.0.0",
- "demesne-model 17.0.0",
- "demesne-runtime 17.0.0",
- "demesne-syntax 17.0.0",
+ "demesne-emit-sql 17.1.0",
+ "demesne-gocompat 17.1.0",
+ "demesne-model 17.1.0",
+ "demesne-runtime 17.1.0",
+ "demesne-syntax 17.1.0",
  "nix",
  "postgres",
  "rustls",
@@ -351,13 +351,13 @@ name = "demesne-release-check"
 version = "17.1.0"
 dependencies = [
  "demesne-emit-sql 1.1.0",
- "demesne-emit-sql 17.0.0",
+ "demesne-emit-sql 17.1.0",
  "demesne-emit-sql 4.0.0",
  "demesne-emit-sql 9.0.0",
- "demesne-model 17.0.0",
+ "demesne-model 17.1.0",
  "demesne-postgres",
  "demesne-syntax 1.1.0",
- "demesne-syntax 17.0.0",
+ "demesne-syntax 17.1.0",
  "demesne-syntax 4.0.0",
  "demesne-syntax 9.0.0",
  "postgres",
@@ -394,7 +394,7 @@ dependencies = [
 name = "demesne-runtime"
 version = "17.1.0"
 dependencies = [
- "demesne-gocompat 17.0.0",
+ "demesne-gocompat 17.1.0",
 ]
 
 [[package]]
@@ -408,8 +408,8 @@ dependencies = [
 name = "demesne-runtime-call"
 version = "17.1.0"
 dependencies = [
- "demesne-gocompat 17.0.0",
- "demesne-runtime 17.0.0",
+ "demesne-gocompat 17.1.0",
+ "demesne-runtime 17.1.0",
 ]
 
 [[package]]
@@ -425,10 +425,10 @@ name = "demesne-static-parity"
 version = "17.1.0"
 dependencies = [
  "demesne-emit-rust",
- "demesne-emit-sql 17.0.0",
- "demesne-model 17.0.0",
- "demesne-runtime 17.0.0",
- "demesne-syntax 17.0.0",
+ "demesne-emit-sql 17.1.0",
+ "demesne-model 17.1.0",
+ "demesne-runtime 17.1.0",
+ "demesne-syntax 17.1.0",
 ]
 
 [[package]]
@@ -462,7 +462,7 @@ dependencies = [
 name = "demesne-syntax"
 version = "17.1.0"
 dependencies = [
- "demesne-gocompat 17.0.0",
+ "demesne-gocompat 17.1.0",
 ]
 
 [[package]]
@@ -470,9 +470,9 @@ name = "demesne-wasm"
 version = "17.1.0"
 dependencies = [
  "demesne-cli",
- "demesne-emit-sql 17.0.0",
- "demesne-gocompat 17.0.0",
- "demesne-syntax 17.0.0",
+ "demesne-emit-sql 17.1.0",
+ "demesne-gocompat 17.1.0",
+ "demesne-syntax 17.1.0",
  "wasm-bindgen",
 ]
 
