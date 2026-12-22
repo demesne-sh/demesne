@@ -37,7 +37,8 @@ the object enumerates through `<table>_accessors_conditional`.
 
 A transient subject is `reach self` and `roles none`, binds no plane, and is
 identified by its claim directly rather than via a membership. A relation to
-one is a column relation and names no standing subject beside it.
+one is a column relation and names no standing subject beside it. A set may
+also be the principal of a keyed edge, as described below.
 
 ## `transient set`: a claim that lists several values
 
@@ -74,7 +75,15 @@ Three cases are worth knowing:
 - **A `null` element matches no row,** and a row whose column is NULL is in no
   set.
 
-It is listed as a transient subject is: a conditional row keyed on the claim
+A set may also be the principal of a [keyed edge](rules-as-data.md),
+`relation shared_before: past_self via edge doc_shares(member_id, doc_id) key
+rule`. The relation holds when any listed value has the edge, so a caller who
+took over another member's account can be given, or refused, what that member's
+edges say: write `shared + shared_before` wherever `shared` stands, exceptions
+included. The function reads the claim itself and takes no principal, so a
+caller cannot ask it about anyone else.
+
+On a column, it is listed as a transient subject is: a conditional row keyed on the claim
 and valued from the row's column, which reads "a request whose claim lists this
 value". A set names one subject, so a relation cannot put it beside another,
 transient or standing.

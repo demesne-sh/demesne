@@ -838,11 +838,12 @@ fn check_transient_relation(s: &Spec, o: &Object, r: &Relation) -> Vec<Finding> 
     if transient != r.types.len() {
         errs.push(Finding::at(r.pos.line, format!("object {} relation {} mixes a transient subject with standing ones {}: the listing names standing principals and reports a transient one as a claim, so they cannot share a relation", quote(&o.name), quote(&r.name), fmt_slice(&r.types))));
     }
-    if !matches!(r.repr, Repr::Column(_)) {
+    let listed_on_an_edge = matches!(&r.repr, Repr::Edge(e) if e.key.is_some()) && s.transient_set(Some(r));
+    if !matches!(r.repr, Repr::Column(_)) && !listed_on_an_edge {
         errs.push(Finding::at(
             r.pos.line,
             format!(
-                "object {} relation {} names a transient subject {}: a transient subject is a claim compared to a column of the row (`via <column>`)",
+                "object {} relation {} names a transient subject {}: a transient subject is a claim compared to a column of the row (`via <column>`), or for a transient set to the principal of a keyed edge (`via edge <table>(…) key <column>`)",
                 quote(&o.name),
                 quote(&r.name),
                 go_type_name(&r.repr)

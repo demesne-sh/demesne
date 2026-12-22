@@ -1387,7 +1387,9 @@ impl Sql<'_> {
         for (obj, r) in self.s.relations() {
             let Repr::Edge(e) = &r.repr else { continue };
             let (Some(key), [principal, object]) = (&e.key, e.cols.as_slice()) else { continue };
-            let mut conds = vec![format!("{principal} = p_principal"), format!("{object} = p_object"), format!("{key} = p_key")];
+            let listed = self.s.transient_set(Some(r)).then(|| self.identities_of(&r.types)).and_then(|claims| claims.into_iter().next());
+            let asked = listed.as_ref().map_or_else(|| "p_principal".into(), |claim| format!("ANY({})", self.id_claim_set(claim)));
+            let mut conds = vec![format!("{principal} = {asked}"), format!("{object} = p_object"), format!("{key} = p_key")];
             if let Some((col, val)) = &e.filter {
                 conds.push(format!("{col} = {}", quote_literal(val)));
             }
@@ -1398,9 +1400,15 @@ impl Sql<'_> {
             }
             defs.add_once(GenFn {
                 name: keyed_edge_fn(obj, r),
-                params: [Param::id("p_principal"), Param::id("p_object"), Param::typed("p_key", "text")].into_iter().chain(slot_arg).collect(),
-                principal: Some("p_principal".into()),
-                principal_claims: self.identities_of(&r.types),
+                params: listed
+                    .is_none()
+                    .then(|| Param::id("p_principal"))
+                    .into_iter()
+                    .chain([Param::id("p_object"), Param::typed("p_key", "text")])
+                    .chain(slot_arg)
+                    .collect(),
+                principal: listed.is_none().then(|| "p_principal".into()),
+                principal_claims: if listed.is_none() { self.identities_of(&r.types) } else { Vec::new() },
                 strict: true,
                 body: grant_edge_exists(&e.table, &conds),
                 ..Default::default()

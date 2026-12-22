@@ -299,7 +299,7 @@ fn the_null_absent_and_exact_terms_compile_inside_a_require() {
         ("owner + not @row(kind, \"private\")", format!("owner_id = {sub} OR (kind = 'private') IS NOT TRUE")),
         (
             "(@claim(\"folder_id\", null) + not @row(folder_id, null)) and @within(space exact)",
-            format!("({folder} IS NULL OR (folder_id IS NULL) IS NOT TRUE) AND (space_id IS NOT DISTINCT FROM {space})"),
+            format!("({folder} IS NULL OR NOT (folder_id IS NULL)) AND (space_id IS NOT DISTINCT FROM {space})"),
         ),
     ] {
         assert_eq!(require(expr), want, "{expr}");

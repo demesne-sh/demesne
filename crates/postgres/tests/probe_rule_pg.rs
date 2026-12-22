@@ -133,11 +133,7 @@ fn ids(db: &mut Client, query: &str) -> Vec<String> {
     db.query(query, &[]).unwrap_or_else(|e| panic!("{query}: {e}")).iter().map(|r| r.get(0)).collect()
 }
 
-#[test]
-#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
-fn a_borrowed_rule_answers_the_same_inside_the_probe_as_its_own_function_does() {
-    let mut db = connect("same");
-    let auth = format!("{AUTH}_same");
+fn odd_rows(db: &mut Client) {
     db.batch_execute(
         "INSERT INTO sessions VALUES ('one', 'e1', 'shut'), ('two_keys', 'e1', 'shut'), ('split', 'e1', 'shut'), ('none', 'e1', 'open'),
            ('unkept', 'e1', NULL), ('theirs', 'e1', 'open'), ('away', 'e2', 'open'), ('nowhere', NULL, 'open');
@@ -155,6 +151,14 @@ fn a_borrowed_rule_answers_the_same_inside_the_probe_as_its_own_function_does() 
          INSERT INTO papers VALUES ('p_null', 'e1', NULL), ('p_gone', 'e1', 'no such folder');",
     )
     .expect("the odd rows");
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_borrowed_rule_answers_the_same_inside_the_probe_as_its_own_function_does() {
+    let mut db = connect("same");
+    let auth = format!("{AUTH}_same");
+    odd_rows(&mut db);
 
     let attached = format!("(EXISTS (SELECT 1 FROM keys hop WHERE hop.session_id = sessions.id) AND {auth}.proof_can_shown(id))");
     let seat = format!("(EXISTS (SELECT 1 FROM sessions hop WHERE hop.id = rooms.session_id) AND {auth}.session_can_lent(session_id))");

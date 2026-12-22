@@ -14,7 +14,7 @@ use demesne_model::topology;
 use demesne_runtime::quote_literal;
 use demesne_syntax::{
     Admit, ArgSrc, Counted, DeclaredSource, Grant, Guard, GuardOp, Level, Membership, Object, Perm, PermNode, Quantifier, Relation, Repr, Require, Subject,
-    Term, ViaClosure, ViaColumn, ViaComposition, ViaGrant, ViaGroup, ViaObject,
+    Term, ViaClosure, ViaColumn, ViaComposition, ViaEdge, ViaGrant, ViaGroup, ViaObject,
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
@@ -1573,6 +1573,13 @@ impl Sql<'_> {
         Ok(vec![call])
     }
 
+    fn keyed_edge_call(&self, obj: &Object, r: &Relation, e: &ViaEdge, claim_key: &str) -> String {
+        let object = format!("{}.{}", obj.table, e.on.as_deref().unwrap_or(obj.pk()));
+        let slot = e.slot.as_ref().map(|(_, from)| format!(", {SLOT}.{from}")).unwrap_or_default();
+        let caller = if self.s.transient_set(Some(r)) { String::new() } else { format!("{}, ", self.id_claim(claim_key)) };
+        format!("{}.{}({caller}{object}, {ELEMENT}{slot})", self.s.definer_schema(), keyed_edge_fn(obj, r))
+    }
+
     fn rls_emit_relation(&self, obj: &Object, pm: &Perm, t: &Term, rels: &Rels, cust_claim: &str) -> R<Vec<String>> {
         let Some(r) = rels.get(t.ident()).copied() else {
             return Err(format!("unknown relation {}", quote(t.ident())));
@@ -1584,10 +1591,9 @@ impl Sql<'_> {
             Repr::Column(vc) => {
                 let claim_key = self.s.relation_claim(Some(r), cust_claim);
                 req_claim(claim_key, obj, &format!("owner relation {}", t.ident()))?;
-                let mut base = format!("{} = {}", vc.column, self.id_claim(claim_key));
-                if self.s.transient_set(Some(r)) {
-                    base = format!("{} = ANY({})", vc.column, self.id_claim_set(claim_key));
-                }
+                let listed = self.s.transient_set(Some(r));
+                let asked = if listed { format!("ANY({})", self.id_claim_set(claim_key)) } else { self.id_claim(claim_key) };
+                let mut base = format!("{} = {asked}", vc.column);
                 if let Some(d) = &vc.discrim_col {
                     base = format!("({} AND {} = {})", base, d, quote_literal(vc.discrim_val.as_deref().unwrap_or("")));
                 }
@@ -1596,9 +1602,7 @@ impl Sql<'_> {
             Repr::Edge(e) if e.key.is_some() => {
                 let claim_key = self.s.relation_claim(Some(r), cust_claim);
                 req_claim(claim_key, obj, &format!("keyed relation {}", t.ident()))?;
-                let object = e.on.as_ref().map_or(pk, |col| format!("{}.{col}", obj.table));
-                let slot = e.slot.as_ref().map(|(_, from)| format!(", {SLOT}.{from}")).unwrap_or_default();
-                Ok(vec![format!("{}.{}({}, {}, {ELEMENT}{slot})", schema, keyed_edge_fn(obj, r), self.id_claim(claim_key), object)])
+                Ok(vec![self.keyed_edge_call(obj, r, e, claim_key)])
             }
             Repr::Edge(e) => {
                 req_claim(cust_claim, obj, &format!("edge relation {}", t.ident()))?;

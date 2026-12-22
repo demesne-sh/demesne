@@ -22,6 +22,12 @@ relation may be a JSON array, read as "any of these". It was unknown, so a
 condition whose claim already sends one may now be decided. See
 `docs/via-conditions.md`.
 
+### A transient set may be the principal of a keyed edge
+
+`relation shared_before: past_self via edge doc_shares(member_id, doc_id) key rule`,
+where `past_self` is a `transient set`, holds when any value the claim lists has the
+edge. It was refused at validation. See `docs/transient-subjects.md`.
+
 ## v15.0.0
 
 ### A projection that takes a value

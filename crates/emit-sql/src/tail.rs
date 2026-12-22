@@ -5,7 +5,7 @@ use crate::hoist::Hoist;
 use crate::rls::{Judged, flat_arms};
 use demesne_model::SpecExt;
 use demesne_model::analysis::Rels;
-use demesne_syntax::{Object, Perm, PermNode};
+use demesne_syntax::{Object, Perm, PermNode, Repr};
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::Mutex;
@@ -197,7 +197,9 @@ impl Sql<'_> {
 
     fn bulk(&self, n: &PermNode, rels: &Rels<'_>) -> bool {
         match n {
-            PermNode::Leaf(t) => t.builtin() == "claim" || rels.get(t.ident()).is_some_and(|r| self.s.transient_set(Some(r))),
+            PermNode::Leaf(t) => {
+                t.builtin() == "claim" || rels.get(t.ident()).is_some_and(|r| matches!(r.repr, Repr::Column(_)) && self.s.transient_set(Some(r)))
+            }
             PermNode::Not(_) => false,
             PermNode::Or(kids) => kids.iter().all(|kid| self.bulk(kid, rels)),
             PermNode::And(kids) => kids.iter().any(|kid| self.bulk(kid, rels)),

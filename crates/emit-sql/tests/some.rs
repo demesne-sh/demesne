@@ -360,3 +360,27 @@ fn a_write_rule_that_repeats_a_read_some_whose_brackets_read_no_element_reaches_
         .expect_err("a some the read lacks");
     assert!(err.contains("admits callers the select permission doc.view does not reach"), "{err}");
 }
+
+#[test]
+fn a_keyed_edge_of_a_transient_set_asks_for_any_listed_principal_and_takes_none_from_its_caller() {
+    let set = "subject past_self { anchor space; reach self; identifies were; roles none; transient set }\n";
+    let with = |relation: &str, subject: &str| {
+        view("some r in rules_live (named + before)")
+            .replace("object doc {", &format!("{subject}object doc {{"))
+            .replace("  permission view", &format!("  relation before: past_self {relation}\n  permission view"))
+    };
+    let src = with("via edge doc_edges(principal_id, object_id) key rule_id where slot = \"2\"", set);
+    let using = select_using(&src);
+    assert!(using.contains(" OR auth.doc_before_keyed(docs.id, demesne_element.v))"), "{using}");
+    let defs = definers(&src);
+    let before = defs.iter().find(|d| d.name == "doc_before_keyed").expect("the function");
+    assert_eq!(before.sig(), "p_object text, p_key text");
+    assert!(before.body.contains("EXISTS (SELECT 1 FROM doc_edges WHERE principal_id = ANY(") && before.body.contains("'were'"), "{}", before.body);
+    assert!(before.body.contains("object_id = p_object AND rule_id = p_key AND slot = '2'"), "{}", before.body);
+
+    let one = "subject past_self { anchor space; reach self; identifies were; roles none; transient }\n";
+    for (relation, subject) in [("via edge doc_edges(principal_id, object_id) key rule_id", one), ("via composition docs(id, parent_id)", set)] {
+        let refused = compile(&with(relation, subject)).expect_err(relation);
+        assert!(refused.contains("or for a transient set to the principal of a keyed edge"), "{refused}");
+    }
+}

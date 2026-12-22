@@ -28,6 +28,13 @@ Each comparison reads *stored, operator, caller's value*:
 | `caller_contains`, `caller_prefix`, `caller_suffix`, and `not_` of each | text | text, the other way round |
 | `within_km` | latitude, longitude, and the radius in `num` | `{"lat": …, "lng": …}` |
 
+For `eq`, `ne`, `includes` and `not_includes` the claim's value may be a JSON
+array: the caller is any of these. `eq` and `includes` hold when they hold for
+one element, `ne` and `not_includes` when their opposites hold for none. An empty
+array, an element that is neither text nor a number, or one that can't be compared
+with what is stored leaves the condition unknown, unless `eq` or `includes`
+holds for another comparable element.
+
 The answer has three values. It is false when any condition is decided false.
 It is unknown when none is false and one cannot be decided: the claim has no
 value for the term, or one of the wrong form. Otherwise it is true. A negated
