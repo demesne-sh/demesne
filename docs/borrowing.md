@@ -350,7 +350,7 @@ object entry {
   relation space_writer: person via object space->edit on space_id
   relation made: made_folder via folder_id
   permission create = @self(author_id) @rls maps insert
-  admit insert at space = space_writer and (@row(folder_id, null) + made)
+  admit insert at space = (space_writer and @row(folder_id, null)) + (space_writer and made)
 }
 ```
 

@@ -432,7 +432,7 @@ fn an_arm_above_the_innermost_level_binds_each_level_it_drops_on_every_branch() 
         "in_site and in_space",
         "in_site and @row(space_id, null)",
         "in_site and told",
-        "in_site and (@row(space_id, null) + told + in_space)",
+        "(in_site and @row(space_id, null)) + (in_site and (told + in_space))",
         "(in_site and told) + (in_site and @row(space_id, null))",
         "in_site and @kind(\"robot\") and told",
     ] {

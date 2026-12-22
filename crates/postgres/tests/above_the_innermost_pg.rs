@@ -30,7 +30,7 @@ object note {
   relation told: told_space via space_id
   permission view = @self(author_id) @rls maps select
   permission add  = @self(author_id) @rls maps insert
-  admit select, insert at site = in_site and (@row(space_id, null) + told + in_space)
+  admit select, insert at site = (in_site and @row(space_id, null)) + (in_site and (told + in_space))
 }
 ";
 
