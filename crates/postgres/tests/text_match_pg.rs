@@ -52,6 +52,8 @@ fn connect() -> Client {
     db
 }
 
+type Case<'a> = (&'a str, &'a str, &'a str, &'a [Option<&'a str>], &'a [&'a str]);
+
 fn answers(db: &mut Client, claims: &str, projection: &str, values: &[Option<&str>]) -> Vec<String> {
     let mut tx = db.transaction().expect("a transaction");
     tx.batch_execute(&format!("SET LOCAL ROLE {CALLER}")).expect("the caller role");
@@ -71,7 +73,7 @@ fn a_text_test_finds_words_by_their_beginning_or_nearness_and_the_rule_still_dec
     let mut db = connect();
     let elsewhere = r#"{"sub":"ann","estate_id":"e2","act":"search"}"#;
     let refused = r#"{"sub":"ann","estate_id":"e1","act":"count"}"#;
-    let cases: [(&str, &str, &str, &[Option<&str>], &[&str]); 15] = [
+    let cases: [Case; 15] = [
         ("a word's beginning, hidden rows too", SEARCHING, "starting", &[Some("zeb"), Some("simple")], &["a", "b"]),
         ("a language that stems", SEARCHING, "starting", &[Some("running"), Some("english")], &["a"]),
         ("the same word unstemmed misses", SEARCHING, "starting", &[Some("runs"), Some("simple")], &[]),
