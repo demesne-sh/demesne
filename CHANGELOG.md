@@ -15,13 +15,16 @@ migration drops it.
 `not @row(<column>, null)` is written `NOT (<column> IS NULL)`, which Postgres
 matches to an index kept `WHERE <column> IS NOT NULL`.
 
-### A write SELECT shows by itself is checked without its requirement
+### The check that SELECT shows what a write reaches no longer writes every rule out
 
-The check that SELECT shows every row a write reaches multiplied each write by its
-`require`, lent markers included, and gave up past 512 conjunctions. It now
-multiplies only the conjunctions SELECT doesn't show without it, so a spec whose
-writes are plainly within its reads is no longer refused as too large. A write that
-SELECT doesn't show is still refused, and no SQL changes.
+Each write, multiplied by its `require` and any lent markers, was written out as
+conjunctions, as were SELECT's own rules, and a rule past 512 was refused unread.
+The check now keeps only the terms SELECT's rule asks about and follows the
+alternatives among them, so a large rule is checked rather than refused. A write
+that SELECT doesn't show is refused as before, and one that was refused only for
+its size may now be told which term SELECT misses. `expands past 512 conjunctions`
+remains for a write with more alternatives than that among the terms that matter.
+No SQL changes.
 
 ### A stored condition may be asked of a list
 

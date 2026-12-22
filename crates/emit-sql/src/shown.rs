@@ -1,0 +1,200 @@
+use crate::write_reach::{DNF_LIMIT, Expr, Implications};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TooLarge;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Asked {
+    Shown,
+    NotShown,
+}
+
+type Literal = (bool, String);
+type Given = BTreeSet<usize>;
+
+enum Wanted {
+    Literal(usize),
+    All(Vec<Wanted>),
+    Any(Vec<Wanted>),
+}
+
+impl Wanted {
+    fn read(e: &Expr, neg: bool, literals: &mut BTreeMap<Literal, usize>) -> Self {
+        let mut kids = |kids: &[Expr]| kids.iter().map(|k| Self::read(k, neg, literals)).collect();
+        match (e, neg) {
+            (Expr::Atom(a), false) if a == "true" => Self::All(Vec::new()),
+            (Expr::Atom(a), _) => {
+                let next = literals.len();
+                Self::Literal(*literals.entry((neg, a.clone())).or_insert(next))
+            }
+            (Expr::Not(k), _) => Self::read(k, !neg, literals),
+            (Expr::Or(k), false) | (Expr::And(k), true) => Self::Any(kids(k)),
+            (Expr::And(k), false) | (Expr::Or(k), true) => Self::All(kids(k)),
+        }
+    }
+
+    fn met(&self, given: &Given) -> bool {
+        match self {
+            Self::Literal(i) => given.contains(i),
+            Self::All(kids) => kids.iter().all(|k| k.met(given)),
+            Self::Any(kids) => kids.iter().any(|k| k.met(given)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct Held {
+    given: Given,
+    choices: Vec<Vec<Held>>,
+}
+
+impl Held {
+    fn gives_nothing(&self) -> bool {
+        self.given.is_empty() && self.choices.is_empty()
+    }
+
+    fn all(kids: impl Iterator<Item = Self>) -> Self {
+        kids.fold(Self::default(), |mut out, kid| {
+            out.given.extend(kid.given);
+            out.choices.extend(kid.choices);
+            out
+        })
+    }
+
+    fn any(mut kids: Vec<Self>) -> Self {
+        if kids.iter().any(Self::gives_nothing) {
+            return Self::default();
+        }
+        if kids.len() == 1 { kids.remove(0) } else { Self { given: Given::new(), choices: vec![kids] } }
+    }
+}
+
+pub(crate) struct Shown<'a> {
+    imp: &'a Implications<'a>,
+    literals: BTreeMap<Literal, usize>,
+    wanted: Wanted,
+    given: RefCell<BTreeMap<Literal, Given>>,
+}
+
+impl<'a> Shown<'a> {
+    pub(crate) fn by(imp: &'a Implications<'a>, rule: &Expr) -> Self {
+        let mut literals = BTreeMap::new();
+        let wanted = Wanted::read(rule, false, &mut literals);
+        Self { imp, literals, wanted, given: RefCell::default() }
+    }
+
+    pub(crate) fn every_way(&self, all: &[&Expr]) -> Result<Asked, TooLarge> {
+        let held = Held::all(all.iter().map(|e| self.held(e, false)));
+        let shown = self.each_choice(&held.given, held.choices.iter().collect(), &mut { DNF_LIMIT })?;
+        Ok(if shown { Asked::Shown } else { Asked::NotShown })
+    }
+
+    fn gives(&self, neg: bool, atom: &str) -> Given {
+        let key = (neg, atom.to_string());
+        if let Some(known) = self.given.borrow().get(&key) {
+            return known.clone();
+        }
+        let implied = |(wanted_neg, wanted): &Literal| *wanted_neg == neg && if neg { atom == wanted } else { self.imp.atom(atom, wanted) };
+        let given: Given = self.literals.iter().filter(|(l, _)| implied(l)).map(|(_, i)| *i).collect();
+        self.given.borrow_mut().insert(key, given.clone());
+        given
+    }
+
+    fn held(&self, e: &Expr, neg: bool) -> Held {
+        match (e, neg) {
+            (Expr::Atom(a), _) => Held { given: self.gives(neg, a), choices: Vec::new() },
+            (Expr::Not(k), _) => self.held(k, !neg),
+            (Expr::Or(kids), false) | (Expr::And(kids), true) => Held::any(kids.iter().map(|k| self.held(k, neg)).collect()),
+            (Expr::And(kids), false) | (Expr::Or(kids), true) => Held::all(kids.iter().map(|k| self.held(k, neg))),
+        }
+    }
+
+    fn each_choice(&self, given: &Given, mut choices: Vec<&Vec<Held>>, left: &mut usize) -> Result<bool, TooLarge> {
+        if self.wanted.met(given) {
+            *left = left.checked_sub(1).ok_or(TooLarge)?;
+            return Ok(true);
+        }
+        choices.retain(|c| !c.iter().any(|way| way.choices.is_empty() && way.given.is_subset(given)));
+        let Some(fewest) = (0..choices.len()).min_by_key(|&i| choices[i].len()) else { return Ok(false) };
+        for way in choices.swap_remove(fewest) {
+            let rest = choices.iter().copied().chain(&way.choices).collect();
+            if !self.each_choice(&given.union(&way.given).copied().collect(), rest, left)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Asked, Shown};
+    use crate::write_reach::{Expr, implications};
+    use std::collections::BTreeSet;
+
+    const ATOMS: [&str; 6] = ["a", "b", "c", "true", "holds('note:write')", "holds('note:read')"];
+
+    type Conj = BTreeSet<(bool, String)>;
+
+    struct Draw(u64);
+
+    impl Draw {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 33) % n
+        }
+
+        fn expr(&mut self, depth: u32) -> Expr {
+            let kind = if depth == 0 { 0 } else { self.below(6) };
+            match kind {
+                0 | 1 => Expr::Atom(ATOMS[usize::try_from(self.below(6)).expect("below six")].to_string()),
+                2 => Expr::Not(Box::new(self.expr(depth - 1))),
+                n => {
+                    let kids = (0..self.below(4)).map(|_| self.expr(depth - 1)).collect();
+                    if n == 3 { Expr::Or(kids) } else { Expr::And(kids) }
+                }
+            }
+        }
+    }
+
+    fn ways(e: &Expr, neg: bool) -> Vec<Conj> {
+        match (e, neg) {
+            (Expr::Atom(a), _) => vec![Conj::from([(neg, a.clone())])],
+            (Expr::Not(k), _) => ways(k, !neg),
+            (Expr::Or(kids), false) | (Expr::And(kids), true) => kids.iter().flat_map(|k| ways(k, neg)).collect(),
+            (Expr::And(kids), false) | (Expr::Or(kids), true) => kids.iter().fold(vec![Conj::new()], |out, k| {
+                let more = ways(k, neg);
+                out.iter().flat_map(|x| more.iter().map(move |y| x.union(y).cloned().collect())).collect()
+            }),
+        }
+    }
+
+    #[test]
+    fn every_way_agrees_with_every_conjunction_written_out() {
+        let spec = demesne_syntax::parse("topology { level space }\nvocabulary app { permission note:read  permission note:write implies note:read }")
+            .expect("the spec parses");
+        let imp = implications(&spec);
+        assert!(imp.atom(ATOMS[4], ATOMS[5]) && !imp.atom(ATOMS[5], ATOMS[4]), "writing implies reading, and not the other way");
+        let mut draw = Draw(7);
+        let mut met = [0usize; 2];
+        for _ in 0..20_000 {
+            let (write, requirement, rule) = (draw.expr(3), draw.expr(2), draw.expr(3));
+            let (held, wanted) = (ways(&Expr::And(vec![write.clone(), requirement.clone()]), false), ways(&rule, false));
+            if held.len() > 200 {
+                continue;
+            }
+            let by_hand = held.iter().all(|h| {
+                wanted.iter().any(|w| {
+                    w.iter()
+                        .all(|(neg, a)| if *neg { h.contains(&(true, a.clone())) } else { a == "true" || h.iter().any(|(n, held)| !n && imp.atom(held, a)) })
+                })
+            });
+            let asked = Shown::by(&imp, &rule).every_way(&[&write, &requirement]);
+            assert_eq!(asked, Ok(if by_hand { Asked::Shown } else { Asked::NotShown }), "{write:?} with {requirement:?} against {rule:?}");
+            met[usize::from(by_hand)] += 1;
+        }
+        assert!(met.iter().all(|n| *n > 1_000), "both answers must be met often: {met:?}");
+    }
+}

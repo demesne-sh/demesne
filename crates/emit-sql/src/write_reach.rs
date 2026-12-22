@@ -1,27 +1,24 @@
 use crate::Sql;
 use crate::chains::{statement_call, statement_call_prefix};
 use crate::rls::{Virtual, leaf};
+use crate::shown::{Asked, Shown, TooLarge};
 use demesne_model::SpecExt;
 use demesne_model::analysis::grant_role_or_anyone_definer_name;
 use demesne_runtime::quote_literal;
 use demesne_syntax::{Admit, Finding, Object, Perm, PermNode, Relation, Repr, Spec, Term, ViaGrant, ViaObject};
 use std::collections::BTreeSet;
 
-const DNF_LIMIT: usize = 512;
+pub(crate) const DNF_LIMIT: usize = 512;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Expr {
+pub(crate) enum Expr {
     Atom(String),
     And(Vec<Expr>),
     Or(Vec<Expr>),
     Not(Box<Expr>),
 }
 
-type Conj = BTreeSet<(bool, String)>;
 type Literals = Vec<(bool, Term)>;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct TooLarge;
 
 fn within_limit<C>(out: Vec<C>) -> Result<Vec<C>, TooLarge> {
     if out.len() <= DNF_LIMIT { Ok(out) } else { Err(TooLarge) }
@@ -103,22 +100,6 @@ fn product<C>(a: &[C], b: &[C], join: impl Fn(&C, &C) -> C) -> Result<Vec<C>, To
     within_limit(a.iter().flat_map(|x| b.iter().map(|y| join(x, y))).take(DNF_LIMIT + 1).collect())
 }
 
-fn dnf(e: &Expr, neg: bool) -> Result<Vec<Conj>, TooLarge> {
-    let out = match (e, neg) {
-        (Expr::Atom(a), _) => vec![BTreeSet::from([(neg, a.clone())])],
-        (Expr::Not(k), _) => dnf(k, !neg)?,
-        (Expr::Or(kids), false) | (Expr::And(kids), true) => kids.iter().map(|k| dnf(k, neg)).collect::<Result<Vec<_>, _>>()?.concat(),
-        (Expr::And(kids), false) | (Expr::Or(kids), true) => {
-            let mut out: Vec<Conj> = vec![BTreeSet::new()];
-            for k in kids {
-                out = product(&out, &dnf(k, neg)?, |x, y| x.union(y).cloned().collect())?;
-            }
-            out
-        }
-    };
-    within_limit(out)
-}
-
 fn spec_dnf(n: &PermNode, neg: bool) -> Result<Vec<Literals>, TooLarge> {
     let out = match (n, neg) {
         (PermNode::Leaf(t), _) => vec![vec![(neg, t.clone())]],
@@ -147,7 +128,7 @@ fn perm_implies(s: &Spec, held: &str, needed: &str) -> bool {
         && s.vocabs.iter().any(|v| demesne_model::vocab::to_runtime(v).implied_permissions(held).is_ok_and(|implied| implied.iter().any(|p| p == needed)))
 }
 
-struct Implications<'a> {
+pub(crate) struct Implications<'a> {
     s: &'a Spec,
     pairs: BTreeSet<(String, String)>,
     admitted: BTreeSet<(String, String, String)>,
@@ -155,7 +136,7 @@ struct Implications<'a> {
 }
 
 impl Implications<'_> {
-    fn atom(&self, have: &str, want: &str) -> bool {
+    pub(crate) fn atom(&self, have: &str, want: &str) -> bool {
         if have == want || want == "true" || self.pairs.contains(&(have.to_string(), want.to_string())) || self.some_followed_for_read(have, want) {
             return true;
         }
@@ -175,10 +156,6 @@ impl Implications<'_> {
     fn admits(&self, prefix: &str, access: &str, also: &str) -> bool {
         let call = prefix.trim_start_matches('(');
         self.admitted.iter().any(|(definer, a, o)| call.starts_with(definer.as_str()) && a == access && o == also)
-    }
-
-    fn conj(&self, have: &Conj, want: &Conj) -> bool {
-        want.iter().all(|(neg, w)| if *neg { have.contains(&(true, w.clone())) } else { w == "true" || have.iter().any(|(hn, h)| !hn && self.atom(h, w)) })
     }
 }
 
@@ -238,7 +215,7 @@ fn grant_admissions(s: &Spec, obj: &Object, r: &Relation, vg: &ViaGrant) -> Vec<
     out
 }
 
-fn implications(s: &Spec) -> Implications<'_> {
+pub(crate) fn implications(s: &Spec) -> Implications<'_> {
     let mut pairs = BTreeSet::new();
     let mut admitted = BTreeSet::new();
     let mut followed = Vec::new();
@@ -292,10 +269,6 @@ fn object_writes(o: &Object) -> Vec<(&Perm, &'static str)> {
 
 fn select_perm(o: &Object) -> Option<&Perm> {
     o.perms.iter().find(|p| p.has_layer("rls") && !p.predicate_only && p.maps.as_deref() == Some("select"))
-}
-
-fn with_requirement(conjs: &[Conj], requirement: &[Conj]) -> Result<Vec<Conj>, TooLarge> {
-    product(conjs, requirement, |x, y| x.union(y).cloned().collect())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -400,40 +373,25 @@ impl WriteReach {
 }
 
 struct ObjectReach<'a> {
-    imp: &'a Implications<'a>,
     obj: &'a Object,
     sel: Option<&'a Perm>,
-    sel_permission: Vec<Conj>,
-    sel_requirement: Vec<Conj>,
-    requirements: [(&'static str, Result<Vec<Conj>, TooLarge>); 2],
+    sel_permission: Shown<'a>,
+    sel_requirement: Shown<'a>,
+    requirements: [(&'static str, Expr); 2],
     writes: Vec<(&'a Perm, &'static str)>,
     admits: Vec<(&'a Admit, &'static str)>,
 }
 
 impl<'a> ObjectReach<'a> {
-    fn escape(&self, conjs: &[Conj], op: &str) -> Result<Option<Escape>, TooLarge> {
+    fn escape(&self, write: &Expr, op: &str) -> Result<Option<Escape>, TooLarge> {
+        let mut asked = vec![write];
+        asked.extend(self.requirements.iter().filter(|(o, _)| *o == op).map(|(_, r)| r));
         for (part, escape) in [(&self.sel_permission, Escape::Permission), (&self.sel_requirement, Escape::Requirement)] {
-            if !self.within(conjs, self.requirement(op), part)? {
+            if part.every_way(&asked)? == Asked::NotShown {
                 return Ok(Some(escape));
             }
         }
         Ok(None)
-    }
-
-    fn within(&self, conjs: &[Conj], requirement: Result<&[Conj], TooLarge>, part: &[Conj]) -> Result<bool, TooLarge> {
-        let shown = |c: &Conj| part.iter().any(|e| self.imp.conj(c, e));
-        if requirement.is_ok_and(|r| r.iter().all(shown)) {
-            return Ok(true);
-        }
-        let not_alone: Vec<Conj> = conjs.iter().filter(|c| !shown(c)).cloned().collect();
-        if not_alone.is_empty() {
-            return Ok(true);
-        }
-        Ok(with_requirement(&not_alone, requirement?)?.iter().all(shown))
-    }
-
-    fn requirement(&self, op: &str) -> Result<&[Conj], TooLarge> {
-        self.requirements.iter().find(|(o, _)| *o == op).map_or(Ok(&[]), |(_, r)| r.as_deref().map_err(|e| *e))
     }
 
     fn writes_op(&self, op: &str) -> bool {
@@ -455,11 +413,11 @@ struct WriteTerm<'a> {
     structural: BTreeSet<String>,
 }
 
-fn unchecked_object(o: &Object, what: &str, out: &mut WriteReach) {
-    let writes = object_writes(o).into_iter().map(|(pm, op)| (pm.pos.line, pm.verb.as_str(), op, pm.blind));
-    let admits = admit_write_ops(o).into_iter().map(|(a, op)| (a.pos.line, "admit", op, false));
-    for (line, verb, op, blind) in writes.chain(admits) {
-        out.oversized(&Oversized { line, obj: o, verb, op, what: what.to_string(), blind });
+fn without_alone(e: Expr, structural: &BTreeSet<String>) -> Expr {
+    match e {
+        Expr::Atom(a) if structural.contains(&a) => Expr::Or(Vec::new()),
+        Expr::Or(kids) => Expr::Or(kids.into_iter().map(|k| without_alone(k, structural)).collect()),
+        other => other,
     }
 }
 
@@ -469,24 +427,19 @@ fn quoted_terms(trees: &[PermNode]) -> String {
 }
 
 impl Sql<'_> {
-    fn requirement_dnf(&self, o: &Object, pm: Option<&Perm>) -> Option<Result<Vec<Conj>, TooLarge>> {
-        let Some(pm) = pm else { return Some(Ok(vec![BTreeSet::new()])) };
+    fn requirement(&self, o: &Object, pm: Option<&Perm>) -> Option<Expr> {
+        let Some(pm) = pm else { return Some(Expr::And(Vec::new())) };
         let req = self.perm_require_sql(o, pm, self.s.owner_subject(leaf(o))).ok()?;
-        Some(if req.is_empty() { Ok(vec![BTreeSet::new()]) } else { dnf(&parse(&req), false) })
+        Some(if req.is_empty() { Expr::And(Vec::new()) } else { parse(&req) })
     }
 
-    fn select_requirement_dnf(&self, o: &Object, sel: Option<&Perm>) -> Result<Option<Vec<Conj>>, String> {
-        self.requirement_dnf(o, sel).transpose().map_err(|TooLarge| format!("`require {}`", sel.map_or("", |p| p.verb.as_str())))
+    fn op_requirement(&self, o: &Object, op: &str) -> Option<Expr> {
+        self.requirement(o, o.perms.iter().find(|p| p.has_layer("rls") && p.maps() == op))
     }
 
-    fn op_requirement(&self, o: &Object, op: &str) -> Option<Result<Vec<Conj>, TooLarge>> {
-        self.requirement_dnf(o, o.perms.iter().find(|p| p.has_layer("rls") && p.maps() == op))
-    }
-
-    fn select_permission_dnf(&self, o: &Object, sel: Option<&Perm>, virt: &Virtual) -> Result<Option<Vec<Conj>>, String> {
-        let Some(sel) = sel else { return Ok(Some(Vec::new())) };
-        let Ok(pred) = self.admission_predicate(o, sel, self.s.owner_subject(leaf(o)), virt) else { return Ok(None) };
-        dnf(&parse(&pred), false).map(Some).map_err(|TooLarge| format!("the select permission {}.{}", o.name, sel.verb))
+    fn select_permission(&self, o: &Object, sel: Option<&Perm>, virt: &Virtual) -> Option<Expr> {
+        let Some(sel) = sel else { return Some(Expr::Or(Vec::new())) };
+        self.admission_predicate(o, sel, self.s.owner_subject(leaf(o)), virt).ok().map(|pred| parse(&pred))
     }
 
     fn blind_misuse(&self) -> Vec<Finding> {
@@ -503,22 +456,22 @@ impl Sql<'_> {
             .collect()
     }
 
-    fn object_reach<'a>(&self, imp: &'a Implications<'a>, o: &'a Object, virt: &Virtual) -> Result<Option<ObjectReach<'a>>, String> {
+    fn object_reach<'a>(&self, imp: &'a Implications<'a>, o: &'a Object, virt: &Virtual) -> Option<ObjectReach<'a>> {
         let writes = object_writes(o);
         let admits = admit_write_ops(o);
         if writes.is_empty() && admits.is_empty() {
-            return Ok(None);
+            return None;
         }
         let sel = select_perm(o);
-        let (Some(sel_permission), Some(sel_requirement), Some(update), Some(delete)) = (
-            self.select_permission_dnf(o, sel, virt)?,
-            self.select_requirement_dnf(o, sel)?,
-            self.op_requirement(o, "update"),
-            self.op_requirement(o, "delete"),
-        ) else {
-            return Ok(None);
-        };
-        Ok(Some(ObjectReach { imp, obj: o, sel, sel_permission, sel_requirement, requirements: [("update", update), ("delete", delete)], writes, admits }))
+        Some(ObjectReach {
+            obj: o,
+            sel,
+            sel_permission: Shown::by(imp, &self.select_permission(o, sel, virt)?),
+            sel_requirement: Shown::by(imp, &self.requirement(o, sel)?),
+            requirements: [("update", self.op_requirement(o, "update")?), ("delete", self.op_requirement(o, "delete")?)],
+            writes,
+            admits,
+        })
     }
 
     pub(crate) fn write_reach(&self) -> WriteReach {
@@ -531,14 +484,10 @@ impl Sql<'_> {
         let Ok(virt) = self.virtual_levels() else { return out };
         let imp = implications(self.s);
         for o in &self.s.objects {
-            match self.object_reach(&imp, o, &virt) {
-                Ok(Some(r)) => {
-                    self.check_structural_reach(&r, &virt, &mut out);
-                    self.check_write_terms(&r, &virt, &mut out);
-                    self.check_admit_arms(&r, &virt, &mut out);
-                }
-                Ok(None) => {}
-                Err(what) => unchecked_object(o, &what, &mut out),
+            if let Some(r) = self.object_reach(&imp, o, &virt) {
+                self.check_structural_reach(&r, &virt, &mut out);
+                self.check_write_terms(&r, &virt, &mut out);
+                self.check_admit_arms(&r, &virt, &mut out);
             }
         }
         out
@@ -555,7 +504,7 @@ impl Sql<'_> {
             let verb = write.map_or("admit", |(p, _)| p.verb.as_str());
             let blind = write.is_some_and(|(p, _)| p.blind);
             let what = "a subject's own reach on this object".to_string();
-            match dnf(&parse(&structural.join(" OR ")), false).and_then(|c| r.escape(&c, op)) {
+            match r.escape(&parse(&structural.join(" OR ")), op) {
                 Ok(Some(escape)) => out.report(&r.finding(line, verb, op, what, escape, blind)),
                 Ok(None) => {}
                 Err(TooLarge) => out.oversized(&r.oversized(line, verb, op, what, blind)),
@@ -566,6 +515,9 @@ impl Sql<'_> {
     fn check_write_terms(&self, r: &ObjectReach<'_>, virt: &Virtual, out: &mut WriteReach) {
         for &(pm, op) in &r.writes {
             let w = WriteTerm { pm, op, structural: self.structural_atoms(r.obj, virt, op) };
+            if self.write_escape(r, &w, pm, virt) == Some(Ok(None)) {
+                continue;
+            }
             let found = spec_dnf(&pm.tree, false).and_then(|disjuncts| {
                 disjuncts.iter().filter(|d| d.iter().any(|(neg, _)| !neg)).map(|d| self.disjunct_escape(r, &w, d, virt)).collect::<Result<Vec<_>, _>>()
             });
@@ -598,10 +550,12 @@ impl Sql<'_> {
     fn disjunct_escape(&self, r: &ObjectReach<'_>, w: &WriteTerm<'_>, d: &[(bool, Term)], virt: &Virtual) -> Result<Option<(PermNode, Escape)>, TooLarge> {
         let mut part = w.pm.clone();
         part.tree = disjunct_node(d);
-        let Ok(pred) = self.rls_predicate(r.obj, &part, self.s.owner_subject(leaf(r.obj)), virt) else { return Ok(None) };
-        let own: Vec<Conj> =
-            dnf(&parse(&pred), false)?.into_iter().filter(|c| !(c.len() == 1 && c.iter().all(|(n, a)| !n && w.structural.contains(a)))).collect();
-        Ok(r.escape(&own, w.op)?.map(|escape| (part.tree, escape)))
+        Ok(self.write_escape(r, w, &part, virt).transpose()?.flatten().map(|escape| (part.tree, escape)))
+    }
+
+    fn write_escape(&self, r: &ObjectReach<'_>, w: &WriteTerm<'_>, pm: &Perm, virt: &Virtual) -> Option<Result<Option<Escape>, TooLarge>> {
+        let pred = self.rls_predicate(r.obj, pm, self.s.owner_subject(leaf(r.obj)), virt).ok()?;
+        Some(r.escape(&without_alone(parse(&pred), &w.structural), w.op))
     }
 
     fn check_admit_arms(&self, r: &ObjectReach<'_>, virt: &Virtual, out: &mut WriteReach) {
@@ -609,7 +563,7 @@ impl Sql<'_> {
         for &(a, op) in &r.admits {
             let Ok(pred) = self.admit_arm_predicate(r.obj, a, op, cust, virt) else { continue };
             let what = format!("its admit arm `{}`", PermNode::display(&a.tree));
-            match dnf(&parse(&pred), false).and_then(|c| r.escape(&c, op)) {
+            match r.escape(&parse(&pred), op) {
                 Ok(Some(escape)) => out.report(&r.finding(a.pos.line, "admit", op, what, escape, false)),
                 Ok(None) => {}
                 Err(TooLarge) => out.oversized(&r.oversized(a.pos.line, "admit", op, what, false)),
@@ -620,7 +574,8 @@ impl Sql<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DNF_LIMIT, Expr, TooLarge, parse, product};
+    use super::{DNF_LIMIT, Expr, parse, product};
+    use crate::shown::TooLarge;
 
     #[test]
     fn a_product_up_to_the_limit_is_kept_and_one_past_it_is_refused() {

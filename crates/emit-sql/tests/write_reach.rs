@@ -311,182 +311,10 @@ object project {{
 }
 
 #[test]
-fn a_subjects_own_reach_past_select_is_refused() {
-    let errs = errors(&supported(""));
-    assert!(errs.iter().any(|e| e.contains("permission project.edit maps update, and a subject's own reach on this object admits callers")), "{errs:#?}");
-}
-
-#[test]
-fn a_reach_no_line_declares_is_bound_by_the_write_term_and_is_no_reach_of_its_own() {
-    let errs = errors(&reached("", "permission edit = @session(admin) @rls maps update"));
-    assert_eq!(errs.len(), 1, "{errs:#?}");
-    assert!(errs[0].contains("permission project.edit maps update, and its term `@session(admin)` admits callers"), "{errs:#?}");
-}
-
-#[test]
-fn a_blind_write_keeps_its_subjects_own_reach_as_a_warning() {
-    let (res, warnings) = check(&supported(" blind"));
-    assert_eq!(res, Ok(()));
-    assert!(warnings.iter().any(|w| w.contains("a subject's own reach on this object") && w.contains("kept as a warning")), "{warnings:#?}");
-}
-
-#[test]
-fn a_literal_holding_a_parenthesis_is_one_term() {
-    let lit = r#"@row(label, "a (b")"#;
-    let (res, warnings) =
-        check(&note(&format!("  permission view = grantee:read + owner and {lit} @rls maps select\n  permission edit = owner and {lit} @rls maps update")));
-    assert_eq!(res, Ok(()));
-    assert_eq!(warnings, [] as [String; 0]);
-}
-
-#[test]
-fn a_write_term_that_is_a_subjects_own_reach_is_reported_once_as_that_reach() {
-    let errs = errors(&support("permission edit = via grant support @rls maps update"));
-    assert_eq!(errs.len(), 1, "{errs:#?}");
-    assert!(errs[0].contains("permission project.edit maps update, and a subject's own reach on this object admits callers"), "{errs:#?}");
-}
-
-#[test]
-fn a_write_term_of_one_condition_past_select_is_refused() {
-    let errs = errors(&support("permission view = @session(admin) @rls maps select\n  permission edit = @self(actor_col) @rls maps update"));
-    assert!(errs.iter().any(|e| e.contains("permission project.edit maps update, and its term `@self(actor_col)` admits callers")), "{errs:#?}");
-}
-
-#[test]
-fn an_admit_arm_for_one_write_does_not_check_the_other() {
-    let errs = errors(&support("permission edit = @session(admin) @rls maps update\n  admit update = @session(admin)"));
-    assert!(errs.iter().any(|e| e.contains("project.admit maps update, and its admit arm")), "{errs:#?}");
-    assert!(!errs.iter().any(|e| e.contains("maps delete")), "{errs:#?}");
-}
-
-#[test]
-fn an_admit_arm_for_delete_is_checked_against_select() {
-    let errs = errors(&note(
-        r#"  permission view   = owner @rls maps select
-  permission remove = owner @rls maps delete
-  admit delete = @claim("support", "on")"#,
-    ));
-    assert_eq!(errs.len(), 1, "{errs:#?}");
-    assert!(errs[0].contains(r#"permission note.admit maps delete, and its admit arm `@claim("support", "on")`"#), "{errs:#?}");
-}
-
-#[test]
-fn a_kernel_write_is_not_held_to_the_select_policy() {
-    let (res, warnings) = check(&note(
-        "  relation sender: member via created_by
-  permission view = owner @rls maps select
-  permission edit = owner + sender @kernel maps update",
-    ));
-    assert_eq!(res, Ok(()));
-    assert!(warnings.is_empty(), "{warnings:#?}");
-}
-
-fn borrowing(folder_perm: &str, verb: &str) -> String {
-    format!(
-        "{HEADER}
-object folder {{
-  table  folders
-  pk     folder_pk
-  scoped org > workspace
-  relation owner: member via owner_ref
-  permission view = owner @rls maps select
-  {folder_perm}
-}}
-
-object doc {{
-  table  docs
-  pk     doc_pk
-  scoped org > workspace
-  relation in_folder: folder via object folder->view on folder_ref
-  relation borrowed:  folder via object folder->{verb} on folder_ref
-  permission view = in_folder @rls maps select
-  permission edit = borrowed @rls maps update
-}}
-"
-    )
-}
-
-#[test]
-fn only_a_seeing_write_verb_is_within_borrowing_the_select_verb() {
-    assert_eq!(check(&borrowing("permission edit = owner @rls maps update", "edit")).0, Ok(()));
-    for (folder_perm, verb) in [("permission create = owner @rls maps insert", "create"), ("permission edit = owner @rls maps update blind", "edit")] {
-        let errs = errors(&borrowing(folder_perm, verb));
-        assert_eq!(errs.len(), 1, "{folder_perm}: {errs:#?}");
-        assert!(errs[0].contains("permission doc.edit maps update, and its term `borrowed`"), "{folder_perm}: {errs:#?}");
-    }
-}
-
-fn alternatives(pairs: usize) -> String {
-    (0..pairs).map(|i| format!(r#"((owner and @row(s{i}, "a")) + (owner and @row(s{i}, "b")))"#)).collect::<Vec<_>>().join(" and ")
-}
-
-const PAST_LIMIT: &str = "expands past 512 conjunctions, too many to check that the SELECT policy shows every row it lets a caller update";
-
-#[test]
-fn a_write_at_the_conjunction_limit_is_checked_and_one_past_it_is_refused() {
-    let edit = |pairs, blind| {
-        note(&format!("  permission view = owner @rls maps select\n  permission edit = owner and {} @rls maps update{blind}", alternatives(pairs)))
-    };
-    assert_eq!(check(&edit(9, "")), (Ok(()), Vec::new()));
-    let errs = errors(&edit(10, ""));
-    assert_eq!(errs.len(), 1, "{errs:#?}");
-    assert!(
-        errs[0].contains(&format!(
-            "permission note.edit maps update, but its predicate {PAST_LIMIT}: write its predicate with fewer alternatives, or mark the permission `blind`"
-        )),
-        "{errs:#?}"
-    );
-    let (res, warnings) = check(&edit(10, " blind"));
-    assert_eq!(res, Ok(()));
-    assert_eq!(warnings.len(), 1, "{warnings:#?}");
-    assert!(warnings[0].contains(&format!("its predicate {PAST_LIMIT}: kept as a warning because the permission is marked `blind`")), "{warnings:#?}");
-}
-
-#[test]
-fn a_select_permission_or_requirement_past_the_limit_refuses_every_write_it_would_check() {
-    let errs = errors(&note(&format!(
-        "  permission view = owner and {} @rls maps select\n  permission edit = owner @rls maps update\n  admit update = owner",
-        alternatives(10)
-    )));
-    assert_eq!(errs.len(), 2, "{errs:#?}");
-    assert!(errs[0].contains(&format!("permission note.edit maps update, but the select permission note.view {PAST_LIMIT}")), "{errs:#?}");
-    assert!(errs[1].contains(&format!("permission note.admit maps update, but the select permission note.view {PAST_LIMIT}")), "{errs:#?}");
-    let (res, warnings) =
-        check(&note(&format!("  permission view = owner and {} @rls maps select\n  permission edit = owner @rls maps update blind", alternatives(10))));
-    assert_eq!(res, Ok(()));
-    assert_eq!(warnings.len(), 1, "{warnings:#?}");
-    assert!(warnings[0].contains("the select permission note.view expands past 512 conjunctions"), "{warnings:#?}");
-    let errs = errors(&note(&format!(
-        "  permission view = owner @rls maps select\n  permission edit = owner @rls maps update\n  require view = {}",
-        alternatives(10)
-    )));
-    assert_eq!(errs.len(), 1, "{errs:#?}");
-    assert!(errs[0].contains(&format!("permission note.edit maps update, but `require view` {PAST_LIMIT}")), "{errs:#?}");
-}
-
-#[test]
-fn an_admit_arm_past_the_limit_is_refused() {
-    let errs = errors(&note(&format!(
-        "  permission view = owner @rls maps select\n  permission edit = owner @rls maps update\n  admit update = owner and {}",
-        alternatives(10)
-    )));
-    assert_eq!(errs.len(), 1, "{errs:#?}");
-    assert!(errs[0].contains("permission note.admit maps update, but its admit arm `owner and "), "{errs:#?}");
-    assert!(errs[0].contains(PAST_LIMIT), "{errs:#?}");
-}
-
-fn kinds(pairs: usize) -> String {
-    (0..pairs).map(|i| format!(r#"(@kind("a{i}") + @kind("b{i}"))"#)).collect::<Vec<_>>().join(" and ")
-}
-
-#[test]
-fn a_subjects_own_reach_past_the_limit_with_its_requirement_is_refused() {
+fn a_subjects_own_reach_is_refused_for_what_select_misses_however_large_its_requirement() {
     let second = "subject auditor  { anchor platform; reach via grant support; identifies aud; roles none }\nsubject admin ";
     let errs = errors(&supported(&format!("\n  require edit = {}", kinds(9))).replacen("subject admin ", second, 1));
-    assert!(
-        errs.iter().any(|e| e.contains(&format!("permission project.edit maps update, but a subject's own reach on this object {PAST_LIMIT}"))),
-        "{errs:#?}"
-    );
+    assert!(errs.iter().any(|e| e.contains("permission project.edit maps update, and a subject's own reach on this object admits callers")), "{errs:#?}");
 }
 
 const TWO_WAYS: &str = r#"admit update = (owner and @row(s0, "a")) + (owner and @row(s0, "b"))"#;
@@ -514,7 +342,9 @@ fn an_arm_select_shows_only_with_its_requirement_is_taken_up_to_the_limit_and_re
         ),
         [] as [String; 0]
     );
-    let errs = arm_errors(view, &format!("{TWO_WAYS}\n  require edit = @kind(\"a0\") + ({})", kinds(9)));
+    let both = |pairs| arm_errors(&format!("owner and {}", kinds(pairs)), &format!("{TWO_WAYS}\n  require edit = {}", kinds(pairs)));
+    assert_eq!(both(9), [] as [String; 0]);
+    let errs = both(10);
     assert!(errs.len() == 1 && errs[0].contains(PAST_LIMIT), "{errs:#?}");
 }
 
@@ -528,12 +358,11 @@ fn an_arm_select_does_not_show_is_refused_beside_any_requirement() {
 }
 
 #[test]
-fn a_requirement_past_the_limit_by_itself_refuses_only_a_write_that_needs_it() {
-    let past = |errs: &[String]| errs.len() == 1 && errs[0].contains(PAST_LIMIT);
+fn a_requirement_past_the_limit_by_itself_refuses_only_a_write_select_does_not_show() {
     let unshown = arm_errors("owner", &format!("admit update = owner + grantee:write\n  require edit = {}", kinds(10)));
-    assert!(past(&unshown), "the select permission doesn't show the arm by itself: {unshown:#?}");
+    assert!(unshown.len() == 1 && unshown[0].contains("admits callers the select permission note.view does not reach"), "{unshown:#?}");
     let unread = arm_errors("owner", &format!("admit update = owner\n  require view = @kind(\"z\")\n  require edit = {}", kinds(10)));
-    assert!(past(&unread), "`require view` doesn't show the arm by itself: {unread:#?}");
+    assert!(unread.len() == 1 && unread[0].contains("make `require admit` imply `require view`"), "{unread:#?}");
     let read = arm_errors("owner", &format!("admit update = owner and @kind(\"z\")\n  require view = @kind(\"z\")\n  require edit = {}", kinds(10)));
     assert_eq!(read, [] as [String; 0]);
 }

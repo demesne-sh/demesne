@@ -20,6 +20,7 @@ mod manifest;
 mod remembered;
 mod rls;
 mod rules_beside;
+mod shown;
 mod supabase;
 mod tail;
 mod undecided;
