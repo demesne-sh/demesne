@@ -1,7 +1,7 @@
 use crate::SpecExt;
 use crate::analysis::{
     GRANT_TO_ROLE_OR_ANYONE, ORDERED_TABLE_OPS, Rels, contains, go_type_name, grant_relation, grant_selector, is_perm_key_lit, mapped_perm, object_grant_edge,
-    object_uses_store_manage, op_to_cmd,
+    object_uses_store_manage, op_to_cmd, rels_of,
 };
 use crate::closure;
 use crate::conditional::{declared_columns, is_row_leaf};
@@ -838,11 +838,12 @@ fn check_transient_relation(s: &Spec, o: &Object, r: &Relation) -> Vec<Finding> 
     if transient != r.types.len() {
         errs.push(Finding::at(r.pos.line, format!("object {} relation {} mixes a transient subject with standing ones {}: the listing names standing principals and reports a transient one as a claim, so they cannot share a relation", quote(&o.name), quote(&r.name), fmt_slice(&r.types))));
     }
-    if !matches!(r.repr, Repr::Column(_)) {
+    let listed_on_an_edge = matches!(&r.repr, Repr::Edge(e) if e.key.is_some()) && s.transient_set(Some(r));
+    if !matches!(r.repr, Repr::Column(_)) && !listed_on_an_edge {
         errs.push(Finding::at(
             r.pos.line,
             format!(
-                "object {} relation {} names a transient subject {}: a transient subject is a claim compared to a column of the row (`via <column>`)",
+                "object {} relation {} names a transient subject {}: a transient subject is a claim compared to a column of the row (`via <column>`), or for a transient set to the principal of a keyed edge (`via edge <table>(…) key <column>`)",
                 quote(&o.name),
                 quote(&r.name),
                 go_type_name(&r.repr)
@@ -1748,45 +1749,102 @@ fn validate_admits(s: &Spec, o: &Object, rels: &Rels) -> Vec<Finding> {
         errs.extend(check_perm_polarity(o, &pm));
         errs.extend(check_perm_terms(s, o, &pm, rels));
         if let Some(level) = &a.at {
-            errs.extend(check_admit_level(s, o, a, level, rels));
+            let what = format!("admit {}", a.ops.join(", "));
+            errs.extend(
+                check_dropped_level(s, o, &a.tree, level, rels)
+                    .into_iter()
+                    .chain(writes_no_read_shows(o, a, level))
+                    .map(|why| Finding::at(a.pos.line, format!("object {} {what} at {}: {why}", quote(&o.name), quote(level)))),
+            );
         }
     }
     errs
 }
 
-fn check_admit_level(s: &Spec, o: &Object, a: &Admit, level: &str, rels: &Rels) -> Option<Finding> {
-    let refuse = |what: String| Some(Finding::at(a.pos.line, format!("object {} admit {} at {}: {what}", quote(&o.name), a.ops.join(", "), quote(level))));
-    if o.scoped.last().map(String::as_str) != Some(level) {
-        return refuse(format!("an arm may name only the innermost level of the object's scope {}, whose containment it drops", fmt_slice(&o.scoped)));
+fn check_dropped_level(s: &Spec, o: &Object, tree: &PermNode, level: &str, rels: &Rels) -> Option<String> {
+    let refuse = |why: String| Some(why);
+    let dropped = o.scope_from(level);
+    if dropped.is_empty() {
+        return refuse(format!("an arm may name only a level of the object's scope {}, whose containment it drops", fmt_slice(&o.scoped)));
     }
-    if o.is_level_entity() && o.level() == level {
+    if o.is_level_entity() && contains(dropped, o.level()) {
         return refuse("the object is the level's own entity, whose containment holds no column at it".to_string());
     }
-    if !o.scoped.iter().any(|l| l != level && s.level_by_name(l).is_some_and(|lvl| !lvl.is_virtual)) {
+    let real = |l: &&String| s.level_by_name(l).is_some_and(|lvl| !lvl.is_virtual);
+    if !o.scoped.iter().take(o.scoped.len() - dropped.len()).any(|l| real(&l)) {
         return refuse("the object is scoped at no level above it, so the arm would hold the row to no scope at all".to_string());
     }
-    let Some(entity) = s.objects.iter().find(|x| x.is_level_entity() && x.level() == level) else {
+    let Some(entity) = level_entity(s, level) else {
         return refuse(format!("no object is the level's own entity (`level {level}`), so no borrow can bind it"));
     };
     let col = s.scope_col(o, level);
-    let binding = |t: &Term| match rels.get(t.ident()).map(|r| &r.repr) {
-        Some(Repr::Object(vo)) if t.walk_verb().is_empty() && vo.object == entity.name && vo.col == col && !vo.pinned => Some(vo),
-        _ => None,
-    };
-    if let Some(branch) = unbound_branch(&a.tree, &|t: &Term| binding(t).is_some()) {
+    if let Some(branch) = unbound_branch(tree, &|t: &Term| borrows_the_level(rels, t, entity, &col).is_some()) {
         return refuse(format!("the branch `{branch}` binds no {level}: each branch must borrow, unpinned, from {} on {col}", quote(&entity.name)));
     }
+    borrows_a_level_naming_nobody(s, tree, rels, entity, level, &col)
+        .or_else(|| dropped[1..].iter().filter(real).find_map(|beneath| check_level_beneath(s, o, tree, (level, beneath.as_str()), rels)))
+}
+
+fn writes_no_read_shows(o: &Object, a: &Admit, level: &str) -> Option<String> {
+    let op = a.ops.iter().find(|op| matches!(op.as_str(), "update" | "delete"))?;
+    let shown = o.admits.iter().filter(|arm| arm.ops.iter().any(|op| op == "select")).filter_map(|arm| arm.at.as_deref());
+    if shown.into_iter().any(|at| o.scope_from(at).iter().any(|l| l == level)) {
+        return None;
+    }
+    Some(format!(
+        "no select arm at {level} shows the rows it writes: Postgres applies the {op} only to rows the SELECT policy shows, so it would change nothing and report success; add `admit select at {level}` with the same terms"
+    ))
+}
+
+fn check_level_beneath(s: &Spec, o: &Object, tree: &PermNode, (named, level): (&str, &str), rels: &Rels) -> Option<String> {
+    let col = s.scope_col(o, level);
+    let entity = level_entity(s, level);
+    let binds = |t: &Term| {
+        (t.row_null() && t.row_col() == col)
+            || entity.is_some_and(|entity| borrows_the_level(rels, t, entity, &col).is_some())
+            || is_the_requests_own(s, rels, t, &col)
+    };
+    if let Some(branch) = unbound_branch(tree, &binds) {
+        let borrow = entity.map_or_else(String::new, |entity| format!("borrow, unpinned, from {} on {col}, ", quote(&entity.name)));
+        return Some(format!(
+            "the branch `{branch}` binds no {level}, whose containment an arm at {named} drops too: each branch must {borrow}hold `@row({col}, null)`, or name a transient subject via {col}"
+        ));
+    }
+    entity.and_then(|entity| borrows_a_level_naming_nobody(s, tree, rels, entity, level, &col))
+}
+
+fn level_entity<'a>(s: &'a Spec, level: &str) -> Option<&'a Object> {
+    s.objects.iter().find(|x| x.is_level_entity() && x.level() == level)
+}
+
+fn borrows_the_level<'a>(rels: &Rels<'a>, t: &Term, entity: &Object, col: &str) -> Option<&'a ViaObject> {
+    match rels.get(t.ident()).map(|r| &r.repr) {
+        Some(Repr::Object(vo)) if t.walk_verb().is_empty() && vo.object == entity.name && vo.col == col && !vo.pinned => Some(vo),
+        _ => None,
+    }
+}
+
+fn is_the_requests_own(s: &Spec, rels: &Rels, t: &Term, col: &str) -> bool {
+    t.walk_verb().is_empty()
+        && rels.get(t.ident()).is_some_and(|r| {
+            matches!(&r.repr, Repr::Column(c) if c.column == col)
+                && !r.types.is_empty()
+                && r.types.iter().all(|kind| s.subject_by_name(kind).is_some_and(|sub| sub.transient && !sub.transient_set))
+        })
+}
+
+fn borrows_a_level_naming_nobody(s: &Spec, tree: &PermNode, rels: &Rels, entity: &Object, level: &str, col: &str) -> Option<String> {
     let bound = bound_level(s, entity, level);
-    a.tree.leaves().into_iter().filter_map(|t| binding(t).map(|vo| (t, vo))).find_map(|(t, vo)| {
-        borrowed_nameless(s, vo, 0, bound.as_ref()).and_then(|branch| {
+    tree.leaves().into_iter().filter_map(|t| borrows_the_level(rels, t, entity, col).map(|vo| (t, vo))).find_map(|(t, vo)| {
+        borrowed_nameless(s, vo, 0, bound.as_ref()).map(|branch| {
             let claim = bound.as_ref().map_or_else(|| format!("{level}_id"), |b| b.claim.clone());
-            refuse(format!(
+            format!(
                 "the borrow `{}` asks {}, whose branch `{branch}` names nobody, so it holds at every {level} the request's other claims reach: a borrow binds the level only where every branch of what it asks names the caller, through a relation to a principal, a grant, @holds or @self, or through a closure from the caller's own claim {} on {}'s key or the parent edge its closure walks down, beside @within for every level above {level}, within {MAX_BORROW_DEPTH} borrows",
                 t.display(),
                 vo.borrowed(),
                 quote(&claim),
                 quote(&entity.name)
-            ))
+            )
         })
     })
 }
@@ -2988,11 +3046,14 @@ fn excluded_faults(s: &Spec, o: &Object, n: &PermNode, negated: bool, projected:
 fn validate_marker_lends(s: &Spec) -> Vec<Finding> {
     let mut errs = Vec::new();
     for o in &s.objects {
-        let mut lent: HashSet<&str> = HashSet::new();
+        let mut lent: HashSet<(&str, bool)> = HashSet::new();
         for l in &o.marker_lends {
             let at = |msg: String| Finding::at(l.pos.line, format!("object {}: lending markers to {} {msg}", quote(&o.name), quote(&l.verb)));
             errs.extend(lent_permission_fault(o, &l.verb).map(at));
-            errs.extend(l.ops.iter().filter_map(|op| lent_op_fault(s, o, op, !lent.insert(op))).map(at));
+            errs.extend(l.ops.iter().filter_map(|op| lent_op_fault(s, o, op, !lent.insert((op.as_str(), l.at.is_some())))).map(at));
+            if let (Some(level), Some(pm)) = (&l.at, o.perms.iter().find(|pm| pm.verb == l.verb)) {
+                errs.extend(check_dropped_level(s, o, &pm.tree, level, &rels_of(o)).map(|why| at(format!("at {}: {why}", quote(level)))));
+            }
         }
     }
     errs

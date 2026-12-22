@@ -555,8 +555,8 @@ fn conjunct_claims<S: ConditionalExt + ?Sized>(s: &S, obj: &Object, t: &Term) ->
 
 fn conjunction_kid<S: ConditionalExt + ?Sized>(s: &S, obj: &Object, k: &PermNode, rels: &Rels) -> ConjunctionKid {
     if let Some(inner) = not_kid(k) {
-        if let Some(t) = inner.term().filter(|_| is_row_leaf(inner)) {
-            return ConjunctionKid::RowCond(format!("({}) IS NOT TRUE", row_term_sql(t)));
+        if let Some(cond) = row_condition(k) {
+            return ConjunctionKid::RowCond(cond);
         }
         if narrowing_accessor_leaf(inner) || inner.term().is_some_and(|t| s.conditional_term(t, rels).is_some()) {
             return ConjunctionKid::Narrowing;

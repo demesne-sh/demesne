@@ -136,6 +136,7 @@ fn an_arm_at_a_level_admits_where_its_borrow_binds_the_level_and_nowhere_else() 
     let cases = [
         ("a caller at the estate writes at a space they may edit", ANN_AT_THE_ESTATE, insert("e1", Some("s2"), "zed"), true),
         ("a caller at one space writes at another they may edit", ANN_AT_S1, insert("e1", Some("s2"), "zed"), true),
+        ("a row under the caller's estate in another estate's space they own", ANN_AT_THE_ESTATE, insert("e1", Some("s4"), "zed"), false),
         ("(i) a caller at the estate who may not edit the space", BOB_AT_THE_ESTATE, insert("e1", Some("s2"), "zed"), false),
         ("(ii) a caller at a sibling space who may not edit this one", BOB_AT_S3, insert("e1", Some("s2"), "zed"), false),
         ("(iii) a space of another estate, on a row naming the caller's estate", ANN_AT_THE_ESTATE, insert("e1", Some("s4"), "zed"), false),

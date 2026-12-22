@@ -11,11 +11,10 @@ struct Variant {
     path: bool,
     view: String,
     slots: &'static [(&'static str, &'static str, &'static str)],
-    set: bool,
 }
 
 fn plain(name: &'static str, view: impl Into<String>, slots: &'static [(&'static str, &'static str, &'static str)]) -> Variant {
-    Variant { name, path: false, view: view.into(), slots, set: false }
+    Variant { name, path: false, view: view.into(), slots }
 }
 
 fn owned(body: &str) -> String {
@@ -28,15 +27,12 @@ fn variants() -> Vec<Variant> {
     let mut out = vec![
         plain("an except on a transient relation", owned("@slot(kind, \"stand\") and stood"), &[("require", "owner", ""), ("except", "stand", "")]),
         plain("an except on a claim test", owned("@slot(kind, \"tier\") and @claim(\"tier\", \"gold\")"), &[("require", "owner", ""), ("except", "tier", "")]),
-        Variant {
-            set: true,
-            ..plain("an except on a transient set", owned("@slot(kind, \"shelf\") and curated"), &[("require", "owner", ""), ("except", "shelf", "")])
-        },
+        plain("an except on a transient set", owned("@slot(kind, \"shelf\") and curated"), &[("require", "owner", ""), ("except", "shelf", "")]),
         plain("a bare not", "owner and not stood and not @claim(\"tier\", \"gold\")", &[]),
         plain("a bare not inside a some", "some r in rules_live (owner and not stood)", &[]),
         plain("a bare not inside a none", owned("@slot(kind, \"stand\") and owner and not stood"), &[("require", "owner", ""), ("except", "stand", "")]),
         plain("a bare not under another not", "owner and not (owner and not stood)", &[]),
-        Variant { set: true, ..plain("a bare not on a transient set", "owner and not curated", &[]) },
+        plain("a bare not on a transient set", "owner and not curated", &[]),
         plain("a negated some", "owner and not some r in rules_live (stood)", &[]),
         plain("two negations", "owner and not (owner and not some r in rules_live (stood))", &[]),
         plain(
@@ -53,10 +49,10 @@ fn variants() -> Vec<Variant> {
     for path in [false, true] {
         let slots: &'static [(&str, &str, &str)] =
             if path { &[("require", "owner", ""), ("except", "lend", "f1")] } else { &[("require", "owner", ""), ("except", "lend", "")] };
-        out.push(Variant { name: if path { "a chain that narrows" } else { "a composition that narrows" }, path, view: barred.clone(), slots, set: false });
+        out.push(Variant { name: if path { "a chain that narrows" } else { "a composition that narrows" }, path, view: barred.clone(), slots });
         let slots: &'static [(&str, &str, &str)] =
             if path { &[("require", "owner", ""), ("require", "lend", "f1")] } else { &[("require", "owner", ""), ("require", "lend", "")] };
-        out.push(Variant { name: if path { "a chain that widens" } else { "a composition that widens" }, path, view: widened.clone(), slots, set: false });
+        out.push(Variant { name: if path { "a chain that widens" } else { "a composition that widens" }, path, view: widened.clone(), slots });
     }
     out
 }
@@ -133,8 +129,7 @@ fn a_term_is_named_exactly_where_a_missing_claim_changes_the_answer_and_in_the_d
         }
         let opened = without == matching_nothing && matching.is_subset(&without) && matching != without;
         assert_eq!(
-            admits,
-            opened && !v.set,
+            admits, opened,
             "named as admitting exactly where a missing claim is read as one matching nothing and a matching claim would refuse: {seen}"
         );
         refusing += usize::from(refuses);

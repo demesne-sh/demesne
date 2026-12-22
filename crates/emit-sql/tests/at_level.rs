@@ -73,7 +73,7 @@ fn an_arm_at_a_level_leaves_the_objects_other_arms_and_permissions_contained() {
 #[test]
 fn an_arm_at_a_level_must_bind_that_level_on_every_branch() {
     let cases = [
-        ("the level below the leaf", spec("  admit insert at estate = writer"), "an arm may name only the innermost level of the object's scope"),
+        ("the outermost level", spec("  admit insert at estate = writer"), "the object is scoped at no level above it"),
         ("an unbound branch", spec("  admit insert at space = writer + @kind(\"robot\")"), "the branch `@kind(\"robot\")` binds no space"),
         (
             "a pinned borrow",
@@ -81,7 +81,7 @@ fn an_arm_at_a_level_must_bind_that_level_on_every_branch() {
             "the branch `pinned_writer` binds no space: each branch must borrow, unpinned, from \"space\" on space_id",
         ),
         ("a negated borrow", spec("  admit insert at space = @kind(\"robot\") and not writer"), "binds no space"),
-        ("an unknown level", spec("  admit insert at room = writer"), "an arm may name only the innermost level of the object's scope"),
+        ("an unknown level", spec("  admit insert at room = writer"), "an arm may name only a level of the object's scope"),
     ];
     for (what, src, want) in cases {
         let err = refusal(&src);
@@ -120,7 +120,7 @@ object note {
 ";
     assert!(refusal(lone).contains("the object is scoped at no level above it"), "{}", refusal(lone));
     let own = SPACE.replace("  permission edit = owner @rls maps update\n", "  permission edit = owner @rls maps update\n  admit insert at space = owner\n");
-    assert!(refusal(&own).contains("an arm may name only the innermost level of the object's scope"), "{}", refusal(&own));
+    assert!(refusal(&own).contains("an arm may name only a level of the object's scope"), "{}", refusal(&own));
     let headless = spec("  admit insert at space = writer").replace("  level space\n", "");
     assert!(refusal(&headless).contains("no object is the level's own entity"), "{}", refusal(&headless));
 }
@@ -369,4 +369,145 @@ fn a_closure_names_the_caller_only_on_the_levels_own_object_and_not_through_a_fu
         tree("  relation room_near: member via object room->near on room_id\n  permission reached = room_near @rls predicate", IN_REACH, "in_reach") + &room;
     let err = validation(&src);
     assert!(err.contains("the borrow `in_reach` asks space->reached, whose branch `room_near` names nobody"), "{err}");
+}
+
+fn above(arm: &str) -> String {
+    format!(
+        "topology {{ level estate level site parent estate level space parent site }}
+subject member {{ anchor space; reach self; identifies sub; roles none; binds owner }}
+subject told_space {{ anchor space; reach self; identifies told; roles none; transient }}
+subject told_spaces {{ anchor space; reach self; identifies told_all; roles none; transient set }}
+object site {{
+  table sites
+  level site
+  scoped estate
+  relation owner: member via owner_id
+  permission view = owner @rls maps select
+  permission open = @kind(\"robot\") @rls predicate
+}}
+object space {{
+  table spaces
+  level space
+  scoped estate > site
+  relation owner: member via owner_id
+  permission view = owner @rls maps select
+  permission open = @kind(\"robot\") @rls predicate
+}}
+object note {{
+  table notes
+  scoped estate > site > space
+  relation in_site: member via object site->view on site_id
+  relation in_site_pinned: member via object site->view on site_id pinned
+  relation site_open: member via object site->open on site_id
+  relation in_space: member via object space->view on space_id
+  relation in_space_pinned: member via object space->view on space_id pinned
+  relation space_open: member via object space->open on space_id
+  relation told: told_space via space_id
+  relation told_any: told_spaces via space_id
+  relation told_elsewhere: told_space via from_space
+  relation told_site: told_space via site_id
+  relation author: member via author_id
+  permission add = author @rls maps insert
+  admit insert at site = {arm}
+}}
+"
+    )
+}
+
+#[test]
+fn an_arm_at_a_level_above_the_innermost_drops_that_level_and_those_beneath_it() {
+    let (_, check) = policy(&above("in_site and in_space"), "notes_insert");
+    let (own, arm) = check.split_once(" OR ").unwrap_or_else(|| panic!("the permission or the arm: {check}"));
+    for col in ["estate_id = ", "site_id = ", "space_id = "] {
+        assert_eq!(own.matches(col).count(), 1, "the permission keeps every conjunct: {own}");
+    }
+    assert_eq!(arm.matches("estate_id = ").count(), 1, "the arm keeps the estate's: {arm}");
+    assert_eq!(arm.matches("site_id = ").count() + arm.matches("space_id = ").count(), 0, "and neither of the two it binds itself: {arm}");
+    for borrowed in [
+        "public.sites AS demesne_borrowed WHERE demesne_borrowed.id = notes.site_id",
+        "public.spaces AS demesne_borrowed WHERE demesne_borrowed.id = notes.space_id",
+    ] {
+        assert!(arm.contains(borrowed), "{borrowed}: {arm}");
+    }
+}
+
+#[test]
+fn an_arm_above_the_innermost_level_binds_each_level_it_drops_on_every_branch() {
+    for arm in [
+        "in_site and in_space",
+        "in_site and @row(space_id, null)",
+        "in_site and told",
+        "(in_site and @row(space_id, null)) + (in_site and (told + in_space))",
+        "(in_site and told) + (in_site and @row(space_id, null))",
+        "in_site and @kind(\"robot\") and told",
+    ] {
+        assert_eq!(validation(&above(arm)), "", "{arm}");
+    }
+    let site = "binds no site: each branch must borrow, unpinned, from \"site\" on site_id";
+    let space = "binds no space, whose containment an arm at site drops too: each branch must borrow, unpinned, from \"space\" on space_id, hold `@row(space_id, null)`, or name a transient subject via space_id";
+    for (arm, want) in [
+        ("in_site", space),
+        ("in_site and @kind(\"robot\")", space),
+        ("in_site and (told + @kind(\"robot\"))", space),
+        ("(in_site and told) + in_site", space),
+        ("in_site and in_space_pinned", space),
+        ("in_site and told_any", space),
+        ("in_site and told_elsewhere", space),
+        ("in_site and not @row(space_id, null)", space),
+        ("in_site and not told", space),
+        ("in_site and @row(author_id, null)", space),
+        ("in_space", site),
+        ("told", site),
+        ("(in_site and told) + in_space", site),
+        ("in_site_pinned and in_space", site),
+        ("told_site and in_space", site),
+        ("@row(site_id, null) and in_space", site),
+        ("site_open and told", "the borrow `site_open` asks site->open, whose branch `@kind(\"robot\")` names nobody"),
+        ("in_site and space_open", "the borrow `space_open` asks space->open, whose branch `@kind(\"robot\")` names nobody"),
+    ] {
+        let err = validation(&above(arm));
+        assert!(err.contains(want), "{arm}: {err}");
+    }
+}
+
+#[test]
+fn an_update_or_delete_arm_at_a_level_needs_a_select_arm_that_drops_as_much() {
+    let bound = "in_site and in_space";
+    let with = |arms: &str| {
+        above(bound).replace(
+            &format!("  admit insert at site = {bound}\n"),
+            &format!("  permission view = author @rls maps select\n  permission edit = author @rls maps update\n  permission drop = author @rls maps delete\n{arms}\n"),
+        )
+    };
+    for (op, arms) in [
+        ("update", format!("  admit update at site = {bound}")),
+        ("delete", format!("  admit delete at site = {bound}")),
+        ("update", format!("  admit select = {bound}\n  admit update at site = {bound}")),
+        ("update", format!("  admit select at space = in_space\n  admit insert, update at site = {bound}")),
+    ] {
+        let err = validation(&with(&arms));
+        assert!(err.contains(&format!("no select arm at site shows the rows it writes: Postgres applies the {op} only")), "{arms}: {err}");
+    }
+    for arms in [
+        format!("  admit select, update, delete at site = {bound}"),
+        format!("  admit select at site = {bound}\n  admit update at site = {bound}"),
+        format!("  admit select at site = {bound}\n  admit delete at space = in_space"),
+        format!("  admit insert at site = {bound}"),
+    ] {
+        let err = validation(&with(&arms));
+        assert!(!err.contains("no select arm"), "{arms}: {err}");
+    }
+}
+
+#[test]
+fn markers_are_lent_above_the_innermost_level_on_the_same_terms() {
+    let lending = |arm: &str| {
+        above(arm).replace("  scoped estate > site\n", "  scoped estate > site\n  marker making from claim making confines insert\n").replace(
+            "  admit insert at site",
+            &format!("  permission writes = {arm} @rls predicate\n  lend markers for insert to writes at site\n  admit insert at site"),
+        )
+    };
+    assert_eq!(validation(&lending("in_site and told")), "");
+    let err = validation(&lending("in_site"));
+    assert!(err.contains("lending markers to \"writes\" at \"site\": the branch `in_site` binds no space"), "{err}");
 }

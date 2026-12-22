@@ -19,6 +19,8 @@ mod hoist;
 mod manifest;
 mod remembered;
 mod rls;
+mod rules_beside;
+mod shown;
 mod supabase;
 mod tail;
 mod undecided;
@@ -52,7 +54,7 @@ pub struct Sql<'a> {
     given: Option<(&'a str, bool)>,
     binds: Binds,
     reads: Reads,
-    borrow: Borrow,
+    borrow: Borrow<'a>,
     asks: Asks,
     hoist: Option<&'a hoist::Hoist>,
     tail: Option<&'a tail::Tail>,
@@ -75,14 +77,19 @@ enum Binds {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reads {
     PerStatement,
+    OrNonePerStatement,
     PerCall,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Borrow {
+#[derive(Debug, Clone, Copy)]
+enum Borrow<'a> {
     ByDefiner,
     ByRows,
+    Beside { rules: &'a rules_beside::RulesBeside, hops: u8 },
 }
+
+const HOPS_BESIDE_A_QUERY: u8 = 3;
+const LONGEST_RULE_BESIDE_A_QUERY: usize = 6000;
 
 pub(crate) const CALL: &str = "demesne_call";
 pub(crate) const BORROWED: &str = "demesne_borrowed";
@@ -109,6 +116,17 @@ impl<'a> Sql<'a> {
 
     pub(crate) fn per_call(&self) -> Self {
         Sql { reads: Reads::PerCall, ..*self }
+    }
+
+    pub(crate) fn borrowing_beside<'r>(&self, rules: &'r rules_beside::RulesBeside) -> Sql<'r>
+    where
+        'a: 'r,
+    {
+        Sql { borrow: Borrow::Beside { rules, hops: HOPS_BESIDE_A_QUERY }, ..*self }
+    }
+
+    fn borrowed_rule(&self, rules: &'a rules_beside::RulesBeside, hops: u8) -> Self {
+        Sql { definer_body: self.definer_body, reads: Reads::OrNonePerStatement, borrow: Borrow::Beside { rules, hops }, ..Sql::new(self.s) }
     }
 
     pub(crate) fn reads_per_call(&self) -> bool {

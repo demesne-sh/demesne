@@ -116,7 +116,7 @@ BEGIN
     IF NEW.{par} = NEW.{id} THEN
       {acyclic};
     END IF;
-    INSERT INTO {clo} ({cols}) VALUES ({own}) ON CONFLICT DO NOTHING;
+    INSERT INTO {clo} ({cols}) VALUES ({own}) ON CONFLICT ({anc}, {desc}) DO NOTHING;
   END IF;
   IF NEW.{par} IS NOT NULL THEN
     IF NOT EXISTS (SELECT 1 FROM {clo} WHERE {parent_known}) THEN
@@ -127,7 +127,7 @@ BEGIN
         FROM {clo} p
         CROSS JOIN {clo} sub
         WHERE p.{desc} = NEW.{par} AND sub.{anc} = NEW.{id}
-      ON CONFLICT DO NOTHING;
+      ON CONFLICT ({anc}, {desc}) DO NOTHING;
   END IF;
   RETURN NEW;
 END;

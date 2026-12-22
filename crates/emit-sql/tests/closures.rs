@@ -182,7 +182,7 @@ fn a_declared_base_maintains_under_a_lock_with_scope_and_depth_and_refuses_what_
                 "PERFORM pg_advisory_xact_lock(hashtext('paths'), COALESCE(hashtext(OLD.space_id::text), 0));",
                 "PERFORM pg_advisory_xact_lock(hashtext('paths'), COALESCE(hashtext(NEW.space_id::text), 0));",
                 "DELETE FROM paths WHERE des = OLD.id OR anc = OLD.id;",
-                "INSERT INTO paths (anc, des, space_id, hops) VALUES (NEW.id, NEW.id, NEW.space_id, 0) ON CONFLICT DO NOTHING;",
+                "INSERT INTO paths (anc, des, space_id, hops) VALUES (NEW.id, NEW.id, NEW.space_id, 0) ON CONFLICT (anc, des) DO NOTHING;",
                 "SELECT p.anc, sub.des, NEW.space_id, p.hops + sub.hops + 1",
                 "WHERE p.des = NEW.parent_id AND sub.anc = NEW.id",
                 "IF NEW.space_id IS DISTINCT FROM OLD.space_id THEN",
@@ -228,7 +228,7 @@ fn a_declared_base_with_no_scope_or_depth_writes_neither() {
             &[
                 "CREATE OR REPLACE FUNCTION auth.paths_maintain()",
                 "PERFORM pg_advisory_xact_lock(hashtext('paths'), 0);",
-                "INSERT INTO paths (anc, des) VALUES (NEW.id, NEW.id) ON CONFLICT DO NOTHING;",
+                "INSERT INTO paths (anc, des) VALUES (NEW.id, NEW.id) ON CONFLICT (anc, des) DO NOTHING;",
                 "SELECT p.anc, sub.des\n",
                 "IF NOT EXISTS (SELECT 1 FROM paths WHERE anc = NEW.parent_id AND des = NEW.parent_id) THEN",
                 "CONSTRAINT = 'paths_acyclic'",
@@ -288,7 +288,7 @@ fn the_null_absent_and_exact_terms_compile_inside_a_require() {
     let (folder, space, sub) = (sql.claim("folder_id"), sql.claim("space_id"), sql.claim("sub"));
     for (expr, want) in [
         ("@row(folder_id, null)", "folder_id IS NULL".to_string()),
-        ("not @row(folder_id, null)", "(folder_id IS NULL) IS NOT TRUE".to_string()),
+        ("not @row(folder_id, null)", "NOT (folder_id IS NULL)".to_string()),
         ("@row(kind, \"note\")", "kind = 'note'".to_string()),
         ("@claim(\"folder_id\", null)", format!("{folder} IS NULL")),
         ("@claim(\"folder_id\", \"f1\")", format!("{folder} = 'f1'")),
@@ -299,7 +299,7 @@ fn the_null_absent_and_exact_terms_compile_inside_a_require() {
         ("owner + not @row(kind, \"private\")", format!("owner_id = {sub} OR (kind = 'private') IS NOT TRUE")),
         (
             "(@claim(\"folder_id\", null) + not @row(folder_id, null)) and @within(space exact)",
-            format!("({folder} IS NULL OR (folder_id IS NULL) IS NOT TRUE) AND (space_id IS NOT DISTINCT FROM {space})"),
+            format!("({folder} IS NULL OR NOT (folder_id IS NULL)) AND (space_id IS NOT DISTINCT FROM {space})"),
         ),
     ] {
         assert_eq!(require(expr), want, "{expr}");
@@ -314,7 +314,7 @@ fn a_null_row_test_narrows_a_permission_as_any_row_test_does() {
     );
     let res = Sql::new(&s).emit_rls().expect("the policies compile");
     assert!(policy(&res, "docs_update").using.ends_with("AND ((archived_at IS NULL)))"), "{}", policy(&res, "docs_update").using);
-    assert!(policy(&res, "docs_delete").using.ends_with("AND (((archived_at IS NULL) IS NOT TRUE)))"), "{}", policy(&res, "docs_delete").using);
+    assert!(policy(&res, "docs_delete").using.ends_with("AND ((NOT (archived_at IS NULL))))"), "{}", policy(&res, "docs_delete").using);
 }
 
 #[test]

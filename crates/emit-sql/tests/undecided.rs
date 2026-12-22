@@ -60,8 +60,10 @@ fn an_except_names_each_transient_relation_and_claim_test_it_leaves_undecided() 
             format!(
                 "line {line}: permission note.view: @claim(\"tier\", \"gold\") is undecided for a request that carries no \"tier\" claim, and here an undecided term counts as holding, so it refuses such a request"
             ),
-        ],
-        "a transient set is decided without its claim, so only the other two are named"
+            format!(
+                "line {line}: permission note.view: curated is undecided for a request that carries no \"curates\" claim, and here an undecided term counts as holding, so it refuses such a request"
+            ),
+        ]
     );
 }
 
@@ -88,7 +90,7 @@ fn a_bare_not_that_widens_admits_what_it_cannot_decide() {
         "inside a none a bare not that passes bars, which is no admission"
     );
     assert_eq!(warned("owner and not (owner and not stood)"), [] as [&str; 0], "a bare not under another not narrows");
-    assert_eq!(warned("owner and not curated"), [] as [&str; 0], "a transient set is decided without its claim");
+    assert_eq!(warned("owner and not (owner and not curated)"), [] as [&str; 0], "a list that widens refuses without its claim, as an empty one does");
 }
 
 #[test]
@@ -138,6 +140,66 @@ fn a_claim_every_request_carries_is_never_undecided() {
     }
     assert_eq!(warned_carrying(&not, &["stand_in_for"]).len(), 1);
     assert_eq!(warned_carrying(&lent, &["stand_in_for"]), [] as [&str; 0], "the chain's rule reads no tier");
+}
+
+#[test]
+fn a_list_that_narrows_refuses_without_its_claim_on_a_column_and_on_a_keyed_edge() {
+    let edged =
+        |view: &str| spec("", view).replace("  relation lent:", "  relation marked: curator via edge marks(who_id, note_id) key rule\n  relation lent:");
+    for (src, term) in [
+        (spec("", "owner and not curated"), "curated"),
+        (edged("some r in rules_live (owner and not marked)"), "marked"),
+        (edged(&owned("@slot(kind, \"shelf\") and marked")), "marked"),
+    ] {
+        let line = view_line(&src);
+        assert_eq!(
+            warned_in(&src),
+            [format!(
+                "line {line}: permission note.view: {term} is undecided for a request that carries no \"curates\" claim, and here an undecided term counts as holding, so it refuses such a request"
+            )]
+        );
+        assert_eq!(warned_carrying(&src, &["curates"]), [] as [&str; 0], "{src}");
+        let s = parsed(&src);
+        let using = demesne_emit_sql::Sql::new(&s)
+            .emit_rls()
+            .expect("the policies compile")
+            .policies
+            .into_iter()
+            .find(|p| p.name == "notes_select")
+            .expect("a policy")
+            .using;
+        assert!(using.contains("->> 'curates') IS NULL OR "), "{using}");
+    }
+    let widening = parsed(&edged("curated + some r in rules_live (marked)"));
+    let using = demesne_emit_sql::Sql::new(&widening)
+        .emit_rls()
+        .expect("the policies compile")
+        .policies
+        .into_iter()
+        .find(|p| p.name == "notes_select")
+        .expect("a policy")
+        .using;
+    assert!(!using.contains("'curates') IS NULL"), "where it widens, no list admits nobody: {using}");
+}
+
+#[test]
+fn a_borrow_that_narrows_names_the_lists_its_rule_reads() {
+    let src = spec("", "owner and not page_curated")
+        .replace("  relation lent:", "  relation page_curated: member via object page->shelved on page_id\n  relation lent:")
+        + "object page {\n  table pages\n  scoped estate\n  relation owner: member via owner_id\n  relation curated: curator via shelf\n  permission shelved = owner + curated @rls predicate\n}\n";
+    let line = view_line(&src);
+    assert_eq!(
+        warned_in(&src),
+        [format!(
+            "line {line}: permission note.view: the rule page_curated borrows reads the list claim \"curates\", which is empty there for a request that carries none, and here the borrow narrows, so it admits such a request where a listed value would refuse it"
+        )]
+    );
+    assert_eq!(warned_carrying(&src, &["curates"]), [] as [&str; 0]);
+    assert_eq!(
+        warned_in(&src.replace("owner and not page_curated", "owner + page_curated")),
+        [] as [&str; 0],
+        "a borrow that widens is refused by an empty list"
+    );
 }
 
 #[test]

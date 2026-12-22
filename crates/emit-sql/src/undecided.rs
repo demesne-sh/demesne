@@ -3,7 +3,7 @@ use crate::chains::ancestor_rule;
 use demesne_gocompat::quote;
 use demesne_model::SpecExt;
 use demesne_model::analysis::access_for;
-use demesne_syntax::{Builtin, Finding, Object, PermNode, Quantifier, Repr, Term, TermKind};
+use demesne_syntax::{Builtin, Finding, Object, Perm, PermNode, Quantifier, Relation, Repr, Term, TermKind, ViaObject};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy)]
@@ -88,13 +88,23 @@ impl Walk<'_> {
         }
         if let Some(claim) = self.undecided_without(obj, t) {
             let reading = match (at.holds, at.opens) {
-                _ if self.carried.contains(&claim) => None,
                 (true, _) => Some(Reading::Refuses),
                 (false, true) => Some(Reading::Admits),
                 (false, false) => None,
             };
-            if let Some(f) = reading.map(|reading| finding(asked, t, &claim, reading)).filter(|f| !self.out.contains(f)) {
-                self.out.push(f);
+            self.name(asked, t, &claim, reading);
+            return;
+        }
+        let relation = obj.relations.iter().find(|r| r.name == t.ident()).filter(|_| t.walk_verb().is_empty());
+        if let Some(claim) = relation.and_then(|r| self.listed_by(r)) {
+            self.name(asked, t, &claim, at.narrows.then_some(Reading::Refuses));
+            return;
+        }
+        if let Some(Repr::Object(vo)) = relation.map(|r| &r.repr).filter(|_| at.narrows) {
+            let mut lists = BTreeSet::new();
+            self.lists_read(vo, &mut BTreeSet::new(), &mut lists);
+            for claim in lists {
+                self.warn(&claim, borrowed_list(asked, t, &claim));
             }
             return;
         }
@@ -109,6 +119,50 @@ impl Walk<'_> {
         let Some(pm) = base.perms.iter().find(|pm| pm.has_layer("rls") && pm.maps() == op) else { return };
         let inlined = Asked { site: asked.site.clone(), via: Some((t.display(), t.pos.line)) };
         self.node(&base, access, &pm.tree, At::UPPER_BOUND, &inlined);
+    }
+
+    fn name(&mut self, asked: &Asked, t: &Term, claim: &str, reading: Option<Reading>) {
+        if let Some(reading) = reading {
+            self.warn(claim, finding(asked, t, claim, reading));
+        }
+    }
+
+    fn warn(&mut self, claim: &str, f: Finding) {
+        if !self.carried.contains(claim) && !self.out.contains(&f) {
+            self.out.push(f);
+        }
+    }
+
+    fn listed_by(&self, r: &Relation) -> Option<String> {
+        let sub = self.sql.s.subject_by_name(r.types.first()?)?;
+        (sub.transient_set && matches!(r.repr, Repr::Column(_) | Repr::Edge(_))).then(|| sub.identifies().to_string())
+    }
+
+    fn lists_read(&self, vo: &ViaObject, asked: &mut BTreeSet<String>, lists: &mut BTreeSet<String>) {
+        let Some(other) = self.sql.s.object_by_name(&vo.object).filter(|_| asked.insert(vo.borrowed())) else { return };
+        let asks = |pm: &Perm| vo.admits.as_ref().map_or(pm.verb == vo.verb, |op| pm.has_layer("rls") && pm.maps() == op);
+        let arms = other.admits.iter().filter(|a| vo.admits.as_ref().is_some_and(|op| a.ops.contains(op))).map(|a| &a.tree);
+        for pm in other.perms.iter().filter(|pm| asks(pm)) {
+            for tree in [&pm.tree].into_iter().chain(other.require_for(&pm.verb).map(|rq| &rq.tree)) {
+                self.lists_in(other, tree, asked, lists);
+            }
+        }
+        for tree in arms {
+            self.lists_in(other, tree, asked, lists);
+        }
+    }
+
+    fn lists_in(&self, obj: &Object, tree: &PermNode, asked: &mut BTreeSet<String>, lists: &mut BTreeSet<String>) {
+        for t in tree.leaves() {
+            if let Some(body) = t.some_scope().map(|scope| &scope.body).or_else(|| t.declared_scope().map(|scope| &scope.body)) {
+                self.lists_in(obj, body, asked, lists);
+            }
+            let Some(r) = obj.relations.iter().find(|r| r.name == t.ident()) else { continue };
+            lists.extend(self.listed_by(r));
+            if let Repr::Object(vo) = &r.repr {
+                self.lists_read(vo, asked, lists);
+            }
+        }
     }
 
     fn undecided_without(&self, obj: &Object, t: &Term) -> Option<String> {
@@ -134,6 +188,16 @@ fn enforced(obj: &Object) -> Vec<(String, &'static str, &PermNode)> {
         }
     }
     rules
+}
+
+fn borrowed_list(asked: &Asked, t: &Term, claim: &str) -> Finding {
+    let message = format!(
+        "{}: the rule {} borrows reads the list claim {}, which is empty there for a request that carries none, and here the borrow narrows, so it admits such a request where a listed value would refuse it",
+        asked.site,
+        t.display(),
+        quote(claim)
+    );
+    Finding::at(asked.via.as_ref().map_or(t.pos.line, |(_, line)| *line), message)
 }
 
 fn finding(asked: &Asked, t: &Term, claim: &str, reading: Reading) -> Finding {

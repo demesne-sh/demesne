@@ -22,11 +22,27 @@ Each comparison reads *stored, operator, caller's value*:
 | `eq`, `ne` | number, text or instant | the same |
 | `lt`, `le`, `gt`, `ge` | number or instant | the same |
 | `not_before`, `not_after` | instant | none: compared with `now()` |
-| `in`, `not_in` | number or text | a JSON array |
+| `in`, `not_in` | number or text | a JSON array of numbers and texts |
 | `includes`, `not_includes` | list | one value |
 | `contains`, `prefix`, `suffix`, and `not_` of each | text | text |
 | `caller_contains`, `caller_prefix`, `caller_suffix`, and `not_` of each | text | text, the other way round |
 | `within_km` | latitude, longitude, and the radius in `num` | `{"lat": …, "lng": …}` |
+
+For `eq`, `ne`, `includes` and `not_includes` the claim's value may be a JSON
+array: the caller is any of these. `eq` and `includes` hold when they hold for
+one element, `ne` and `not_includes` when their opposites hold for none. A
+`null` element is one the caller can't name: it leaves unknown what the other
+elements don't settle, as an element that can't be compared with what is stored
+does. For a caller who is `["ann", null]`, `eq` holds on what `ann` owns and is
+unknown on the rest, and `ne` is never true. An empty array leaves the
+condition unknown, and so does one of nulls alone, or one with an element that
+is a boolean, an array or an object.
+
+`in` and `not_in` differ in two ways. An empty array is decided: nothing is in
+it. An element of the other kind is decided too: the number `5` is not the
+stored text `"5"`, so `not_in` holds for `[5]` where `ne` is unknown. A `null`
+element leaves them unknown unless another element equals the stored value, and
+a boolean, an array or an object leaves them unknown throughout.
 
 The answer has three values. It is false when any condition is decided false.
 It is unknown when none is false and one cannot be decided: the claim has no

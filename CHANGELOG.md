@@ -1,5 +1,97 @@
 # Changelog
 
+## v16.0.0
+
+### A projection asks a borrowed rule about the rows it names, not every row
+
+A relation `via object` in a projection's rule was one function call a row, so a
+projection of a large table asked it of the whole table. The borrowed rule is now
+a `WITH` clause of the projection's own query, up to three borrows deep, so
+Postgres can start from the rows the caller's claims name. The answers are the
+same. A borrow of a permission answered by `some` family, or of a very long rule,
+is still a call. A function only projections called is no longer emitted, and a
+migration drops it.
+
+`not @row(<column>, null)` is written `NOT (<column> IS NULL)`, which Postgres
+matches to an index kept `WHERE <column> IS NOT NULL`.
+
+### The check that SELECT shows what a write reaches no longer writes every rule out
+
+Each write, multiplied by its `require` and any lent markers, was written out as
+conjunctions, as were SELECT's own rules, and a rule past 512 was refused unread.
+The check now keeps only the terms SELECT's rule asks about and follows the
+alternatives among them, so a large rule is checked rather than refused. A write
+that SELECT doesn't show is refused as before, and one that was refused only for
+its size may now be told which term SELECT misses. `expands past 512 conjunctions`
+remains for a write with more alternatives than that among the terms that matter.
+No SQL changes.
+
+### A stored condition may be asked of a list
+
+A claim's value for `eq`, `ne`, `includes` or `not_includes` in a `via conditions`
+relation may be a JSON array, read as "any of these". It was unknown, so a
+condition whose claim already sends one may now be decided. A `null` element leaves
+unknown what the others don't settle.
+
+`in` and `not_in` no longer skip what they can't compare in a list. They skipped a
+`null`, a boolean, an array or an object, so `not_in` held for a caller's `["b", null]`; it is now unknown,
+and so is `in`, unless a known element equals the stored value. A list with a
+boolean, an array or an object in it is unknown throughout. An empty list is decided
+as before. See `docs/via-conditions.md`.
+
+### A transient set may be the principal of a keyed edge
+
+`relation shared_before: past_self via edge doc_shares(member_id, doc_id) key rule`,
+where `past_self` is a `transient set`, holds when any value the claim lists has the
+edge. It was refused at validation. See `docs/transient-subjects.md`.
+
+### Markers may be lent to a permission that binds its own level
+
+`lend markers for <operations> to <permission> at <level>` drops the level's
+containment from what is lent, as `admit <operations> at <level>` does, so a caller
+who stands above the level can pass its markers through an arm written there. An
+operation may be lent once plainly and once at the level. See `docs/markers.md`.
+
+`demesne_syntax::MarkerLend` gains `at` and is now `#[non_exhaustive]`.
+`Object::markers_lent_to` is replaced by `Object::marker_lends_for`.
+
+### An arm may bind a level above the innermost
+
+`admit <operations> at <level>` and `lend markers … at <level>` took only the
+innermost level of the object's scope. They now take any level with one above it,
+and drop the containment at that level and at each beneath it. Every branch must
+bind the level by a borrow, as before, and each level beneath it by such a borrow,
+by `@row(<column>, null)` or by a transient subject on that column. See
+`docs/borrowing.md`.
+
+An `update` or `delete` arm at a level is refused where no `select` arm at that level,
+or at one above it, shows the rows: the write changed nothing and reported success.
+
+### Equally near markers all decide
+
+`through nearest closure` took one container where a closure held two marked ones
+at the same depth, and which one hung on the query's plan, so a write could be
+admitted or refused by turns. Each of them now confines. A closure kept from one
+parent column holds no such pair, and nothing changes there. See `docs/markers.md`.
+
+### A closure's upkeep tells a clash
+
+The trigger a closure declared with `base` generates wrote its pairs with
+`ON CONFLICT DO NOTHING`, so a clash on any unique index was passed over and left
+the pair out. It now passes over only a pair already held. The closure table needs a
+unique key on exactly the ancestor and the descendant: one with a further column
+fails every write to the base. See `docs/trees.md`.
+
+### An exclusion by a transient set refuses a request without the claim
+
+A relation to a `transient set` that narrows a rule, under a `not` or inside a
+`none`, now counts as holding when the claim is absent, is `null` or lists a `null`, so the
+request is refused. It read as an empty list, and a request that lost the claim was let in.
+`[]` still means none. **Before upgrading, check that sessions mint `[]`**, or write
+`not (<relation> and not @claim("<key>", null))` where an absent claim means none.
+`validate` names each such term, unless `--carries` names the claim, and names a
+borrow under a `not` whose rule reads such a list. See `docs/transient-subjects.md`.
+
 ## v15.0.0
 
 ### A projection that takes a value

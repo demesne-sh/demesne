@@ -37,7 +37,8 @@ the object enumerates through `<table>_accessors_conditional`.
 
 A transient subject is `reach self` and `roles none`, binds no plane, and is
 identified by its claim directly rather than via a membership. A relation to
-one is a column relation and names no standing subject beside it.
+one is a column relation and names no standing subject beside it. A set may
+also be the principal of a keyed edge, as described below.
 
 ## `transient set`: a claim that lists several values
 
@@ -66,15 +67,31 @@ values are strings carries a set as `["a","b"]`.
 
 Three cases are worth knowing:
 
-- **No claim, or an empty array, admits nothing.** The relation is false, not
-  an error.
+- **No claim, or an empty array, admits nothing** where the relation widens a
+  rule. The relation is false, not an error.
+- **Where the relation narrows a rule, no claim refuses.** Under a `not`, or
+  inside a `none`, an empty array is "none of them" and the request passes. A
+  claim that is absent, or `null`, can't say, so the relation counts as holding
+  and the request is refused. So does a list with a `null` in it, which names
+  one the caller can't: `["ann", null]` is refused on every row, not on `ann`'s
+  alone. Mint `[]` for a request with none. Where an
+  absent claim does mean none, the rule says so: `not (curated and
+  not @claim("curates", null))`.
 - **A claim that is not an array is an error.** One bare value, or an object,
   fails the statement. A set that was minted wrongly refuses loudly; it is
   never read as empty or as everything.
 - **A `null` element matches no row,** and a row whose column is NULL is in no
   set.
 
-It is listed as a transient subject is: a conditional row keyed on the claim
+A set may also be the principal of a [keyed edge](rules-as-data.md),
+`relation shared_before: past_self via edge doc_shares(member_id, doc_id) key
+rule`. The relation holds when any listed value has the edge, so a caller who
+took over another member's account can be given, or refused, what that member's
+edges say: write `shared + shared_before` wherever `shared` stands, exceptions
+included. The function reads the claim itself and takes no principal, so a
+caller cannot ask it about anyone else.
+
+On a column, it is listed as a transient subject is: a conditional row keyed on the claim
 and valued from the row's column, which reads "a request whose claim lists this
 value". A set names one subject, so a relation cannot put it beside another,
 transient or standing.
@@ -127,8 +144,11 @@ What the warning cannot know:
   requests it decides on, and an `@claim` test. A standing subject's claim
   (`sub`, say), the facts a `via conditions` relation compares (where an
   undecided answer is meant to bar; see `nonempty`), and a row's NULL column
-  leave a term undecided in the same way, and are not named. Nor is a
-  `transient set`, which a missing claim makes an empty set, decided.
+  leave a term undecided in the same way, and are not named.
+- **Which lists a borrowed rule needs.** A `not` over a `via object` borrow asks
+  that rule as it stands, where an absent list is empty and admits nobody, so
+  the `not` passes. Its rule may read the list for other callers only, so the
+  borrow is not refused; the warning names each list it reads.
 - **Whether another term decides the rule first.** `@row(locked, "yes") and
   acting_for` is false for every unlocked row, whatever the claim. The warning
   names a term wherever it could leave the rule undecided.

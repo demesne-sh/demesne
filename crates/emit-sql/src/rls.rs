@@ -9,12 +9,12 @@ use demesne_model::analysis::{
     term_ref,
 };
 use demesne_model::closure::{self, Direction};
-use demesne_model::conditional::{ELEMENT, SLOT, declared_columns, mode_row_sql, row_term_sql};
+use demesne_model::conditional::{ELEMENT, SLOT, declared_columns, mode_row_sql, row_is_set, row_term_sql};
 use demesne_model::topology;
 use demesne_runtime::quote_literal;
 use demesne_syntax::{
-    Admit, ArgSrc, Counted, DeclaredSource, Grant, Guard, GuardOp, Level, Membership, Object, Perm, PermNode, Quantifier, Relation, Repr, Require, Subject,
-    Term, ViaClosure, ViaColumn, ViaComposition, ViaGrant, ViaGroup, ViaObject,
+    Admit, ArgSrc, Counted, DeclaredSource, Grant, Guard, GuardOp, Level, MarkerLend, Membership, Object, Perm, PermNode, Quantifier, Relation, Repr, Require,
+    Subject, Term, ViaClosure, ViaColumn, ViaComposition, ViaEdge, ViaGrant, ViaGroup, ViaObject,
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
@@ -234,6 +234,10 @@ fn bound_claim(op: &str, key: &str) -> String {
     format!("({CALL}.{CLAIMS} {op} {})", quote_literal(key))
 }
 
+fn dispatches_by_family(other: &Object, verb: &str) -> bool {
+    other.perms.iter().find(|pm| pm.verb == verb && pm.has_layer("rls")).is_some_and(|pm| crate::dispatch::dispatched(&pm.tree))
+}
+
 pub(crate) fn leaf(obj: &Object) -> &str {
     obj.scoped.last().map_or("", String::as_str)
 }
@@ -253,8 +257,7 @@ impl Sql<'_> {
         if self.reads_per_call() {
             return bound_claim("->>", key);
         }
-        let (setting, cast) = self.claims_setting();
-        format!("(SELECT current_setting({}, true)::{cast} ->> {})", quote_literal(setting), quote_literal(key))
+        format!("(SELECT {} ->> {})", self.claims_as_set(), quote_literal(key))
     }
 
     pub(crate) fn call_body(&self, select: &str, from: Option<&str>) -> String {
@@ -263,6 +266,20 @@ impl Sql<'_> {
             None => format!("{select} FROM {binding}"),
             Some(from) => format!("{select} FROM {from}, {binding}"),
         }
+    }
+
+    fn claims_as_set(&self) -> String {
+        if self.reads == Reads::OrNonePerStatement {
+            return self.claims_or_none();
+        }
+        let (setting, cast) = self.claims_setting();
+        format!("current_setting({}, true)::{cast}", quote_literal(setting))
+    }
+
+    fn claims_or_none(&self) -> String {
+        let (setting, cast) = self.claims_setting();
+        let cast = if self.reads == Reads::OrNonePerStatement { "jsonb" } else { cast };
+        format!("NULLIF(current_setting({}, true), '')::{cast}", quote_literal(setting))
     }
 
     pub(crate) fn claims_setting(&self) -> (&str, &str) {
@@ -279,32 +296,28 @@ impl Sql<'_> {
         if self.reads_per_call() {
             return bound_claim("->", key);
         }
-        let (setting, cast) = self.claims_setting();
-        format!("(SELECT (current_setting({}, true)::{cast} -> {})::jsonb)", quote_literal(setting), quote_literal(key))
+        format!("(SELECT ({} -> {})::jsonb)", self.claims_as_set(), quote_literal(key))
     }
 
     pub(crate) fn session_claim_object(&self, key: &str) -> String {
         if self.reads_per_call() {
             return bound_claim("->", key);
         }
-        let (setting, cast) = self.claims_setting();
-        format!("(SELECT (NULLIF(current_setting({}, true), '')::{cast} -> {})::jsonb)", quote_literal(setting), quote_literal(key))
+        format!("(SELECT ({} -> {})::jsonb)", self.claims_or_none(), quote_literal(key))
     }
 
     pub(crate) fn session_claim_object_inline(&self, key: &str) -> String {
         if self.reads_per_call() {
             return bound_claim("->", key);
         }
-        let (setting, cast) = self.claims_setting();
-        format!("(NULLIF(current_setting({}, true), '')::{cast} -> {})::jsonb", quote_literal(setting), quote_literal(key))
+        format!("({} -> {})::jsonb", self.claims_or_none(), quote_literal(key))
     }
 
     pub(crate) fn session_claim_inline(&self, key: &str) -> String {
         if self.reads_per_call() {
             return bound_claim("->>", key) + &self.s.id_cast();
         }
-        let (setting, cast) = self.claims_setting();
-        format!("(NULLIF(current_setting({}, true), '')::{cast} ->> {})", quote_literal(setting), quote_literal(key)) + &self.s.id_cast()
+        format!("({} ->> {})", self.claims_or_none(), quote_literal(key)) + &self.s.id_cast()
     }
 
     #[must_use]
@@ -326,8 +339,7 @@ impl Sql<'_> {
         if self.reads_per_call() {
             return bound_claim("->>", key) + &self.s.id_cast();
         }
-        let (setting, cast) = self.claims_setting();
-        format!("(SELECT NULLIF(current_setting({}, true), '')::{cast} ->> {})", quote_literal(setting), quote_literal(key)) + &self.s.id_cast()
+        format!("(SELECT {} ->> {})", self.claims_or_none(), quote_literal(key)) + &self.s.id_cast()
     }
 
     pub(crate) fn virtual_levels(&self) -> R<Virtual> {
@@ -485,12 +497,14 @@ impl Sql<'_> {
                 quote(&pm.verb)
             ));
         }
-        let mut pred = branches.join(" OR ");
-        if let Some(sc) = &pm.self_check {
-            let guard = format!("({sc} IS NULL OR {sc} = {})", self.id_claim(self.s.admin_identify()));
-            pred = format!("{guard} AND ({pred})");
+        Ok(self.self_checked(pm, branches.join(" OR ")))
+    }
+
+    fn self_checked(&self, pm: &Perm, pred: String) -> String {
+        match &pm.self_check {
+            None => pred,
+            Some(sc) => format!("({sc} IS NULL OR {sc} = {}) AND ({pred})", self.id_claim(self.s.admin_identify())),
         }
-        Ok(pred)
     }
 
     pub(crate) fn structural_branches(&self, obj: &Object, virt: &Virtual, op: &str) -> Vec<String> {
@@ -608,11 +622,12 @@ impl Sql<'_> {
 
     fn containment_without(&self, obj: &Object, obj_leaf: &str, inject: &Inject, op: &str, dropped: Option<&str>) -> R<String> {
         let paths = topology::ancestor_paths(self.s, obj_leaf).map_err(|e| e.to_string())?;
+        let unheld = dropped.map_or(&[][..], |level| obj.scope_from(level));
         let mut path_preds = Vec::new();
         for path in &paths {
             let cols: Vec<String> = path
                 .iter()
-                .filter(|lvl| !(lvl.is_virtual || (obj.is_level_entity() && lvl.name == obj.level()) || dropped == Some(lvl.name.as_str())))
+                .filter(|lvl| !(lvl.is_virtual || (obj.is_level_entity() && lvl.name == obj.level()) || unheld.contains(&lvl.name)))
                 .map(|lvl| self.containment_col_pred(obj, lvl, inject, op))
                 .collect();
             if let Some(level) = dropped.filter(|_| cols.is_empty()) {
@@ -824,6 +839,9 @@ impl Sql<'_> {
                 let kf = self.flipped().node_frags_mode(obj, pm, k, rels, cust_claim, require)?;
                 if kf.is_empty() {
                     return Ok(Vec::new());
+                }
+                if let Some(set) = k.term().and_then(row_is_set) {
+                    return Ok(vec![set]);
                 }
                 Ok(vec![format!("({}) IS NOT TRUE", kf.join(" OR "))])
             }
@@ -1558,6 +1576,22 @@ impl Sql<'_> {
         Ok(vec![call])
     }
 
+    fn kept_out_without_the_list(&self, r: &Relation, claim_key: &str, frag: String) -> String {
+        if !self.s.transient_set(Some(r)) || !self.bounds_above() {
+            return frag;
+        }
+        let claim = self.claim(claim_key);
+        let lists_one_unknown = self.taken(format!("(SELECT {claim}::jsonb @> '[null]'::jsonb)"), "boolean");
+        format!("({claim} IS NULL OR {lists_one_unknown} OR {frag})")
+    }
+
+    fn keyed_edge_call(&self, obj: &Object, r: &Relation, e: &ViaEdge, claim_key: &str) -> String {
+        let object = format!("{}.{}", obj.table, e.on.as_deref().unwrap_or(obj.pk()));
+        let slot = e.slot.as_ref().map(|(_, from)| format!(", {SLOT}.{from}")).unwrap_or_default();
+        let caller = if self.s.transient_set(Some(r)) { String::new() } else { format!("{}, ", self.id_claim(claim_key)) };
+        format!("{}.{}({caller}{object}, {ELEMENT}{slot})", self.s.definer_schema(), keyed_edge_fn(obj, r))
+    }
+
     fn rls_emit_relation(&self, obj: &Object, pm: &Perm, t: &Term, rels: &Rels, cust_claim: &str) -> R<Vec<String>> {
         let Some(r) = rels.get(t.ident()).copied() else {
             return Err(format!("unknown relation {}", quote(t.ident())));
@@ -1569,21 +1603,18 @@ impl Sql<'_> {
             Repr::Column(vc) => {
                 let claim_key = self.s.relation_claim(Some(r), cust_claim);
                 req_claim(claim_key, obj, &format!("owner relation {}", t.ident()))?;
-                let mut base = format!("{} = {}", vc.column, self.id_claim(claim_key));
-                if self.s.transient_set(Some(r)) {
-                    base = format!("{} = ANY({})", vc.column, self.id_claim_set(claim_key));
-                }
+                let listed = self.s.transient_set(Some(r));
+                let asked = if listed { format!("ANY({})", self.id_claim_set(claim_key)) } else { self.id_claim(claim_key) };
+                let mut base = format!("{} = {asked}", vc.column);
                 if let Some(d) = &vc.discrim_col {
                     base = format!("({} AND {} = {})", base, d, quote_literal(vc.discrim_val.as_deref().unwrap_or("")));
                 }
-                Ok(vec![base])
+                Ok(vec![self.kept_out_without_the_list(r, claim_key, base)])
             }
             Repr::Edge(e) if e.key.is_some() => {
                 let claim_key = self.s.relation_claim(Some(r), cust_claim);
                 req_claim(claim_key, obj, &format!("keyed relation {}", t.ident()))?;
-                let object = e.on.as_ref().map_or(pk, |col| format!("{}.{col}", obj.table));
-                let slot = e.slot.as_ref().map(|(_, from)| format!(", {SLOT}.{from}")).unwrap_or_default();
-                Ok(vec![format!("{}.{}({}, {}, {ELEMENT}{slot})", schema, keyed_edge_fn(obj, r), self.id_claim(claim_key), object)])
+                Ok(vec![self.kept_out_without_the_list(r, claim_key, self.keyed_edge_call(obj, r, e, claim_key))])
             }
             Repr::Edge(e) => {
                 req_claim(cust_claim, obj, &format!("edge relation {}", t.ident()))?;
@@ -1625,6 +1656,9 @@ impl Sql<'_> {
                         obj.table,
                         vo.col
                     )]);
+                }
+                if let Some(asked) = self.asked_beside(obj, vo)? {
+                    return Ok(vec![asked]);
                 }
                 let call = format!("{}.{}({})", schema, vo.function_name(), vo.col);
                 Ok(vec![self.probed(&self.object_probe(obj, vo), call)])
@@ -1724,7 +1758,7 @@ impl Sql<'_> {
     }
 
     pub(crate) fn borrowed_by_its_rows(&self, vo: &ViaObject) -> Option<&Object> {
-        if self.borrow != Borrow::ByRows || self.definer_body || self.reads_per_call() || vo.admits.is_some() {
+        if !matches!(self.borrow, Borrow::ByRows) || self.definer_body || self.reads_per_call() || vo.admits.is_some() {
             return None;
         }
         let other = self.s.object_by_name(&vo.object)?;
@@ -1737,6 +1771,22 @@ impl Sql<'_> {
             [only] if only.verb == vo.verb && only.maps() == "select" && (op.is_empty() || op == "select") => Some(other),
             _ => None,
         }
+    }
+
+    fn asked_beside(&self, obj: &Object, vo: &ViaObject) -> R<Option<String>> {
+        let Borrow::Beside { rules, hops } = self.borrow else { return Ok(None) };
+        let (Some(hops), Some(other)) = (hops.checked_sub(1), self.s.object_by_name(&vo.object)) else { return Ok(None) };
+        let (judge, virt) = (self.borrowed_rule(rules, hops), self.virtual_levels()?);
+        let rule = match &vo.admits {
+            Some(op) => judge.object_admission_for(other, op, &virt)?,
+            None if dispatches_by_family(other, &vo.verb) => return Ok(None),
+            None => judge.object_verb_predicate_for(other, &vo.verb, vo.op.as_deref().unwrap_or(""), &virt)?,
+        };
+        if rule.len() > crate::LONGEST_RULE_BESIDE_A_QUERY {
+            return Ok(None);
+        }
+        let named = rules.name(format!("SELECT {}.{} AS key FROM {} WHERE ({rule})", other.table, other.pk(), other.table));
+        Ok(Some(format!("EXISTS (SELECT 1 FROM {named} {BORROWED} WHERE {BORROWED}.key = {}.{})", obj.table, vo.col)))
     }
 
     fn object_probe(&self, obj: &Object, vo: &ViaObject) -> String {
@@ -1893,41 +1943,47 @@ impl Sql<'_> {
         if marked.is_empty() {
             return Ok(own);
         }
-        let marked = match obj.markers_lent_to(pm.maps()) {
-            None => marked,
-            Some(verb) => format!("(({marked}) OR ({}))", self.lent_the_markers(obj, verb, pm.maps(), cust)?),
-        };
+        let lent = obj.marker_lends_for(pm.maps()).map(|lend| self.lent_the_markers(obj, lend, pm.maps(), cust)).collect::<R<Vec<_>>>()?;
+        let marked = if lent.is_empty() { marked } else { format!("(({marked}) OR ({}))", lent.join(") OR (")) };
         if own.is_empty() {
             return Ok(marked);
         }
         Ok(format!("({own}) AND {marked}"))
     }
 
-    fn lent_the_markers(&self, obj: &Object, verb: &str, op: &str, cust: Option<&Subject>) -> R<String> {
-        let Some(pm) = obj.perms.iter().find(|pm| pm.verb == verb) else {
-            return Err(format!("object {} lends its markers for {op} to unknown permission {}", quote(&obj.name), quote(verb)));
+    fn lent_the_markers(&self, obj: &Object, lend: &MarkerLend, op: &str, cust: Option<&Subject>) -> R<String> {
+        let Some(own) = obj.perms.iter().find(|pm| pm.verb == lend.verb) else {
+            return Err(format!("object {} lends its markers for {op} to unknown permission {}", quote(&obj.name), quote(&lend.verb)));
         };
-        let mut lent = pm.clone();
-        lent.maps = Some(op.to_string());
+        let mut pm = own.clone();
+        pm.maps = Some(op.to_string());
         let virt = self.virtual_levels()?;
-        let mut pred = self.rls_predicate(obj, &lent, cust, &virt)?;
-        if !self.structural_branches(obj, &virt, op).is_empty() {
-            if let Some(t) = lent.tree.leaves().into_iter().find(|t| !t.grant_ref().is_empty() || matches!(t.builtin(), "self" | "public")) {
-                return Err(format!(
-                    "object {} lends its markers to {}, whose term {} admits a row by itself; a subject reaches the object without its terms, so lend to a permission that uses none",
-                    quote(&obj.name),
-                    quote(verb),
-                    quote(&t.display())
-                ));
-            }
-            let terms = self.node_frags(obj, &lent, &lent.tree, &rels_of(obj), cust.map_or("", demesne_syntax::Subject::identifies))?;
+        let reached_from_above = !self.structural_branches(obj, &virt, op).is_empty();
+        if (reached_from_above || lend.at.is_some())
+            && let Some(t) = pm.tree.leaves().into_iter().find(|t| !t.grant_ref().is_empty() || matches!(t.builtin(), "self" | "public"))
+        {
+            return Err(format!(
+                "object {} lends its markers to {}, whose term {} admits a row by itself; a subject reaches the object without its terms, so lend to a permission that uses none",
+                quote(&obj.name),
+                quote(&lend.verb),
+                quote(&t.display())
+            ));
+        }
+        let mut pred = if lend.at.is_some() {
+            let arm = Admit { ops: vec![op.to_string()], tree: pm.tree.clone(), at: lend.at.clone(), pos: lend.pos };
+            self.self_checked(&pm, self.admit_arm_predicate(obj, &arm, op, cust, &virt)?)
+        } else {
+            self.rls_predicate(obj, &pm, cust, &virt)?
+        };
+        if reached_from_above && lend.at.is_none() {
+            let terms = self.node_frags(obj, &pm, &pm.tree, &rels_of(obj), cust.map_or("", demesne_syntax::Subject::identifies))?;
             if !terms.is_empty() {
                 pred = format!("({pred}) AND ({})", terms.join(" OR "));
             }
         }
-        match obj.require_for(verb) {
+        match obj.require_for(&lend.verb) {
             None => Ok(pred),
-            Some(rq) => Ok(format!("({pred}) AND ({})", self.require_predicate(obj, &lent, rq, cust)?)),
+            Some(rq) => Ok(format!("({pred}) AND ({})", self.require_predicate(obj, &pm, rq, cust)?)),
         }
     }
 

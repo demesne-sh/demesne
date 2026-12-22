@@ -8,7 +8,7 @@ const CALLER: &str = "demesne_tree_caller";
 
 const TABLES: &str = "
 CREATE TABLE folders (id text PRIMARY KEY, estate_id text NOT NULL, space_id text NOT NULL, parent_id text, name text);
-CREATE TABLE paths (ancestor_id text NOT NULL, descendant_id text NOT NULL, space_id text NOT NULL, depth integer NOT NULL, PRIMARY KEY (ancestor_id, descendant_id));
+CREATE TABLE paths (ancestor_id text NOT NULL, descendant_id text NOT NULL, space_id text NOT NULL, depth integer NOT NULL, PRIMARY KEY (ancestor_id, descendant_id), UNIQUE (descendant_id, depth));
 CREATE TABLE templates (id text PRIMARY KEY, estate_id text NOT NULL, space_id text NOT NULL, folder_id text, body text);
 CREATE TABLE atlases (id text PRIMARY KEY, estate_id text NOT NULL, space_id text NOT NULL, folder_id text);
 CREATE TABLE spaces (id text PRIMARY KEY, estate_id text NOT NULL, status text NOT NULL, name text);
@@ -94,6 +94,8 @@ fn the_closure_follows_its_base_and_reads_answer_in_both_directions() {
     let mut db = connect();
     install(&mut db);
     maintenance(&mut db);
+    whole_trees_moved_by_one_statement(&mut db);
+    a_clash_is_told(&mut db);
     refusals(&mut db);
     locks(&mut db);
     install(&mut db);
@@ -138,6 +140,55 @@ fn maintenance(db: &mut Client) {
     assert_eq!(sizes, [12, 12, 10, 12, 12, 13, 11, 20, 11, 9], "each step leaves the pairs its tree has");
     db.batch_execute("DELETE FROM folders").expect("empty the tree");
     assert_eq!(closure_is_its_pointers(db, "every folder deleted"), 0);
+}
+
+fn whole_trees_moved_by_one_statement(db: &mut Client) {
+    const NODES: [&str; 9] = ["n0", "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"];
+    for id in NODES {
+        db.execute("INSERT INTO folders (id, estate_id, space_id) VALUES ($1, 'e1', 's1')", &[&id]).expect("a folder");
+    }
+    let mut seed = 7_u64;
+    let mut draw = |below: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(seed >> 33).expect("31 bits fit") % below
+    };
+    let (mut moved, mut refused) = (0, 0);
+    for step in 0..400 {
+        let mut order = NODES;
+        for at in (1..order.len()).rev() {
+            order.swap(at, draw(at + 1));
+        }
+        let pointers: Vec<String> = order
+            .iter()
+            .enumerate()
+            .map(|(at, id)| match draw(at + 1) {
+                0 => format!("('{id}', NULL)"),
+                above => format!("('{id}', '{}')", order[above - 1]),
+            })
+            .collect();
+        let stmt = format!("UPDATE folders f SET parent_id = v.parent FROM (VALUES {}) v(id, parent) WHERE f.id = v.id", pointers.join(", "));
+        match db.batch_execute(&stmt) {
+            Ok(()) => moved += 1,
+            Err(e) => {
+                let detail = e.as_db_error().unwrap_or_else(|| panic!("{stmt}: {e}"));
+                assert_eq!(detail.constraint(), Some("paths_acyclic"), "step {step}: {stmt}: {detail}");
+                refused += 1;
+            }
+        }
+        closure_is_its_pointers(db, &stmt);
+    }
+    assert!(moved > 100 && refused > 10, "{moved} moved, {refused} refused on the way through a cycle");
+    db.batch_execute("DELETE FROM folders").expect("empty the tree");
+}
+
+fn a_clash_is_told(db: &mut Client) {
+    plant_tree(db);
+    db.batch_execute("INSERT INTO paths VALUES ('e', 'new', 's1', 1)").expect("a pair no folder has");
+    let err = db.batch_execute("INSERT INTO folders VALUES ('new', 'e1', 's1', 'a')").expect_err("two parents of one folder");
+    assert_eq!(err.code(), Some(&SqlState::UNIQUE_VIOLATION), "{err}");
+    db.batch_execute("DELETE FROM paths WHERE descendant_id = 'new'; INSERT INTO folders VALUES ('new', 'e1', 's1', 'a')").expect("a folder with one parent");
+    closure_is_its_pointers(db, "a clash that was told");
+    db.batch_execute("DELETE FROM folders").expect("empty the tree");
 }
 
 fn refused(db: &mut Client, stmt: &str, constraint: &str) {

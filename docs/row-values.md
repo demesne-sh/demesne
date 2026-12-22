@@ -19,7 +19,7 @@ It compiles to `<column> = '<value>'`. Negated, it compiles to `(<column> =
 NULL: "this row is not a customer's" holds for a row nobody owns.
 
 `@row(<column>, null)` tests for NULL instead of a value: it compiles to
-`<column> IS NULL`, and negated to `(<column> IS NULL) IS NOT TRUE`.
+`<column> IS NULL`, and negated to `NOT (<column> IS NULL)`.
 
 Validation refuses a row term anywhere it would be the reason a caller is
 admitted: as a branch of a union, as the only term, and inside an `and` whose

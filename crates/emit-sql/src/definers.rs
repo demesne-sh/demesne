@@ -4,6 +4,7 @@ use crate::genfn::{Arg, Before, Bound, Execute, GenFn, Language, Param, binds_ev
 use crate::rls::{
     Virtual, along_fn, declared_fn, held_fn, keyed_edge_fn, membership_fn, nearest_own_fn, owner_col_present_pub, platform_role_fn, scopes_its_level,
 };
+use crate::rules_beside::RulesBeside;
 use demesne_gocompat::quote;
 use demesne_model::analysis::{
     Rels, access_for, contains, go_type_name, grant_relation, grant_role_or_anyone_definer_name, grant_selector, mapped_perm, object_grant_edge,
@@ -1386,7 +1387,9 @@ impl Sql<'_> {
         for (obj, r) in self.s.relations() {
             let Repr::Edge(e) = &r.repr else { continue };
             let (Some(key), [principal, object]) = (&e.key, e.cols.as_slice()) else { continue };
-            let mut conds = vec![format!("{principal} = p_principal"), format!("{object} = p_object"), format!("{key} = p_key")];
+            let listed = self.s.transient_set(Some(r)).then(|| self.identities_of(&r.types)).and_then(|claims| claims.into_iter().next());
+            let asked = listed.as_ref().map_or_else(|| "p_principal".into(), |claim| format!("ANY({})", self.id_claim_set(claim)));
+            let mut conds = vec![format!("{principal} = {asked}"), format!("{object} = p_object"), format!("{key} = p_key")];
             if let Some((col, val)) = &e.filter {
                 conds.push(format!("{col} = {}", quote_literal(val)));
             }
@@ -1397,9 +1400,15 @@ impl Sql<'_> {
             }
             defs.add_once(GenFn {
                 name: keyed_edge_fn(obj, r),
-                params: [Param::id("p_principal"), Param::id("p_object"), Param::typed("p_key", "text")].into_iter().chain(slot_arg).collect(),
-                principal: Some("p_principal".into()),
-                principal_claims: self.identities_of(&r.types),
+                params: listed
+                    .is_none()
+                    .then(|| Param::id("p_principal"))
+                    .into_iter()
+                    .chain([Param::id("p_object"), Param::typed("p_key", "text")])
+                    .chain(slot_arg)
+                    .collect(),
+                principal: listed.is_none().then(|| "p_principal".into()),
+                principal_claims: if listed.is_none() { self.identities_of(&r.types) } else { Vec::new() },
                 strict: true,
                 body: grant_edge_exists(&e.table, &conds),
                 ..Default::default()
@@ -1480,7 +1489,7 @@ impl Sql<'_> {
             return Err(format!("object {} has no @rls permission {} for a cross-object reference", quote(&other.name), quote(verb)));
         };
         let families = crate::dispatch::families(&pm.tree);
-        if families.is_empty() || families.len() > crate::dispatch::MAX_FAMILIES {
+        if !crate::dispatch::dispatched(&pm.tree) {
             return Ok(None);
         }
         let query = |tree: Option<demesne_syntax::PermNode>| -> R<String> {
@@ -2356,7 +2365,8 @@ impl Sql<'_> {
             if !seen.insert(p.name.clone()) {
                 return Err(format!("projection {} collides with a generated function", quote(&p.name)));
             }
-            let pred = self.admit_arm_predicate(obj, &p.admit(), "select", self.s.owner_subject(leaf(obj)), virt)?;
+            let rules = RulesBeside::default();
+            let pred = self.borrowing_beside(&rules).admit_arm_predicate(obj, &p.admit(), "select", self.s.owner_subject(leaf(obj)), virt)?;
             let returned: Vec<String> = p.columns.iter().map(|c| format!("{} {}", c.name.as_deref().unwrap_or(&c.column), c.ty)).collect();
             let selected: Vec<String> = p.columns.iter().map(|c| format!("{}.{}::{}", obj.table, c.column, c.ty)).collect();
             let matched = self.matched_by_the_values(obj, p);
@@ -2366,7 +2376,7 @@ impl Sql<'_> {
                 params: p.given.iter().map(|g| Param::typed(g.parameter(), g.ty.clone())).collect(),
                 returns: format!("TABLE({})", returned.join(", ")),
                 raw_body: true,
-                body: format!("  SELECT {} FROM {} WHERE {admitted};", selected.join(", "), obj.table),
+                body: format!("  {};", rules.before(&format!("SELECT {} FROM {} WHERE {admitted}", selected.join(", "), obj.table))),
                 ..Default::default()
             });
         }
@@ -2459,7 +2469,7 @@ impl Sql<'_> {
                     .collect::<Vec<_>>()
                     .join(" OR ");
                 format!(
-                    " AND NOT EXISTS (SELECT 1 FROM (SELECT m.{col} AS v FROM {clo} c JOIN {t} m ON m.{pk} = c.{anc} WHERE c.{desc} = p_container AND ({marked}) ORDER BY c.{depth} LIMIT 1) n WHERE n.v IS NOT NULL AND n.v::text IS DISTINCT FROM p_claim)"
+                    " AND NOT EXISTS (SELECT 1 FROM (SELECT m.{col} AS v FROM {clo} c JOIN {t} m ON m.{pk} = c.{anc} WHERE c.{desc} = p_container AND ({marked}) ORDER BY c.{depth} FETCH FIRST 1 ROW WITH TIES) n WHERE n.v IS NOT NULL AND n.v::text IS DISTINCT FROM p_claim)"
                 )
             }
         }))

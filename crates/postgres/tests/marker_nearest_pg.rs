@@ -123,6 +123,48 @@ fn writes(db: &mut Client, claims: &str, table: &str, space: &str) -> String {
 const A: Option<(&str, &str)> = Some(("job_a", "kind_a"));
 const B: Option<(&str, &str)> = Some(("job_b", "kind_b"));
 
+const PLANS: [&str; 5] = [
+    "RESET ALL",
+    "SET enable_hashjoin = off",
+    "SET enable_hashjoin = off; SET enable_nestloop = off",
+    "SET enable_seqscan = off",
+    "SET enable_indexscan = off; SET enable_indexonlyscan = off; SET enable_bitmapscan = off",
+];
+
+fn equally_near_containers_all_decide(db: &mut Client) {
+    let callers = [
+        ("the first one's job and kind", A),
+        ("the second one's kind", Some(("job_z", "kind_k"))),
+        ("the first one's job and the second one's kind", Some(("job_a", "kind_k"))),
+        ("no job", None),
+    ];
+    let every = "insert update delete";
+    for (tie, first, both) in [
+        (
+            "DELETE FROM paths WHERE des = 's_a_low' AND anc IN ('s_a', 's_k'); INSERT INTO paths VALUES ('s_a', 's_a_low', 'e1', 1), ('s_k', 's_a_low', 'e1', 1)",
+            "-",
+            "-",
+        ),
+        (
+            "DELETE FROM paths WHERE des = 's_a_low' AND anc IN ('s_a', 's_k'); INSERT INTO paths VALUES ('s_k', 's_a_low', 'e1', 1), ('s_a', 's_a_low', 'e1', 1)",
+            "-",
+            "-",
+        ),
+        ("UPDATE spaces SET kept_by = 'kind_a' WHERE id = 's_k'", every, "-"),
+        ("UPDATE spaces SET kept_by = 'kind_k' WHERE id IN ('s_a', 's_k')", "-", every),
+    ] {
+        db.batch_execute(&format!("RESET ALL; SET search_path = {ROWS}; {tie}")).expect("two containers equally near");
+        for plan in PLANS {
+            db.batch_execute(&format!("RESET ALL; {plan}")).expect("the plan");
+            for ((who, job), want) in callers.into_iter().zip([first, "-", both, "-"]) {
+                let c = claims("e1", "s_a_low", job);
+                let got = ["notes", "ledgers"].map(|table| writes(db, &c, table, "s_a_low"));
+                assert_eq!(got, [want, want], "notes and ledgers with {who}, after {tie}, planned with {plan}");
+            }
+        }
+    }
+}
+
 #[test]
 #[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
 fn the_nearest_marked_container_decides_for_the_objects_scoped_at_its_level_and_those_beneath_it() {
@@ -174,5 +216,6 @@ job A, in another estate: notes insert update delete; ledgers insert update dele
         "\n{lines}\n"
     );
 
+    equally_near_containers_all_decide(&mut db);
     db.batch_execute(&format!("RESET search_path; DROP SCHEMA {ROWS} CASCADE; DROP SCHEMA {AUTH} CASCADE;")).expect("drop the schemas");
 }

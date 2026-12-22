@@ -111,6 +111,16 @@ meet the permission's terms to pass the markers.
 The permission is one of the object's own and is `@rls predicate`. An operation
 is lent once, and only where a marker confines it.
 
+`lend markers for <operations> to <permission> at <level>` is for a row written
+through [an arm that binds its own level](borrowing.md): the caller stands above
+the level and carries no claim for it, so the permission's containment there
+could never hold. It drops the same containment from what is lent as
+`admit … at` does, and is refused on the same terms: a level above it stays, and
+every branch of the permission binds the level, and each level beneath it, as an
+arm's must. The permission still needs an
+arm or a permission that admits the row. An operation may be lent twice, once
+plainly and once at the level; either passes the markers.
+
 ## An object scoped above the level: `beneath`
 
 An object scoped only above a level may still place each row in one of the
@@ -157,7 +167,10 @@ object space {
 The nearest container at or above the row's own that carries any of the
 object's nearest markers decides. Each of its markers applies, an unset one
 passing, and the marked containers above it don't confine. An unmarked
-container belongs to the nearest marked one above it.
+container belongs to the nearest marked one above it. Where a closure holds two
+marked containers equally near, both decide, so a write needs the claims of each.
+In a tree there is only ever one: a unique index on the descendant and the depth
+keeps it so.
 
 | The row's container | Nearest marked at or above | `job_id`, `kind_id` that write |
 |---|---|---|

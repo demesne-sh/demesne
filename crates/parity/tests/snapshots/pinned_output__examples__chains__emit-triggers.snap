@@ -36,7 +36,7 @@ BEGIN
     IF NEW.parent_id = NEW.id THEN
       RAISE EXCEPTION 'a row of folders cannot sit beneath itself' USING ERRCODE = 'check_violation', CONSTRAINT = 'paths_acyclic', TABLE = 'folders';
     END IF;
-    INSERT INTO paths (ancestor_id, descendant_id, space_id, depth) VALUES (NEW.id, NEW.id, NEW.space_id, 0) ON CONFLICT DO NOTHING;
+    INSERT INTO paths (ancestor_id, descendant_id, space_id, depth) VALUES (NEW.id, NEW.id, NEW.space_id, 0) ON CONFLICT (ancestor_id, descendant_id) DO NOTHING;
   END IF;
   IF NEW.parent_id IS NOT NULL THEN
     IF NOT EXISTS (SELECT 1 FROM paths WHERE ancestor_id = NEW.parent_id AND descendant_id = NEW.parent_id AND space_id IS NOT DISTINCT FROM NEW.space_id) THEN
@@ -47,7 +47,7 @@ BEGIN
         FROM paths p
         CROSS JOIN paths sub
         WHERE p.descendant_id = NEW.parent_id AND sub.ancestor_id = NEW.id
-      ON CONFLICT DO NOTHING;
+      ON CONFLICT (ancestor_id, descendant_id) DO NOTHING;
   END IF;
   RETURN NEW;
 END;

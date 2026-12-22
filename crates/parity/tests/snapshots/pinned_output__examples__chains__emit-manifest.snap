@@ -271,11 +271,11 @@ exit: 0
     },
     {
       "object": "function auth.doc_terms_hold(text, text, jsonb)",
-      "digest": "4b783b5722af8208ad7121b0561cd10893ce8fa7059543b63032498d7698ead6"
+      "digest": "dfe50d6190abd0e00d5156148cbc24ab9ea8c88b7d146120820e50955c3632d3"
     },
     {
       "object": "function auth.doc_terms_hold_inside(text, text, jsonb)",
-      "digest": "ad9ad4f2514b5fcf21203046e8194bd51c7de803735409d524b1629c4af08d19"
+      "digest": "2937ac68afe287ec90cfd24afde6037464130e6225cb8ccd294f422716eb36ee"
     },
     {
       "object": "function auth.keeper_memberin_space(text, text)",
@@ -291,7 +291,7 @@ exit: 0
     },
     {
       "object": "function auth.paths_maintain()",
-      "digest": "5ff3ccaafa91b96c668ed5852ce10c648aff1576cd9f388d03d2353dce3f60ce"
+      "digest": "869b1880e1cd27bc9182ad8c6eace3ae392db6189b07280937ffd87102d4b9fb"
     },
     {
       "object": "function auth.paths_path(text)",

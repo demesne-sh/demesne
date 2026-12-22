@@ -534,7 +534,8 @@ pub(crate) fn exported_row(s: &Spec, obj: &Object, pm: &Perm) -> Object {
             terms.extend(a.tree.leaves().into_iter().cloned());
         }
     }
-    if let Some(lent) = obj.markers_lent_to(pm.maps()).and_then(|verb| obj.perms.iter().find(|p| p.verb == verb && p.verb != pm.verb)) {
+    let lent_to: BTreeSet<&str> = obj.marker_lends_for(pm.maps()).map(|lend| lend.verb.as_str()).collect();
+    for lent in obj.perms.iter().filter(|p| p.verb != pm.verb && lent_to.contains(p.verb.as_str())) {
         row.perms.push(lent.clone());
         terms.extend(lent.tree.leaves().into_iter().cloned());
         if let Some(rq) = obj.require_for(&lent.verb) {

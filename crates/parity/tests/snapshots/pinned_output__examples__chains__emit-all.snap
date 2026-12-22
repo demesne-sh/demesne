@@ -196,14 +196,14 @@ BEGIN
     x_lat := CASE WHEN jsonb_typeof(x_v -> 'lat') = 'number' THEN (x_v ->> 'lat')::double precision END;
     x_lng := CASE WHEN jsonb_typeof(x_v -> 'lng') = 'number' THEN (x_v ->> 'lng')::double precision END;
     CASE c.op
-      WHEN 'eq' THEN holds := CASE WHEN c.num IS NOT NULL THEN c.num = x_num WHEN c.at IS NOT NULL THEN c.at = x_at ELSE c.txt = x_txt COLLATE "C" END;
-      WHEN 'ne' THEN holds := CASE WHEN c.num IS NOT NULL THEN c.num <> x_num WHEN c.at IS NOT NULL THEN c.at <> x_at ELSE c.txt <> x_txt COLLATE "C" END;
+      WHEN 'eq' THEN holds := CASE WHEN jsonb_typeof(x_v) = 'array' THEN (SELECT CASE WHEN count(*) FILTER (WHERE jsonb_typeof(one.v) <> 'null') = 0 OR bool_or(jsonb_typeof(one.v) NOT IN ('string', 'number', 'null')) THEN NULL WHEN bool_or(one.holds) THEN true WHEN bool_and(one.holds IS NOT NULL) THEN false END FROM (SELECT x.v, CASE WHEN c.num IS NOT NULL THEN c.num = x.num WHEN c.at IS NOT NULL THEN c.at = x.at ELSE c.txt = x.txt COLLATE "C" END AS holds FROM (SELECT e.v, CASE WHEN jsonb_typeof(e.v) = 'number' THEN (e.v #>> '{}')::double precision END AS num, CASE WHEN jsonb_typeof(e.v) = 'string' THEN e.v #>> '{}' END AS txt, CASE WHEN c.at IS NOT NULL AND jsonb_typeof(e.v) = 'string' THEN auth.demesne_instant(e.v #>> '{}') END AS at, CASE WHEN jsonb_typeof(e.v) IN ('string', 'number') THEN e.v #>> '{}' END AS scalar FROM jsonb_array_elements(x_v) e(v)) x) one) ELSE (CASE WHEN c.num IS NOT NULL THEN c.num = x_num WHEN c.at IS NOT NULL THEN c.at = x_at ELSE c.txt = x_txt COLLATE "C" END) END;
+      WHEN 'ne' THEN holds := CASE WHEN jsonb_typeof(x_v) = 'array' THEN NOT (SELECT CASE WHEN count(*) FILTER (WHERE jsonb_typeof(one.v) <> 'null') = 0 OR bool_or(jsonb_typeof(one.v) NOT IN ('string', 'number', 'null')) THEN NULL WHEN bool_or(one.holds) THEN true WHEN bool_and(one.holds IS NOT NULL) THEN false END FROM (SELECT x.v, CASE WHEN c.num IS NOT NULL THEN c.num = x.num WHEN c.at IS NOT NULL THEN c.at = x.at ELSE c.txt = x.txt COLLATE "C" END AS holds FROM (SELECT e.v, CASE WHEN jsonb_typeof(e.v) = 'number' THEN (e.v #>> '{}')::double precision END AS num, CASE WHEN jsonb_typeof(e.v) = 'string' THEN e.v #>> '{}' END AS txt, CASE WHEN c.at IS NOT NULL AND jsonb_typeof(e.v) = 'string' THEN auth.demesne_instant(e.v #>> '{}') END AS at, CASE WHEN jsonb_typeof(e.v) IN ('string', 'number') THEN e.v #>> '{}' END AS scalar FROM jsonb_array_elements(x_v) e(v)) x) one) ELSE (CASE WHEN c.num IS NOT NULL THEN c.num <> x_num WHEN c.at IS NOT NULL THEN c.at <> x_at ELSE c.txt <> x_txt COLLATE "C" END) END;
       WHEN 'lt' THEN holds := CASE WHEN c.num IS NOT NULL THEN c.num < x_num WHEN c.at IS NOT NULL THEN c.at < x_at END;
       WHEN 'le' THEN holds := CASE WHEN c.num IS NOT NULL THEN c.num <= x_num WHEN c.at IS NOT NULL THEN c.at <= x_at END;
       WHEN 'gt' THEN holds := CASE WHEN c.num IS NOT NULL THEN c.num > x_num WHEN c.at IS NOT NULL THEN c.at > x_at END;
       WHEN 'ge' THEN holds := CASE WHEN c.num IS NOT NULL THEN c.num >= x_num WHEN c.at IS NOT NULL THEN c.at >= x_at END;
-      WHEN 'in' THEN holds := CASE WHEN jsonb_typeof(x_v) = 'array' THEN EXISTS (SELECT 1 FROM jsonb_array_elements(x_v) e WHERE (jsonb_typeof(e) = 'number' AND (e #>> '{}')::double precision = c.num) OR (jsonb_typeof(e) = 'string' AND (e #>> '{}') = c.txt COLLATE "C")) END;
-      WHEN 'not_in' THEN holds := NOT (CASE WHEN jsonb_typeof(x_v) = 'array' THEN EXISTS (SELECT 1 FROM jsonb_array_elements(x_v) e WHERE (jsonb_typeof(e) = 'number' AND (e #>> '{}')::double precision = c.num) OR (jsonb_typeof(e) = 'string' AND (e #>> '{}') = c.txt COLLATE "C")) END);
+      WHEN 'in' THEN holds := CASE WHEN jsonb_typeof(x_v) = 'array' THEN (SELECT CASE WHEN bool_or(jsonb_typeof(e) NOT IN ('string', 'number', 'null')) THEN NULL WHEN bool_or((jsonb_typeof(e) = 'number' AND (e #>> '{}')::double precision = c.num) OR (jsonb_typeof(e) = 'string' AND (e #>> '{}') = c.txt COLLATE "C")) THEN true WHEN bool_or(jsonb_typeof(e) = 'null') IS NOT TRUE THEN false END FROM jsonb_array_elements(x_v) e) END;
+      WHEN 'not_in' THEN holds := NOT (CASE WHEN jsonb_typeof(x_v) = 'array' THEN (SELECT CASE WHEN bool_or(jsonb_typeof(e) NOT IN ('string', 'number', 'null')) THEN NULL WHEN bool_or((jsonb_typeof(e) = 'number' AND (e #>> '{}')::double precision = c.num) OR (jsonb_typeof(e) = 'string' AND (e #>> '{}') = c.txt COLLATE "C")) THEN true WHEN bool_or(jsonb_typeof(e) = 'null') IS NOT TRUE THEN false END FROM jsonb_array_elements(x_v) e) END);
       WHEN 'not_contains' THEN holds := CASE WHEN x_txt IS NOT NULL AND c.txt IS NOT NULL THEN NOT (strpos(c.txt, x_txt) > 0) END;
       WHEN 'contains' THEN holds := strpos(c.txt, x_txt) > 0;
       WHEN 'not_prefix' THEN holds := CASE WHEN x_txt IS NOT NULL AND c.txt IS NOT NULL THEN NOT (starts_with(c.txt, x_txt)) END;
@@ -306,14 +306,14 @@ BEGIN
     x_lat := CASE WHEN jsonb_typeof(x_v -> 'lat') = 'number' THEN (x_v ->> 'lat')::double precision END;
     x_lng := CASE WHEN jsonb_typeof(x_v -> 'lng') = 'number' THEN (x_v ->> 'lng')::double precision END;
     CASE c.op
-      WHEN 'eq' THEN holds := CASE WHEN c.num IS NOT NULL THEN c.num = x_num WHEN c.at IS NOT NULL THEN c.at = x_at ELSE c.txt = x_txt COLLATE "C" END;
-      WHEN 'ne' THEN holds := CASE WHEN c.num IS NOT NULL THEN c.num <> x_num WHEN c.at IS NOT NULL THEN c.at <> x_at ELSE c.txt <> x_txt COLLATE "C" END;
+      WHEN 'eq' THEN holds := CASE WHEN jsonb_typeof(x_v) = 'array' THEN (SELECT CASE WHEN count(*) FILTER (WHERE jsonb_typeof(one.v) <> 'null') = 0 OR bool_or(jsonb_typeof(one.v) NOT IN ('string', 'number', 'null')) THEN NULL WHEN bool_or(one.holds) THEN true WHEN bool_and(one.holds IS NOT NULL) THEN false END FROM (SELECT x.v, CASE WHEN c.num IS NOT NULL THEN c.num = x.num WHEN c.at IS NOT NULL THEN c.at = x.at ELSE c.txt = x.txt COLLATE "C" END AS holds FROM (SELECT e.v, CASE WHEN jsonb_typeof(e.v) = 'number' THEN (e.v #>> '{}')::double precision END AS num, CASE WHEN jsonb_typeof(e.v) = 'string' THEN e.v #>> '{}' END AS txt, CASE WHEN c.at IS NOT NULL AND jsonb_typeof(e.v) = 'string' THEN auth.demesne_instant(e.v #>> '{}') END AS at, CASE WHEN jsonb_typeof(e.v) IN ('string', 'number') THEN e.v #>> '{}' END AS scalar FROM jsonb_array_elements(x_v) e(v)) x) one) ELSE (CASE WHEN c.num IS NOT NULL THEN c.num = x_num WHEN c.at IS NOT NULL THEN c.at = x_at ELSE c.txt = x_txt COLLATE "C" END) END;
+      WHEN 'ne' THEN holds := CASE WHEN jsonb_typeof(x_v) = 'array' THEN NOT (SELECT CASE WHEN count(*) FILTER (WHERE jsonb_typeof(one.v) <> 'null') = 0 OR bool_or(jsonb_typeof(one.v) NOT IN ('string', 'number', 'null')) THEN NULL WHEN bool_or(one.holds) THEN true WHEN bool_and(one.holds IS NOT NULL) THEN false END FROM (SELECT x.v, CASE WHEN c.num IS NOT NULL THEN c.num = x.num WHEN c.at IS NOT NULL THEN c.at = x.at ELSE c.txt = x.txt COLLATE "C" END AS holds FROM (SELECT e.v, CASE WHEN jsonb_typeof(e.v) = 'number' THEN (e.v #>> '{}')::double precision END AS num, CASE WHEN jsonb_typeof(e.v) = 'string' THEN e.v #>> '{}' END AS txt, CASE WHEN c.at IS NOT NULL AND jsonb_typeof(e.v) = 'string' THEN auth.demesne_instant(e.v #>> '{}') END AS at, CASE WHEN jsonb_typeof(e.v) IN ('string', 'number') THEN e.v #>> '{}' END AS scalar FROM jsonb_array_elements(x_v) e(v)) x) one) ELSE (CASE WHEN c.num IS NOT NULL THEN c.num <> x_num WHEN c.at IS NOT NULL THEN c.at <> x_at ELSE c.txt <> x_txt COLLATE "C" END) END;
       WHEN 'lt' THEN holds := CASE WHEN c.num IS NOT NULL THEN c.num < x_num WHEN c.at IS NOT NULL THEN c.at < x_at END;
       WHEN 'le' THEN holds := CASE WHEN c.num IS NOT NULL THEN c.num <= x_num WHEN c.at IS NOT NULL THEN c.at <= x_at END;
       WHEN 'gt' THEN holds := CASE WHEN c.num IS NOT NULL THEN c.num > x_num WHEN c.at IS NOT NULL THEN c.at > x_at END;
       WHEN 'ge' THEN holds := CASE WHEN c.num IS NOT NULL THEN c.num >= x_num WHEN c.at IS NOT NULL THEN c.at >= x_at END;
-      WHEN 'in' THEN holds := CASE WHEN jsonb_typeof(x_v) = 'array' THEN EXISTS (SELECT 1 FROM jsonb_array_elements(x_v) e WHERE (jsonb_typeof(e) = 'number' AND (e #>> '{}')::double precision = c.num) OR (jsonb_typeof(e) = 'string' AND (e #>> '{}') = c.txt COLLATE "C")) END;
-      WHEN 'not_in' THEN holds := NOT (CASE WHEN jsonb_typeof(x_v) = 'array' THEN EXISTS (SELECT 1 FROM jsonb_array_elements(x_v) e WHERE (jsonb_typeof(e) = 'number' AND (e #>> '{}')::double precision = c.num) OR (jsonb_typeof(e) = 'string' AND (e #>> '{}') = c.txt COLLATE "C")) END);
+      WHEN 'in' THEN holds := CASE WHEN jsonb_typeof(x_v) = 'array' THEN (SELECT CASE WHEN bool_or(jsonb_typeof(e) NOT IN ('string', 'number', 'null')) THEN NULL WHEN bool_or((jsonb_typeof(e) = 'number' AND (e #>> '{}')::double precision = c.num) OR (jsonb_typeof(e) = 'string' AND (e #>> '{}') = c.txt COLLATE "C")) THEN true WHEN bool_or(jsonb_typeof(e) = 'null') IS NOT TRUE THEN false END FROM jsonb_array_elements(x_v) e) END;
+      WHEN 'not_in' THEN holds := NOT (CASE WHEN jsonb_typeof(x_v) = 'array' THEN (SELECT CASE WHEN bool_or(jsonb_typeof(e) NOT IN ('string', 'number', 'null')) THEN NULL WHEN bool_or((jsonb_typeof(e) = 'number' AND (e #>> '{}')::double precision = c.num) OR (jsonb_typeof(e) = 'string' AND (e #>> '{}') = c.txt COLLATE "C")) THEN true WHEN bool_or(jsonb_typeof(e) = 'null') IS NOT TRUE THEN false END FROM jsonb_array_elements(x_v) e) END);
       WHEN 'not_contains' THEN holds := CASE WHEN x_txt IS NOT NULL AND c.txt IS NOT NULL THEN NOT (strpos(c.txt, x_txt) > 0) END;
       WHEN 'contains' THEN holds := strpos(c.txt, x_txt) > 0;
       WHEN 'not_prefix' THEN holds := CASE WHEN x_txt IS NOT NULL AND c.txt IS NOT NULL THEN NOT (starts_with(c.txt, x_txt)) END;
@@ -575,7 +575,7 @@ BEGIN
     IF NEW.parent_id = NEW.id THEN
       RAISE EXCEPTION 'a row of folders cannot sit beneath itself' USING ERRCODE = 'check_violation', CONSTRAINT = 'paths_acyclic', TABLE = 'folders';
     END IF;
-    INSERT INTO paths (ancestor_id, descendant_id, space_id, depth) VALUES (NEW.id, NEW.id, NEW.space_id, 0) ON CONFLICT DO NOTHING;
+    INSERT INTO paths (ancestor_id, descendant_id, space_id, depth) VALUES (NEW.id, NEW.id, NEW.space_id, 0) ON CONFLICT (ancestor_id, descendant_id) DO NOTHING;
   END IF;
   IF NEW.parent_id IS NOT NULL THEN
     IF NOT EXISTS (SELECT 1 FROM paths WHERE ancestor_id = NEW.parent_id AND descendant_id = NEW.parent_id AND space_id IS NOT DISTINCT FROM NEW.space_id) THEN
@@ -586,7 +586,7 @@ BEGIN
         FROM paths p
         CROSS JOIN paths sub
         WHERE p.descendant_id = NEW.parent_id AND sub.ancestor_id = NEW.id
-      ON CONFLICT DO NOTHING;
+      ON CONFLICT (ancestor_id, descendant_id) DO NOTHING;
   END IF;
   RETURN NEW;
 END;
