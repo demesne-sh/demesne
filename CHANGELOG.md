@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v16.0.0
 
 ### A projection asks a borrowed rule about the rows it names, not every row
 
