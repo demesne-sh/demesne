@@ -1955,6 +1955,7 @@ impl Matching {
 
 /// The text search configuration a `starts` test reads the value in.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TextLanguage {
     /// A value the projection takes.
     Given(String),

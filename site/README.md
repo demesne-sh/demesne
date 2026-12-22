@@ -10,7 +10,7 @@ npm run --prefix site preview
 ```
 
 `npm run --prefix site dev` builds the playground once and starts Astro's dev
-server. The site is TypeScript throughout and needs Node 22.22 or later.
+server. The site is TypeScript throughout and needs Node 22.23.4 or later.
 `SITE_URL` sets the address that absolute links, the sitemap and `llms.txt`
 point at; it defaults to `https://demesne.sh`.
 

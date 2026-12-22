@@ -71,7 +71,9 @@ what they pass. Every value taken must be read, and a NULL value matches nothing
 `starts` finds the rows whose words begin with the value's. The language is a text
 search configuration: a value the projection takes, or a name in quotes. The value
 is quoted inside the query, so a sign of the query language in it is only a
-character. Several words match in their order, and an empty value matches nothing.
+character. Several words match in their order, each by its beginning, and an empty
+value matches nothing. A value that names no text search configuration is an error
+from the database.
 
 `near` finds words close to the value, misspelt ones too. It reads the session's
 `pg_trgm.word_similarity_threshold`, and needs `extension pg_trgm` declared, with

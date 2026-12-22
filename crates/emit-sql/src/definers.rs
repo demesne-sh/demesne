@@ -2401,6 +2401,7 @@ impl Sql<'_> {
                 let language = match language {
                     TextLanguage::Given(name) => value(name)?,
                     TextLanguage::Named(name) => quote_literal(name),
+                    _ => return None,
                 };
                 Some(format!("{table}.{col} @@ to_tsquery({language}::regconfig, {})", words_beginning(&value(v)?)))
             }
