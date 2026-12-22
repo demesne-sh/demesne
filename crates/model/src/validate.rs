@@ -11,9 +11,9 @@ use crate::topology;
 use crate::vocab::to_runtime;
 use demesne_gocompat::{fmt_slice, quote};
 use demesne_syntax::{
-    ArgSrc, DeclaredSource, ExcludedBy, Exclusion, Finding, Grant, GrantUse, Level, Marker, MarkerClosure, Matching, Object, Perm, PermNode, PermissionExport,
-    PointCheck, ProbeAnswer, Projection, Quantifier, Relation, Repr, Require, Spec, Subject, Term, TrackOwner, ViaClosure, ViaComposition, ViaGrant,
-    ViaMemberIn, ViaObject, Vocabulary,
+    Admit, ArgSrc, DeclaredSource, ExcludedBy, Exclusion, Finding, Grant, GrantUse, Level, Marker, MarkerClosure, Matching, Object, Perm, PermNode,
+    PermissionExport, PointCheck, ProbeAnswer, Projection, Quantifier, Relation, Repr, Require, Spec, Subject, Term, TrackOwner, ViaClosure, ViaComposition,
+    ViaGrant, ViaMemberIn, ViaObject, Vocabulary,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
