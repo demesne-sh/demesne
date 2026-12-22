@@ -22,8 +22,8 @@ relation may be a JSON array, read as "any of these". It was unknown, so a
 condition whose claim already sends one may now be decided. A `null` element leaves
 unknown what the others don't settle.
 
-`in` and `not_in` read such a list the same way. They skipped a `null`, a boolean, an
-array or an object, so `not_in` held for a caller's `["b", null]`; it is now unknown,
+`in` and `not_in` no longer skip what they can't compare in a list. They skipped a
+`null`, a boolean, an array or an object, so `not_in` held for a caller's `["b", null]`; it is now unknown,
 and so is `in`, unless a known element equals the stored value. A list with a
 boolean, an array or an object in it is unknown throughout. An empty list is decided
 as before. See `docs/via-conditions.md`.
