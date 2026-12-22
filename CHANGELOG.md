@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v15.0.0
 
 ### A projection that takes a value
 
