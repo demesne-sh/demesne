@@ -1,6 +1,7 @@
 use crate::chains::HOP;
 use crate::error::Error;
 use crate::genfn::{Arg, definer_call};
+use crate::stops::Stops;
 use crate::{Asks, BORROWED, Binds, Borrow, CALL, Reads, Sql};
 use demesne_gocompat::{fmt_slice, quote};
 use demesne_model::SpecExt;
@@ -363,11 +364,16 @@ impl Sql<'_> {
     fn rls_policies(&self) -> R<RlsResult> {
         let virt = self.virtual_levels()?;
         let mut res = RlsResult { table_schema: self.s.table_schema().to_string(), ..Default::default() };
+        let stops = Stops::new(self.s);
         for obj in &self.s.objects {
             let cust = self.s.owner_subject(leaf(obj));
             for pm in obj.perms.iter().filter(|pm| pm.has_layer("rls") && !pm.predicate_only) {
                 self.rls_perm_policies(&mut res, obj, pm, cust, &virt);
             }
+        }
+        for policy in &mut res.policies {
+            policy.using = stops.before_calls(self, &policy.using);
+            policy.check = stops.before_calls(self, &policy.check);
         }
         Ok(res)
     }

@@ -5,6 +5,7 @@ use crate::rls::{
     Virtual, along_fn, declared_fn, held_fn, keyed_edge_fn, membership_fn, nearest_own_fn, owner_col_present_pub, platform_role_fn, scopes_its_level,
 };
 use crate::rules_beside::RulesBeside;
+use crate::stops::Stops;
 use demesne_gocompat::quote;
 use demesne_model::analysis::{
     Rels, access_for, contains, go_type_name, grant_relation, grant_role_or_anyone_definer_name, grant_selector, mapped_perm, object_grant_edge,
@@ -1455,6 +1456,7 @@ impl Sql<'_> {
     }
 
     fn def_emit_cross_object(&self, defs: &mut Definers, virt: &Virtual) -> R<()> {
+        let stops = Stops::new(self.s);
         for (_, r) in self.s.relations() {
             let Repr::Object(vo) = &r.repr else { continue };
             let name = vo.function_name();
@@ -1470,13 +1472,13 @@ impl Sql<'_> {
             let key = format!("{}.{} = p_{}_id", other.table, other.pk(), vo.object);
             let strict = binds_every(&sig, &[std::slice::from_ref(&key)]);
             if let Some(op) = &vo.admits {
-                let pred = call.object_admission_for(other, op, virt)?;
+                let pred = stops.before_calls(&call, &call.object_admission_for(other, op, virt)?);
                 let body = call.call_body(&grant_edge_exists(&other.table, &[key, format!("({pred})")]), None);
                 defs.fns.push(GenFn { name, params, body, strict, ..Default::default() });
-            } else if let Some(body) = self.dispatched_borrow(&call, other, &vo.verb, vo.op.as_deref(), &key, virt)? {
+            } else if let Some(body) = self.dispatched_borrow((&stops, &call), other, (&vo.verb, vo.op.as_deref()), &key, virt)? {
                 defs.fns.push(GenFn { name, params, body, strict, language: Language::Plpgsql, raw_body: true, ..Default::default() });
             } else {
-                let pred = call.object_verb_predicate_for(other, &vo.verb, vo.op.as_deref().unwrap_or(""), virt)?;
+                let pred = stops.before_calls(&call, &call.object_verb_predicate_for(other, &vo.verb, vo.op.as_deref().unwrap_or(""), virt)?);
                 let body = call.call_body(&grant_edge_exists(&other.table, &[key, format!("({pred})")]), None);
                 defs.fns.push(GenFn { name, params, body, strict, ..Default::default() });
             }
@@ -1484,7 +1486,14 @@ impl Sql<'_> {
         Ok(())
     }
 
-    fn dispatched_borrow(&self, call: &Sql, other: &Object, verb: &str, op: Option<&str>, key: &str, virt: &Virtual) -> R<Option<String>> {
+    fn dispatched_borrow(
+        &self,
+        (stops, call): (&Stops<'_>, &Sql<'_>),
+        other: &Object,
+        (verb, op): (&str, Option<&str>),
+        key: &str,
+        virt: &Virtual,
+    ) -> R<Option<String>> {
         let Some(pm) = other.perms.iter().find(|pm| pm.verb == verb && pm.has_layer("rls")) else {
             return Err(format!("object {} has no @rls permission {} for a cross-object reference", quote(&other.name), quote(verb)));
         };
@@ -1499,7 +1508,7 @@ impl Sql<'_> {
             if let Some(op) = op.filter(|op| !op.is_empty()) {
                 borrowed.maps = Some(op.to_owned());
             }
-            let pred = call.perm_predicate(other, &borrowed, self.s.owner_subject(leaf(other)), virt)?;
+            let pred = stops.before_calls(call, &call.perm_predicate(other, &borrowed, self.s.owner_subject(leaf(other)), virt)?);
             Ok(format!("(SELECT {})", call.call_body(&grant_edge_exists(&other.table, &[key.to_owned(), format!("({pred})")]), None)))
         };
         let queries = crate::dispatch::Queries {

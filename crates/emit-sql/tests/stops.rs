@@ -1,0 +1,136 @@
+use demesne_emit_sql::{Sql, definers_sql};
+use demesne_syntax::{Spec, parse};
+
+const HEAD: &str = r#"topology { level estate }
+subject member { anchor estate; reach self; identifies sub; roles none }
+object shelf {
+  table shelves
+  scoped estate
+  permission view = @scoped @rls maps select
+  permission moving = @claim("act", "move") and @row(state, "open") @rls
+  permission sorting = @claim("act", "sort") + (@claim("act", "tidy") and @claim("desk", "front")) @rls
+  permission lending = @claim("act", "lend") + @row(state, "open") @rls
+}
+object room {
+  table rooms
+  scoped estate
+  relation shelf: shelf via object shelf->moving on shelf_id
+  relation sorted: shelf via object shelf->sorting on shelf_id
+  permission view = @scoped @rls maps select
+  permission clearing = shelf + (sorted and @claim("desk", "front")) @rls
+}
+"#;
+
+const ACT: &str = "(SELECT current_setting('request.jwt.claims', true)::json ->> 'act')";
+const DESK: &str = "(SELECT current_setting('request.jwt.claims', true)::json ->> 'desk')";
+
+fn book(relations: &str, rule: &str) -> Spec {
+    let src = format!("{HEAD}object book {{\n  table books\n  scoped estate\n  {relations}\n  permission view = {rule} @rls maps select\n}}\n");
+    let s = parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    demesne_emit_sql::validate(&s).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    s
+}
+
+fn policy(relations: &str, rule: &str) -> String {
+    let s = book(relations, rule);
+    let rls = Sql::new(&s).emit_rls().expect("the policies compile");
+    rls.policies.iter().find(|p| p.name == "books_select").expect("the select policy").using.clone()
+}
+
+#[test]
+fn a_claim_beside_a_call_is_asked_so_that_a_missing_one_stops_it() {
+    let got = policy("relation shelf: shelf via object shelf->lending on shelf_id", "@row(state, \"open\") and shelf and @claim(\"act\", \"read\")");
+    let (claim, call) = (got.find(&format!("({ACT} = 'read') IS TRUE")), got.find("auth.shelf_can_lending(shelf_id)"));
+    assert!(claim.is_some() && claim < call, "{got}");
+}
+
+#[test]
+fn what_every_way_through_a_borrowed_rule_needs_is_asked_before_its_call() {
+    for (what, verb, want) in [
+        ("one purpose", "moving", format!("({ACT} = 'move') IS TRUE AND ")),
+        ("a purpose for each arm, and no claim one arm alone asks", "sorting", format!("({ACT} = ANY (ARRAY['sort', 'tidy'])) IS TRUE AND ")),
+    ] {
+        let got = policy(&format!("relation shelf: shelf via object shelf->{verb} on shelf_id"), "@row(state, \"open\") + shelf");
+        assert!(got.contains(&format!("({want}auth.shelf_can_{verb}(shelf_id))")), "{what}: {got}");
+        assert!(!got.contains(DESK), "{what}: {got}");
+    }
+}
+
+#[test]
+fn a_borrow_of_a_borrow_is_followed() {
+    let got = policy("relation room: room via object room->clearing on room_id", "@row(state, \"open\") + room");
+    assert!(got.contains(&format!("({ACT} = ANY (ARRAY['move', 'sort', 'tidy'])) IS TRUE AND auth.room_can_clearing(room_id)")), "{got}");
+}
+
+#[test]
+fn an_arm_that_needs_no_claim_leaves_the_call_as_it_was() {
+    let got = policy("relation shelf: shelf via object shelf->lending on shelf_id", "@row(state, \"open\") + shelf");
+    assert!(got.contains("auth.shelf_can_lending(shelf_id)") && !got.contains("IS TRUE") && !got.contains(ACT), "{got}");
+}
+
+#[test]
+fn a_claim_already_asked_beside_the_call_is_not_asked_again() {
+    let got = policy("relation shelf: shelf via object shelf->sorting on shelf_id", "@claim(\"act\", \"sort\") and shelf");
+    assert_eq!((got.matches(ACT).count(), got.contains(&format!("({ACT} = 'sort') IS TRUE"))), (1, true), "{got}");
+}
+
+#[test]
+fn nothing_under_a_not_is_written_otherwise() {
+    let got = policy("relation shelf: shelf via object shelf->moving on shelf_id", "@row(state, \"open\") and not (@claim(\"act\", \"move\") and shelf)");
+    assert!(got.contains(&format!("({ACT} = 'move' AND auth.shelf_can_moving(shelf_id)) IS NOT TRUE")), "{got}");
+}
+
+#[test]
+fn a_rule_that_calls_nothing_is_written_as_it_was() {
+    let got = policy("", "@row(state, \"open\") and @claim(\"act\", \"read\")");
+    assert!(got.contains(&format!("{ACT} = 'read'")) && !got.contains("IS TRUE"), "{got}");
+}
+
+#[test]
+fn a_borrowed_rule_stops_before_the_calls_of_its_own() {
+    let s = book("relation room: room via object room->clearing on room_id", "@row(state, \"open\") + room");
+    let sql = definers_sql(&Sql::new(&s).emit_definers().expect("the definers compile"));
+    let body = sql.split("FUNCTION auth.room_can_clearing(").nth(1).expect("the borrowed rule").split("$$;").next().unwrap_or_default();
+    assert!(body.contains("((demesne_call.claims ->> 'act') = 'move') IS TRUE AND "), "{body}");
+}
+
+#[test]
+fn rules_that_borrow_each_other_still_compile() {
+    let src = r#"topology { level estate }
+subject member { anchor estate; reach self; identifies sub; roles none }
+object left {
+  table lefts
+  scoped estate
+  relation other: right via object right->seen on right_id
+  permission view = @row(state, "open") + (@claim("act", "read") and other) @rls maps select
+  permission seen = @claim("act", "read") and other @rls
+}
+object right {
+  table rights
+  scoped estate
+  relation other: left via object left->seen on left_id
+  permission view = @scoped @rls maps select
+  permission seen = @claim("act", "read") + other @rls
+}
+"#;
+    let s = parse(src).expect("parses");
+    if demesne_emit_sql::validate(&s).is_ok() {
+        Sql::new(&s).emit_rls().expect("the policies compile");
+    }
+}
+
+#[test]
+fn a_write_that_borrows_another_purpose_than_its_read_still_reaches_it() {
+    let src = format!(
+        "{HEAD}object book {{\n  table books\n  scoped estate\n  relation shown: shelf via object shelf->view on shelf_id\n  relation moved: shelf via object shelf->shift on shelf_id\n  permission view = shown @rls maps select\n  permission edit = moved @rls maps update\n}}\n"
+    )
+    .replace(
+        "  permission moving =",
+        "  permission shift = @claim(\"act\", \"move\") and @scoped @rls maps update\n  permission moving =",
+    );
+    let s = parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    demesne_emit_sql::validate(&s).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    let rls = Sql::new(&s).emit_rls().expect("the policies compile");
+    let edit = rls.policies.iter().find(|p| p.name == "books_update").expect("the update policy");
+    assert!(edit.using.contains("= 'move') IS TRUE AND auth.shelf_can_shift(shelf_id)"), "{}", edit.using);
+}

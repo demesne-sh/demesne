@@ -21,6 +21,7 @@ mod remembered;
 mod rls;
 mod rules_beside;
 mod shown;
+mod stops;
 mod supabase;
 mod tail;
 mod undecided;
