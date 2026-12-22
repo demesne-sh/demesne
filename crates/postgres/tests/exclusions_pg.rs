@@ -4,7 +4,7 @@ const ROWS: &str = "demesne_bars_rows";
 const AUTH: &str = "demesne_bars_auth";
 const CALLER: &str = "demesne_bars_caller";
 
-const SPEC: &str = r#"topology { level estate level space parent estate }
+const SPEC: &str = r#"topology { level platform virtual level estate parent platform level space parent estate }
 vocabulary staff { permission docs:read permission docs:write implies docs:read preset keeper @ estate = docs:write }
 rolestore staff {
   assignments holdings
@@ -73,6 +73,12 @@ object person {
   excluded by barred covers "owner" id spares id
   projection people_open(id text) = @claim("act", "find") and not @excluded(barred, read)
   projection people_open_to_all(id text) = @claim("act", "find") and not @excluded(barred, read, anyone)
+}
+object person_met_anywhere {
+  table people
+  scoped platform
+  excluded by barred covers "owner" id spares id within claims
+  projection people_met_anywhere(id text) = @claim("act", "find") and not @excluded(barred, read)
 }
 object person_met {
   table people
@@ -153,7 +159,7 @@ fn install(db: &mut Client) {
          INSERT INTO spaces VALUES ('s1', NULL), ('s2', 's1'), ('s3', NULL);
          INSERT INTO paths VALUES ('s1','s1'), ('s1','s2'), ('s2','s2'), ('s3','s3') ON CONFLICT DO NOTHING;
          INSERT INTO docs VALUES ('d1', 'e1', 's2', 'bob', 'p1', 'first'), ('open', 'e1', NULL, 'bob', NULL, 'first');
-         INSERT INTO people VALUES ('ann', NULL), ('bob', NULL), ('cat', 'e1'), ('dan', NULL);
+         INSERT INTO people VALUES ('ann', NULL), ('bob', NULL), ('cat', 'e1'), ('dan', NULL), ('eli', 'e2');
          INSERT INTO remarks VALUES ('r1', 'e1', 'd1');
          INSERT INTO doc_grants VALUES ('d1', 'staff', 'ann', 'write'), ('d1', 'staff', 'cat', 'read'), ('d1', 'team', 't1', 'read'), ('open', 'anyone', NULL, 'read');
          INSERT INTO roles VALUES ('t1', 'one', '{{}}'), ('t2', 'two', '{{}}');
@@ -417,6 +423,14 @@ fn a_row_at_no_level_is_excluded_unless_the_requests_own_levels_are_asked() {
     assert_eq!(ids(&mut db, &[], &here, "people_open"), ["ann", "cat"], "by the row, one at no estate is excluded, and the caller is spared");
     assert_eq!(ids(&mut db, &[elsewhere()], &here, "people_open_to_all"), ["cat"], "for everybody too");
     assert_eq!(ids(&mut db, &[], r#"{"estate_id":"e1","act":"find"}"#, "people_open"), ["ann", "bob", "cat", "dan"], "a request for nobody is not judged");
+
+    let at_e2 = || bar(("owner", "eli"), NAMED).with("'e2', NULL, NULL, true, true");
+    assert_eq!(ids(&mut db, &[at_e2()], &here, "people_met_anywhere"), ["ann", "bob", "cat", "dan", "eli"], "by the claims it is shown there");
+    assert_eq!(
+        ids(&mut db, &[at_e2()], &finding(r#","estate_id":"e2""#), "people_met_anywhere"),
+        ["ann", "bob", "cat", "dan"],
+        "and kept from a request at its own"
+    );
 
     assert_eq!(ids(&mut db, &[], &here, "people_met"), ["ann", "bob", "cat", "dan"], "by the claims, with no exclusion");
     for who in [NAMED, ("team", "t1"), ("guild", "s1")] {

@@ -81,7 +81,10 @@ object person {
 ```
 
 A request whose claim for one of those levels is empty or missing is shown no row,
-except one that `spares` it.
+except one that `spares` it. A row that has a level of its own is judged by the
+request's too, so one excluded only at its own level is shown to a request at
+another. Use it only where rows may be at no level: `demesne check` warns where
+the table's level columns are never null.
 
 ## Whom it names
 

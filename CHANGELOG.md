@@ -1,21 +1,5 @@
 # Changelog
 
-## Unreleased
-
-### Exclusions on rows at no level
-
-A row whose own column for a level of the exclusion is null matched no
-exclusion, so it was shown. It now counts as excluded, for each person the
-exclusion judges and in the accessor listing. `demesne check` warns of each
-object whose column may be null.
-
-`excluded by <name> covers … within claims` asks the exclusions of the request's
-own levels in place of the row's, for a table whose rows may belong to none. A
-request with an empty or missing claim for a level is shown nothing.
-
-`demesne_syntax::ExcludedUse` gains `within_claims`, and
-`demesne_model::exclusions_over_nullable_scopes` is new.
-
 ## v15.0.0
 
 ### A projection that takes a value
@@ -39,6 +23,11 @@ matched by name, by a list a claim carries, or by a membership table, and a list
 that is missing binds rather than lets through. The accessor listing leaves out
 people an exclusion of the read names, and `<table>_<name>_excluded` lists them.
 See `docs/exclusions.md`.
+
+A row whose own column for a level of the exclusion is null counts as excluded.
+For a table whose rows may belong to no level, `excluded by … within claims` asks
+the exclusions of the request's own levels instead. `demesne check` warns where
+the live columns say the other is meant.
 
 A projection's rule may ask it too. Once a table's read asks an exclusion, every
 projection of the table and every second object that reads it must ask it, borrow

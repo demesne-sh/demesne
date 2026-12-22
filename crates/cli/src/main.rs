@@ -140,8 +140,8 @@ fn cmd_check(out: &mut Out, args: &[String]) -> R {
         }
         Ok((true, false)) => out.print(&format!("ok: the RLS connection role {} is not BYPASSRLS\n", quote(&role))),
     }
-    for open in demesne_model::exclusions_over_nullable_scopes(s, &sc) {
-        out.print(&format!("warning: {open}\n"));
+    for warning in demesne_model::exclusion_scope_warnings(s, &sc) {
+        out.print(&format!("warning: {warning}\n"));
     }
     report_global_assignments(out, s, &mut client);
     report_schema_traps(out, s, &mut client)
