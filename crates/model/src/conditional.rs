@@ -55,6 +55,19 @@ pub fn row_term_sql(t: &Term) -> String {
     format!("{} = {}", t.row_col(), quote_literal(t.row_val()))
 }
 
+/// Returns the SQL that holds of a row whose column is set, for a `@row(col, null)` term under a `not`.
+///
+/// It is `NOT (col IS NULL)`, which a null test always answers with true or false, and which an index kept
+/// `WHERE col IS NOT NULL` is matched to. `None` for any other term.
+#[must_use]
+pub fn row_is_set(t: &Term) -> Option<String> {
+    (t.builtin() == "row" && t.row_null()).then(|| format!("NOT ({} IS NULL)", t.row_col()))
+}
+
+fn row_term_fails(t: &Term) -> String {
+    row_is_set(t).unwrap_or_else(|| format!("({}) IS NOT TRUE", row_term_sql(t)))
+}
+
 /// Returns the SQL that holds of a row when its `some` column has an element the term binds by its prefix, the
 /// `held` claim aside: what a reader listing applies to the principals the term's brackets name.
 #[must_use]
@@ -77,7 +90,7 @@ pub fn mode_row_sql(t: &Term) -> Option<String> {
 #[must_use]
 pub fn row_condition(n: &PermNode) -> Option<String> {
     if let Some(inner) = not_kid(n) {
-        return inner.term().filter(|_| is_row_leaf(inner)).map(|t| format!("({}) IS NOT TRUE", row_term_sql(t)));
+        return inner.term().filter(|_| is_row_leaf(inner)).map(row_term_fails);
     }
     let t = n.term()?;
     if is_row_leaf(n) { Some(row_term_sql(t)) } else { mode_row_sql(t) }

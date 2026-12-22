@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### A projection asks a borrowed rule about the rows it names, not every row
+
+A relation `via object` in a projection's rule was one function call a row, so a
+projection of a large table asked it of the whole table. The borrowed rule is now
+a `WITH` clause of the projection's own query, up to three borrows deep, so
+Postgres can start from the rows the caller's claims name. The answers are the
+same. A borrow of a permission answered by `some` family, or of a very long rule,
+is still a call. A function only projections called is no longer emitted, and a
+migration drops it.
+
+`not @row(<column>, null)` is written `NOT (<column> IS NULL)`, which Postgres
+matches to an index kept `WHERE <column> IS NOT NULL`.
+
 ## v15.0.0
 
 ### A projection that takes a value

@@ -24,6 +24,10 @@ pub(crate) fn families(node: &PermNode) -> Vec<Family> {
     out
 }
 
+pub(crate) fn dispatched(node: &PermNode) -> bool {
+    (1..=MAX_FAMILIES).contains(&families(node).len())
+}
+
 fn collect(node: &PermNode, out: &mut Vec<Family>) {
     match node {
         PermNode::Leaf(t) => {

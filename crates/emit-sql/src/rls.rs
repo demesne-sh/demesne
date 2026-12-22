@@ -9,7 +9,7 @@ use demesne_model::analysis::{
     term_ref,
 };
 use demesne_model::closure::{self, Direction};
-use demesne_model::conditional::{ELEMENT, SLOT, declared_columns, mode_row_sql, row_term_sql};
+use demesne_model::conditional::{ELEMENT, SLOT, declared_columns, mode_row_sql, row_is_set, row_term_sql};
 use demesne_model::topology;
 use demesne_runtime::quote_literal;
 use demesne_syntax::{
@@ -234,6 +234,10 @@ fn bound_claim(op: &str, key: &str) -> String {
     format!("({CALL}.{CLAIMS} {op} {})", quote_literal(key))
 }
 
+fn dispatches_by_family(other: &Object, verb: &str) -> bool {
+    other.perms.iter().find(|pm| pm.verb == verb && pm.has_layer("rls")).is_some_and(|pm| crate::dispatch::dispatched(&pm.tree))
+}
+
 pub(crate) fn leaf(obj: &Object) -> &str {
     obj.scoped.last().map_or("", String::as_str)
 }
@@ -253,8 +257,7 @@ impl Sql<'_> {
         if self.reads_per_call() {
             return bound_claim("->>", key);
         }
-        let (setting, cast) = self.claims_setting();
-        format!("(SELECT current_setting({}, true)::{cast} ->> {})", quote_literal(setting), quote_literal(key))
+        format!("(SELECT {} ->> {})", self.claims_as_set(), quote_literal(key))
     }
 
     pub(crate) fn call_body(&self, select: &str, from: Option<&str>) -> String {
@@ -263,6 +266,20 @@ impl Sql<'_> {
             None => format!("{select} FROM {binding}"),
             Some(from) => format!("{select} FROM {from}, {binding}"),
         }
+    }
+
+    fn claims_as_set(&self) -> String {
+        if self.reads == Reads::OrNonePerStatement {
+            return self.claims_or_none();
+        }
+        let (setting, cast) = self.claims_setting();
+        format!("current_setting({}, true)::{cast}", quote_literal(setting))
+    }
+
+    fn claims_or_none(&self) -> String {
+        let (setting, cast) = self.claims_setting();
+        let cast = if self.reads == Reads::OrNonePerStatement { "jsonb" } else { cast };
+        format!("NULLIF(current_setting({}, true), '')::{cast}", quote_literal(setting))
     }
 
     pub(crate) fn claims_setting(&self) -> (&str, &str) {
@@ -279,32 +296,28 @@ impl Sql<'_> {
         if self.reads_per_call() {
             return bound_claim("->", key);
         }
-        let (setting, cast) = self.claims_setting();
-        format!("(SELECT (current_setting({}, true)::{cast} -> {})::jsonb)", quote_literal(setting), quote_literal(key))
+        format!("(SELECT ({} -> {})::jsonb)", self.claims_as_set(), quote_literal(key))
     }
 
     pub(crate) fn session_claim_object(&self, key: &str) -> String {
         if self.reads_per_call() {
             return bound_claim("->", key);
         }
-        let (setting, cast) = self.claims_setting();
-        format!("(SELECT (NULLIF(current_setting({}, true), '')::{cast} -> {})::jsonb)", quote_literal(setting), quote_literal(key))
+        format!("(SELECT ({} -> {})::jsonb)", self.claims_or_none(), quote_literal(key))
     }
 
     pub(crate) fn session_claim_object_inline(&self, key: &str) -> String {
         if self.reads_per_call() {
             return bound_claim("->", key);
         }
-        let (setting, cast) = self.claims_setting();
-        format!("(NULLIF(current_setting({}, true), '')::{cast} -> {})::jsonb", quote_literal(setting), quote_literal(key))
+        format!("({} -> {})::jsonb", self.claims_or_none(), quote_literal(key))
     }
 
     pub(crate) fn session_claim_inline(&self, key: &str) -> String {
         if self.reads_per_call() {
             return bound_claim("->>", key) + &self.s.id_cast();
         }
-        let (setting, cast) = self.claims_setting();
-        format!("(NULLIF(current_setting({}, true), '')::{cast} ->> {})", quote_literal(setting), quote_literal(key)) + &self.s.id_cast()
+        format!("({} ->> {})", self.claims_or_none(), quote_literal(key)) + &self.s.id_cast()
     }
 
     #[must_use]
@@ -326,8 +339,7 @@ impl Sql<'_> {
         if self.reads_per_call() {
             return bound_claim("->>", key) + &self.s.id_cast();
         }
-        let (setting, cast) = self.claims_setting();
-        format!("(SELECT NULLIF(current_setting({}, true), '')::{cast} ->> {})", quote_literal(setting), quote_literal(key)) + &self.s.id_cast()
+        format!("(SELECT {} ->> {})", self.claims_or_none(), quote_literal(key)) + &self.s.id_cast()
     }
 
     pub(crate) fn virtual_levels(&self) -> R<Virtual> {
@@ -824,6 +836,9 @@ impl Sql<'_> {
                 let kf = self.flipped().node_frags_mode(obj, pm, k, rels, cust_claim, require)?;
                 if kf.is_empty() {
                     return Ok(Vec::new());
+                }
+                if let Some(set) = k.term().and_then(row_is_set) {
+                    return Ok(vec![set]);
                 }
                 Ok(vec![format!("({}) IS NOT TRUE", kf.join(" OR "))])
             }
@@ -1626,6 +1641,9 @@ impl Sql<'_> {
                         vo.col
                     )]);
                 }
+                if let Some(asked) = self.asked_beside(obj, vo)? {
+                    return Ok(vec![asked]);
+                }
                 let call = format!("{}.{}({})", schema, vo.function_name(), vo.col);
                 Ok(vec![self.probed(&self.object_probe(obj, vo), call)])
             }
@@ -1724,7 +1742,7 @@ impl Sql<'_> {
     }
 
     pub(crate) fn borrowed_by_its_rows(&self, vo: &ViaObject) -> Option<&Object> {
-        if self.borrow != Borrow::ByRows || self.definer_body || self.reads_per_call() || vo.admits.is_some() {
+        if !matches!(self.borrow, Borrow::ByRows) || self.definer_body || self.reads_per_call() || vo.admits.is_some() {
             return None;
         }
         let other = self.s.object_by_name(&vo.object)?;
@@ -1737,6 +1755,22 @@ impl Sql<'_> {
             [only] if only.verb == vo.verb && only.maps() == "select" && (op.is_empty() || op == "select") => Some(other),
             _ => None,
         }
+    }
+
+    fn asked_beside(&self, obj: &Object, vo: &ViaObject) -> R<Option<String>> {
+        let Borrow::Beside { rules, hops } = self.borrow else { return Ok(None) };
+        let (Some(hops), Some(other)) = (hops.checked_sub(1), self.s.object_by_name(&vo.object)) else { return Ok(None) };
+        let (judge, virt) = (self.borrowed_rule(rules, hops), self.virtual_levels()?);
+        let rule = match &vo.admits {
+            Some(op) => judge.object_admission_for(other, op, &virt)?,
+            None if dispatches_by_family(other, &vo.verb) => return Ok(None),
+            None => judge.object_verb_predicate_for(other, &vo.verb, vo.op.as_deref().unwrap_or(""), &virt)?,
+        };
+        if rule.len() > crate::LONGEST_RULE_BESIDE_A_QUERY {
+            return Ok(None);
+        }
+        let named = rules.name(format!("SELECT {}.{} AS key FROM {} WHERE ({rule})", other.table, other.pk(), other.table));
+        Ok(Some(format!("EXISTS (SELECT 1 FROM {named} {BORROWED} WHERE {BORROWED}.key = {}.{})", obj.table, vo.col)))
     }
 
     fn object_probe(&self, obj: &Object, vo: &ViaObject) -> String {

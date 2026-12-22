@@ -288,7 +288,7 @@ fn the_null_absent_and_exact_terms_compile_inside_a_require() {
     let (folder, space, sub) = (sql.claim("folder_id"), sql.claim("space_id"), sql.claim("sub"));
     for (expr, want) in [
         ("@row(folder_id, null)", "folder_id IS NULL".to_string()),
-        ("not @row(folder_id, null)", "(folder_id IS NULL) IS NOT TRUE".to_string()),
+        ("not @row(folder_id, null)", "NOT (folder_id IS NULL)".to_string()),
         ("@row(kind, \"note\")", "kind = 'note'".to_string()),
         ("@claim(\"folder_id\", null)", format!("{folder} IS NULL")),
         ("@claim(\"folder_id\", \"f1\")", format!("{folder} = 'f1'")),
@@ -314,7 +314,7 @@ fn a_null_row_test_narrows_a_permission_as_any_row_test_does() {
     );
     let res = Sql::new(&s).emit_rls().expect("the policies compile");
     assert!(policy(&res, "docs_update").using.ends_with("AND ((archived_at IS NULL)))"), "{}", policy(&res, "docs_update").using);
-    assert!(policy(&res, "docs_delete").using.ends_with("AND (((archived_at IS NULL) IS NOT TRUE)))"), "{}", policy(&res, "docs_delete").using);
+    assert!(policy(&res, "docs_delete").using.ends_with("AND ((NOT (archived_at IS NULL))))"), "{}", policy(&res, "docs_delete").using);
 }
 
 #[test]

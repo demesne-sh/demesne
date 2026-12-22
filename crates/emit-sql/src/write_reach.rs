@@ -84,6 +84,11 @@ fn parse(s: &str) -> Expr {
     {
         return Expr::Not(Box::new(parse(&inner[1..inner.len() - 1])));
     }
+    if let Some(inner) = s.strip_prefix("NOT ")
+        && wraps_whole(inner)
+    {
+        return Expr::Not(Box::new(parse(&inner[1..inner.len() - 1])));
+    }
     if wraps_whole(s) {
         return parse(&s[1..s.len() - 1]);
     }
@@ -615,6 +620,7 @@ mod tests {
     fn a_negated_condition_parses_to_that_condition_negated() {
         let atom = |a: &str| Expr::Atom(a.to_string());
         assert_eq!(parse("(a = 'x') IS NOT TRUE"), Expr::Not(Box::new(atom("a = 'x'"))));
+        assert_eq!(parse("NOT (a IS NULL)"), Expr::Not(Box::new(atom("a IS NULL"))));
         assert_eq!(parse("(a = 'x' OR b = 'y') IS NOT TRUE"), Expr::Not(Box::new(Expr::Or(vec![atom("a = 'x'"), atom("b = 'y'")]))));
     }
 }

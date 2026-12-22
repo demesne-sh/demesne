@@ -4,6 +4,7 @@ use crate::genfn::{Arg, Before, Bound, Execute, GenFn, Language, Param, binds_ev
 use crate::rls::{
     Virtual, along_fn, declared_fn, held_fn, keyed_edge_fn, membership_fn, nearest_own_fn, owner_col_present_pub, platform_role_fn, scopes_its_level,
 };
+use crate::rules_beside::RulesBeside;
 use demesne_gocompat::quote;
 use demesne_model::analysis::{
     Rels, access_for, contains, go_type_name, grant_relation, grant_role_or_anyone_definer_name, grant_selector, mapped_perm, object_grant_edge,
@@ -1480,7 +1481,7 @@ impl Sql<'_> {
             return Err(format!("object {} has no @rls permission {} for a cross-object reference", quote(&other.name), quote(verb)));
         };
         let families = crate::dispatch::families(&pm.tree);
-        if families.is_empty() || families.len() > crate::dispatch::MAX_FAMILIES {
+        if !crate::dispatch::dispatched(&pm.tree) {
             return Ok(None);
         }
         let query = |tree: Option<demesne_syntax::PermNode>| -> R<String> {
@@ -2356,7 +2357,8 @@ impl Sql<'_> {
             if !seen.insert(p.name.clone()) {
                 return Err(format!("projection {} collides with a generated function", quote(&p.name)));
             }
-            let pred = self.admit_arm_predicate(obj, &p.admit(), "select", self.s.owner_subject(leaf(obj)), virt)?;
+            let rules = RulesBeside::default();
+            let pred = self.borrowing_beside(&rules).admit_arm_predicate(obj, &p.admit(), "select", self.s.owner_subject(leaf(obj)), virt)?;
             let returned: Vec<String> = p.columns.iter().map(|c| format!("{} {}", c.name.as_deref().unwrap_or(&c.column), c.ty)).collect();
             let selected: Vec<String> = p.columns.iter().map(|c| format!("{}.{}::{}", obj.table, c.column, c.ty)).collect();
             let matched = self.matched_by_the_values(obj, p);
@@ -2366,7 +2368,7 @@ impl Sql<'_> {
                 params: p.given.iter().map(|g| Param::typed(g.parameter(), g.ty.clone())).collect(),
                 returns: format!("TABLE({})", returned.join(", ")),
                 raw_body: true,
-                body: format!("  SELECT {} FROM {} WHERE {admitted};", selected.join(", "), obj.table),
+                body: format!("  {};", rules.before(&format!("SELECT {} FROM {} WHERE {admitted}", selected.join(", "), obj.table))),
                 ..Default::default()
             });
         }
