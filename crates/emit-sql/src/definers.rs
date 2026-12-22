@@ -1065,8 +1065,45 @@ impl Sql<'_> {
             defs.named.insert(name);
             defs.fns.extend(self.accessor_definers(obj, !cond.is_empty()));
             defs.add_each_once(self.admits_definer(obj)?);
+            defs.add_each_once(self.shown_accessors_definer(obj, !cond.is_empty())?);
         }
         Ok(())
+    }
+
+    fn shown_accessors_definer(&self, obj: &Object, conditional: bool) -> R<Option<GenFn>> {
+        let Some(read) = object_select_policy_perm(obj) else { return Ok(None) };
+        let policy = Sql { definer_body: false, ..self.statement_asking() };
+        let virt = policy.virtual_levels()?;
+        let row = |pred: &str| format!("EXISTS (SELECT 1 FROM {} WHERE {} = p_id AND ({pred}))", obj.table, obj.pk());
+        let reads = row(&policy.admission_with_require(obj, read, self.s.owner_subject(leaf(obj)), &virt)?);
+        let edits = policy.object_admission_for(obj, "update", &virt).map_or_else(|_| "false".to_string(), |pred| row(&pred));
+        let named: Vec<String> = self
+            .s
+            .subjects
+            .iter()
+            .filter(|s| !s.identifies().is_empty() && !s.transient)
+            .map(|s| format!("(l.principal_kind = {} AND l.principal_id = {})", quote_literal(&s.name), policy.session_claim(s.identifies())))
+            .collect();
+        let shown: Vec<String> = std::iter::once("everyone".to_string()).chain(named).collect();
+        let (listing, claims) = if conditional {
+            (format!("{}_accessors_conditional", obj.table), ", via_claim_keys text[], via_claim_values text[]")
+        } else {
+            (format!("{}_accessors", obj.table), "")
+        };
+        Ok(Some(GenFn {
+            name: format!("{listing}_shown"),
+            params: vec![Param::id("p_id")],
+            returns: format!("TABLE(source text, principal_kind text, principal_id {}, access text{claims})", self.s.id_type()),
+            raw_body: true,
+            language: Language::Plpgsql,
+            execute: Execute::Grantable,
+            body: format!(
+                "#variable_conflict use_column\nDECLARE\n  everyone boolean;\nBEGIN\n  IF NOT {reads} THEN\n    RETURN;\n  END IF;\n  everyone := {edits};\n  RETURN QUERY SELECT l.* FROM {}.{listing}(p_id) l WHERE {};\nEND",
+                self.s.definer_schema(),
+                shown.join(" OR ")
+            ),
+            ..Default::default()
+        }))
     }
 
     fn admits_definer(&self, obj: &Object) -> R<Option<GenFn>> {
@@ -1202,6 +1239,7 @@ impl Sql<'_> {
             defs.named.insert(name);
             defs.fns.push(d);
             defs.add_each_once(self.admits_definer(obj)?);
+            defs.add_each_once(self.shown_accessors_definer(obj, false)?);
         }
         Ok(())
     }

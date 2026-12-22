@@ -9,12 +9,14 @@ exit: 0
   "functions": [
     "auth.doc_acl_grants(text, text, text)",
     "auth.docs_accessors_conditional(text)",
+    "auth.docs_accessors_conditional_shown(text)",
     "auth.docs_admits(text, jsonb)",
     "auth.is_root(text)",
     "auth.is_tenant_staff(text, text)",
     "auth.member_can_access_doc(text, text, text)",
     "auth.staff_has_workspace_role(text, text, text)",
     "auth.workspaces_accessors(text)",
+    "auth.workspaces_accessors_shown(text)",
     "auth.workspaces_admits(text, jsonb)"
   ],
   "callable": [
@@ -22,8 +24,10 @@ exit: 0
   ],
   "grantable": [
     "auth.docs_accessors_conditional(text)",
+    "auth.docs_accessors_conditional_shown(text)",
     "auth.docs_admits(text, jsonb)",
     "auth.workspaces_accessors(text)",
+    "auth.workspaces_accessors_shown(text)",
     "auth.workspaces_admits(text, jsonb)"
   ],
   "internal": [
@@ -88,6 +92,12 @@ exit: 0
     },
     {
       "function": "auth.docs_accessors_conditional(text)",
+      "parameters": "p_id text",
+      "returns": "TABLE(source text, principal_kind text, principal_id text, access text, via_claim_keys text[], via_claim_values text[])",
+      "policies": []
+    },
+    {
+      "function": "auth.docs_accessors_conditional_shown(text)",
       "parameters": "p_id text",
       "returns": "TABLE(source text, principal_kind text, principal_id text, access text, via_claim_keys text[], via_claim_values text[])",
       "policies": []
@@ -172,6 +182,12 @@ exit: 0
       "policies": []
     },
     {
+      "function": "auth.workspaces_accessors_shown(text)",
+      "parameters": "p_id text",
+      "returns": "TABLE(source text, principal_kind text, principal_id text, access text)",
+      "policies": []
+    },
+    {
       "function": "auth.workspaces_admits(text, jsonb)",
       "parameters": "p_id text, p_claims jsonb",
       "returns": "boolean",
@@ -186,6 +202,10 @@ exit: 0
     {
       "object": "function auth.docs_accessors_conditional(text)",
       "digest": "f8da868289e786bb52fed46b13ca49170d170fb8ff33a1df48c1bddfafd6a0aa"
+    },
+    {
+      "object": "function auth.docs_accessors_conditional_shown(text)",
+      "digest": "4fdd5257025d6154301a9aabb68ce61db093a36698fba5bafb8f0686beaad17d"
     },
     {
       "object": "function auth.docs_admits(text, jsonb)",
@@ -210,6 +230,10 @@ exit: 0
     {
       "object": "function auth.workspaces_accessors(text)",
       "digest": "b2e54773389a84ed0a7dc439372dc0e024c075791f56f91b015c94c020259c3e"
+    },
+    {
+      "object": "function auth.workspaces_accessors_shown(text)",
+      "digest": "dcf9f24aba15d1b06eab8e143c8b7ed289cc5350c4cdd2437a8a4bb3e1c950c8"
     },
     {
       "object": "function auth.workspaces_admits(text, jsonb)",

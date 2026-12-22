@@ -9,11 +9,13 @@ exit: 0
   "functions": [
     "demesne.note_acl_grants(text, text, text)",
     "demesne.notes_accessors_conditional(text)",
+    "demesne.notes_accessors_conditional_shown(text)",
     "demesne.notes_admits(text, jsonb)"
   ],
   "callable": [],
   "grantable": [
     "demesne.notes_accessors_conditional(text)",
+    "demesne.notes_accessors_conditional_shown(text)",
     "demesne.notes_admits(text, jsonb)"
   ],
   "internal": [
@@ -51,6 +53,12 @@ exit: 0
       "policies": []
     },
     {
+      "function": "demesne.notes_accessors_conditional_shown(text)",
+      "parameters": "p_id text",
+      "returns": "TABLE(source text, principal_kind text, principal_id text, access text, via_claim_keys text[], via_claim_values text[])",
+      "policies": []
+    },
+    {
       "function": "demesne.notes_admits(text, jsonb)",
       "parameters": "p_id text, p_claims jsonb",
       "returns": "boolean",
@@ -65,6 +73,10 @@ exit: 0
     {
       "object": "function demesne.notes_accessors_conditional(text)",
       "digest": "9fe3421273475668302c0d4cd2b2b66eb9e0d57a62839515e601a6e36542ed04"
+    },
+    {
+      "object": "function demesne.notes_accessors_conditional_shown(text)",
+      "digest": "6013c16cd807097d6552f966402559f85d1d8040c94f365fd783594dea4cf687"
     },
     {
       "object": "function demesne.notes_admits(text, jsonb)",

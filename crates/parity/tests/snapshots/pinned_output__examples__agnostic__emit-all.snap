@@ -104,6 +104,27 @@ END
 $$;
 REVOKE EXECUTE ON FUNCTION auth.assets_admits(text, jsonb) FROM PUBLIC, authenticated;
 
+CREATE OR REPLACE FUNCTION auth.assets_accessors_conditional_shown(p_id text)
+RETURNS TABLE(source text, principal_kind text, principal_id text, access text, via_claim_keys text[], via_claim_values text[])
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+SET plan_cache_mode = force_generic_plan
+AS $$
+#variable_conflict use_column
+DECLARE
+  everyone boolean;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM assets WHERE asset_pk = p_id AND (((SELECT auth.is_ops((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'))) AND (SELECT current_setting('request.jwt.claims', true)::json ->> 'spc') IS NULL) OR (tenant_ref = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tnt') AND space_ref = (SELECT current_setting('request.jwt.claims', true)::json ->> 'spc') AND (holder_ref = (SELECT current_setting('request.jwt.claims', true)::json ->> 'member_ref') OR share = 'open' OR auth.asset_acl_grants((SELECT current_setting('request.jwt.claims', true)::json ->> 'member_ref'), assets.asset_pk, 'read') OR auth.asset_acl_grants((SELECT current_setting('request.jwt.claims', true)::json ->> 'member_ref'), assets.asset_pk, 'write') OR auth.asset_acl_grants((SELECT current_setting('request.jwt.claims', true)::json ->> 'member_ref'), assets.asset_pk, 'delete'))))) THEN
+    RETURN;
+  END IF;
+  everyone := EXISTS (SELECT 1 FROM assets WHERE asset_pk = p_id AND (((SELECT auth.is_ops((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'))) AND (SELECT current_setting('request.jwt.claims', true)::json ->> 'spc') IS NULL) OR (tenant_ref = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tnt') AND space_ref = (SELECT current_setting('request.jwt.claims', true)::json ->> 'spc') AND (holder_ref = (SELECT current_setting('request.jwt.claims', true)::json ->> 'member_ref') OR auth.asset_acl_grants((SELECT current_setting('request.jwt.claims', true)::json ->> 'member_ref'), assets.asset_pk, 'write')))));
+  RETURN QUERY SELECT l.* FROM auth.assets_accessors_conditional(p_id) l WHERE everyone OR (l.principal_kind = 'root' AND l.principal_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'sub')) OR (l.principal_kind = 'crew' AND l.principal_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'sub')) OR (l.principal_kind = 'member' AND l.principal_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'member_ref'));
+END
+$$;
+REVOKE EXECUTE ON FUNCTION auth.assets_accessors_conditional_shown(text) FROM PUBLIC, authenticated;
+
 CREATE OR REPLACE FUNCTION auth.spaces_accessors(p_id text)
 RETURNS TABLE(source text, principal_kind text, principal_id text, access text)
 LANGUAGE sql
@@ -142,6 +163,27 @@ BEGIN
 END
 $$;
 REVOKE EXECUTE ON FUNCTION auth.spaces_admits(text, jsonb) FROM PUBLIC, authenticated;
+
+CREATE OR REPLACE FUNCTION auth.spaces_accessors_shown(p_id text)
+RETURNS TABLE(source text, principal_kind text, principal_id text, access text)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+SET plan_cache_mode = force_generic_plan
+AS $$
+#variable_conflict use_column
+DECLARE
+  everyone boolean;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM spaces WHERE space_pk = p_id AND ((SELECT auth.is_ops((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'))) OR (tenant_ref = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tnt') AND (auth.is_tenant_crew((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'), tenant_ref) OR auth.crew_has_space_role((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'), tenant_ref, space_pk) OR space_pk = (SELECT current_setting('request.jwt.claims', true)::json ->> 'spc'))))) THEN
+    RETURN;
+  END IF;
+  everyone := EXISTS (SELECT 1 FROM spaces WHERE space_pk = p_id AND ((SELECT auth.is_ops((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'))) OR (tenant_ref = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tnt') AND (auth.is_tenant_crew((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'), tenant_ref) OR space_pk = (SELECT current_setting('request.jwt.claims', true)::json ->> 'spc') AND auth.crew_has_space_role((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'), tenant_ref, space_pk)))));
+  RETURN QUERY SELECT l.* FROM auth.spaces_accessors(p_id) l WHERE everyone OR (l.principal_kind = 'root' AND l.principal_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'sub')) OR (l.principal_kind = 'crew' AND l.principal_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'sub')) OR (l.principal_kind = 'member' AND l.principal_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'member_ref'));
+END
+$$;
+REVOKE EXECUTE ON FUNCTION auth.spaces_accessors_shown(text) FROM PUBLIC, authenticated;
 
 
 ALTER TABLE public.assets ENABLE ROW LEVEL SECURITY;

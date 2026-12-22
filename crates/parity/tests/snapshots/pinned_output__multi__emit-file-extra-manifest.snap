@@ -14,9 +14,11 @@ exit: 0
     "auth.doc_can_view(text)",
     "auth.doc_readable(text, text, text, text)",
     "auth.docs_accessors(text)",
+    "auth.docs_accessors_shown(text)",
     "auth.docs_admits(text, jsonb)",
     "auth.note_can_edit(text)",
     "auth.notes_accessors(text)",
+    "auth.notes_accessors_shown(text)",
     "auth.notes_admits(text, jsonb)",
     "auth.support_grants_reach_set(text)"
   ],
@@ -25,8 +27,10 @@ exit: 0
   ],
   "grantable": [
     "auth.docs_accessors(text)",
+    "auth.docs_accessors_shown(text)",
     "auth.docs_admits(text, jsonb)",
     "auth.notes_accessors(text)",
+    "auth.notes_accessors_shown(text)",
     "auth.notes_admits(text, jsonb)"
   ],
   "internal": [
@@ -161,6 +165,12 @@ exit: 0
       "policies": []
     },
     {
+      "function": "auth.docs_accessors_shown(text)",
+      "parameters": "p_id text",
+      "returns": "TABLE(source text, principal_kind text, principal_id text, access text)",
+      "policies": []
+    },
+    {
       "function": "auth.docs_admits(text, jsonb)",
       "parameters": "p_id text, p_claims jsonb",
       "returns": "boolean",
@@ -174,6 +184,12 @@ exit: 0
     },
     {
       "function": "auth.notes_accessors(text)",
+      "parameters": "p_id text",
+      "returns": "TABLE(source text, principal_kind text, principal_id text, access text)",
+      "policies": []
+    },
+    {
+      "function": "auth.notes_accessors_shown(text)",
       "parameters": "p_id text",
       "returns": "TABLE(source text, principal_kind text, principal_id text, access text)",
       "policies": []
@@ -254,6 +270,10 @@ exit: 0
       "digest": "ed01a176cef44747d922a16c5dab17c4dea7e418f733f0b68e92960f19e0cec0"
     },
     {
+      "object": "function auth.docs_accessors_shown(text)",
+      "digest": "c1c4a6314ef88b0e528e927565e1f6a0c95343534be2ccdb2434902186b45add"
+    },
+    {
       "object": "function auth.docs_admits(text, jsonb)",
       "digest": "8e037482dd4a5fde7ec14f3cafdff3a905282c5e5d6d843716d3e223378aac5c"
     },
@@ -264,6 +284,10 @@ exit: 0
     {
       "object": "function auth.notes_accessors(text)",
       "digest": "8e6894e0018a3f56cbd26d1af39be1056311fa4ad6be388dd2e698283ab342b2"
+    },
+    {
+      "object": "function auth.notes_accessors_shown(text)",
+      "digest": "14366e763c57f540c95f4e87d85756e0e887ecbf742add3755d555c3255d05a2"
     },
     {
       "object": "function auth.notes_admits(text, jsonb)",

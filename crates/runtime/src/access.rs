@@ -188,4 +188,23 @@ impl ResourceAccessSurface {
         }
         format!("SELECT source, principal_kind, principal_id, access FROM {}($1)", self.accessor_fn)
     }
+
+    /// Returns the function that lists who can reach a row, held to the caller's own claims.
+    ///
+    /// Asked of a row the caller may read and edit, it answers all that [`Self::accessors_sql`] does.
+    /// Asked of one they may only read, it answers the rows that name them. Asked of any other, it answers nothing. No role
+    /// may run it until you grant it, and it needs no other access than that.
+    ///
+    /// # Errors
+    ///
+    /// The object's read permission compiles to no row-level security policy, so there is no such function.
+    pub fn shown_accessor_fn(&self) -> Result<String, Error> {
+        if self.admits_fn.is_empty() {
+            return Err(Error::access(format!(
+                "ResourceAccessSurface: table {} has no select policy, so no function lists its accessors to a caller",
+                demesne_gocompat::quote(&self.table)
+            )));
+        }
+        Ok(format!("{}_shown", self.accessor_fn))
+    }
 }

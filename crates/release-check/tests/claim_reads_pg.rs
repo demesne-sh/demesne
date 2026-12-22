@@ -1090,6 +1090,18 @@ fn without_functions_the_prune_rule_drops(before: &str, dropped: &BTreeSet<Strin
     out
 }
 
+fn without_the_listings_shown_to_a_caller(now: &str, s: &demesne_syntax::Spec) -> String {
+    let mut out = now.to_string();
+    for f in demesne_emit_sql::Sql::new(s).emit_definers().expect("the definers compile") {
+        if f.name.ends_with("_shown") && f.execute == demesne_emit_sql::Execute::Grantable {
+            let whole = format!("{}\n\n", demesne_emit_sql::definers_sql(std::slice::from_ref(&f)).trim_end());
+            assert_eq!(out.matches(&whole).count(), 1, "the listing is in the SQL once:\n{whole}");
+            out = out.replacen(&whole, "", 1);
+        }
+    }
+    out
+}
+
 fn with_triggers_searching_the_tables_schema(before: &str, tables: &str) -> String {
     let mut out = before.to_string();
     for (object, stmt) in demesne_emit_sql::objects(before).expect("v1.1.0's SQL splits into its objects") {
@@ -1378,6 +1390,7 @@ fn the_sql_differs_from_v1_1_0_only_in_the_ways_this_release_states() {
     for (name, src) in specs() {
         match (ddl_now(&src), ddl_before(&src)) {
             (Some((s, now)), Some(before)) => {
+                let now = without_the_listings_shown_to_a_caller(&now, &s);
                 let (now, before) = with_compositions_as_v1_1_0(&keeping_no_plan(&now), &before);
                 let before = with_triggers_searching_the_tables_schema(&before, s.table_schema());
                 let dropped: BTreeSet<String> =
@@ -1395,7 +1408,7 @@ fn the_sql_differs_from_v1_1_0_only_in_the_ways_this_release_states() {
                 } else {
                     assert_eq!(
                         now_read, before_read,
-                        "{name}: the SQL changed beyond its claim reads, the callers its sets answer, pg_temp last, the triggers' tables schema, the functions since pruned, the parameters declared and named as ids retyped to the spec's ids, the store copy's renamed parameter, the claims a definer reads from its call, the compositions that judge each ancestor once a statement, and the generic plans a PL/pgSQL function keeps"
+                        "{name}: the SQL changed beyond its claim reads, the callers its sets answer, pg_temp last, the triggers' tables schema, the functions since pruned, the listings shown to a caller, the parameters declared and named as ids retyped to the spec's ids, the store copy's renamed parameter, the claims a definer reads from its call, the compositions that judge each ancestor once a statement, and the generic plans a PL/pgSQL function keeps"
                     );
                 }
                 compared += 1;

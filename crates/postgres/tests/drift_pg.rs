@@ -83,7 +83,7 @@ fn diff_reports_every_way_the_live_database_differs_from_the_spec() {
 
     let clean = drift(&mut db, &sql, &[], &Grantees::default()).expect("diff runs");
     assert_eq!(clean.findings, [], "the database the SQL just built is in sync");
-    assert_eq!((clean.policies, clean.functions, clean.triggers), (2, 4, 1));
+    assert_eq!((clean.policies, clean.functions, clean.triggers), (2, 5, 1));
     assert_eq!(temporaries(&mut db), 0, "diff leaves nothing in the session");
 
     db.batch_execute(
@@ -162,7 +162,7 @@ fn diff_reports_a_function_public_may_not_run_that_the_sql_grants_and_applying_i
     db.batch_execute(&sql).expect("apply again");
     let again = drift(&mut db, &sql, &[], &Grantees::default()).expect("diff runs");
     assert_eq!(again.findings, [], "applying the SQL again grants what the revoke took");
-    assert_eq!(again.functions, 4);
+    assert_eq!(again.functions, 5);
 }
 
 #[test]

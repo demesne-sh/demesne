@@ -10,12 +10,14 @@ exit: 0
     "auth.note_grants_changelog()",
     "auth.note_grants_grants(text, text, text)",
     "auth.notes_accessors_conditional(text)",
+    "auth.notes_accessors_conditional_shown(text)",
     "auth.notes_admits(text, jsonb)",
     "auth.notes_obj_changelog()"
   ],
   "callable": [],
   "grantable": [
     "auth.notes_accessors_conditional(text)",
+    "auth.notes_accessors_conditional_shown(text)",
     "auth.notes_admits(text, jsonb)"
   ],
   "internal": [
@@ -93,6 +95,12 @@ exit: 0
       "policies": []
     },
     {
+      "function": "auth.notes_accessors_conditional_shown(text)",
+      "parameters": "p_id text",
+      "returns": "TABLE(source text, principal_kind text, principal_id text, access text, via_claim_keys text[], via_claim_values text[])",
+      "policies": []
+    },
+    {
       "function": "auth.notes_admits(text, jsonb)",
       "parameters": "p_id text, p_claims jsonb",
       "returns": "boolean",
@@ -117,6 +125,10 @@ exit: 0
     {
       "object": "function auth.notes_accessors_conditional(text)",
       "digest": "bbafdeaf1e1c8c03a76e5c4bf71baf81c5fc5b3bee305b0c2b83551e6cf76f91"
+    },
+    {
+      "object": "function auth.notes_accessors_conditional_shown(text)",
+      "digest": "b962ce718107d58ed16c89941ae6d81661ade0a958f0ef5aaf5a18128c649db7"
     },
     {
       "object": "function auth.notes_admits(text, jsonb)",

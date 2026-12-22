@@ -22,6 +22,7 @@ exit: 0
     "auth.paths_path(text)",
     "auth.rule_slots_declared_by_rule(text)",
     "auth.spaces_accessors(text)",
+    "auth.spaces_accessors_shown(text)",
     "auth.spaces_admits(text, jsonb)",
     "auth.trail_hops_along_trail(text)"
   ],
@@ -30,6 +31,7 @@ exit: 0
     "auth.live_skin(text)",
     "auth.paths_path(text)",
     "auth.spaces_accessors(text)",
+    "auth.spaces_accessors_shown(text)",
     "auth.spaces_admits(text, jsonb)"
   ],
   "internal": [
@@ -224,6 +226,12 @@ exit: 0
       "policies": []
     },
     {
+      "function": "auth.spaces_accessors_shown(text)",
+      "parameters": "p_id text",
+      "returns": "TABLE(source text, principal_kind text, principal_id text, access text)",
+      "policies": []
+    },
+    {
       "function": "auth.spaces_admits(text, jsonb)",
       "parameters": "p_id text, p_claims jsonb",
       "returns": "boolean",
@@ -296,6 +304,10 @@ exit: 0
     {
       "object": "function auth.spaces_accessors(text)",
       "digest": "bc90881f8116090e4a14dc42266024dd5b3f9daffabb259fa661335b35753e0a"
+    },
+    {
+      "object": "function auth.spaces_accessors_shown(text)",
+      "digest": "53c53d174eaea97b14f9862bc49325cfba9b184dd0209d32bfe1405b928d2854"
     },
     {
       "object": "function auth.spaces_admits(text, jsonb)",

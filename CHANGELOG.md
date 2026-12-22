@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### A listing a caller may ask for themselves
+
+`<table>_accessors` and `<table>_accessors_conditional` answer for any row, so
+only a role you trust may run them. Each now has a guarded form beside it, named
+with `_shown` after it, that reads the caller's own claims. Asked of a row the
+caller may read and update, it answers the whole listing. Asked of one they may
+only read, it answers the rows that name them: a row naming a subject by the
+claim that subject identifies, never a conditional row. Asked of any other row,
+or of none, it answers nothing.
+
+It is `grantable`: `EXECUTE` is revoked from PUBLIC and from `authenticated`, so
+nothing changes until you grant it, and you grant it again after applying the
+SQL. An object with no update policy shows every reader only themselves.
+`ResourceAccessSurface::shown_accessor_fn` names it.
+
 ## v14.1.0
 
 ### A borrow of a permission that lists conditionally
