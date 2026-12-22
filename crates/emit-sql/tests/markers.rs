@@ -131,7 +131,7 @@ fn lending_markers_is_refused_where_it_could_lend_nothing() {
         ("an operation twice", format!("{CLOSING}\n  lend markers for insert, insert to closing"), "is for \"insert\", whose markers the object already lends"),
         ("an operation no marker confines", format!("{CLOSING}\n  lend markers for select to closing"), "is for \"select\", which no marker confines"),
         ("an operation twice at the level", format!("{BOUND}\n{WRITING}\n  lend markers for insert, insert to writing at space"), "whose markers the object already lends"),
-        ("a level that is not the innermost", format!("{BOUND}\n{WRITING}\n  lend markers for insert to writing at estate"), "may name only the innermost level"),
+        ("a level that is not the innermost", format!("{BOUND}\n{WRITING}\n  lend markers for insert to writing at estate"), "scoped at no level above it"),
         ("a level no term binds", format!("{CLOSING}\n  lend markers for insert to closing at space"), "binds no space"),
         (
             "a level one branch leaves open",

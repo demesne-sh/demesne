@@ -622,11 +622,12 @@ impl Sql<'_> {
 
     fn containment_without(&self, obj: &Object, obj_leaf: &str, inject: &Inject, op: &str, dropped: Option<&str>) -> R<String> {
         let paths = topology::ancestor_paths(self.s, obj_leaf).map_err(|e| e.to_string())?;
+        let unheld = dropped.map_or(&[][..], |level| obj.scope_from(level));
         let mut path_preds = Vec::new();
         for path in &paths {
             let cols: Vec<String> = path
                 .iter()
-                .filter(|lvl| !(lvl.is_virtual || (obj.is_level_entity() && lvl.name == obj.level()) || dropped == Some(lvl.name.as_str())))
+                .filter(|lvl| !(lvl.is_virtual || (obj.is_level_entity() && lvl.name == obj.level()) || unheld.contains(&lvl.name)))
                 .map(|lvl| self.containment_col_pred(obj, lvl, inject, op))
                 .collect();
             if let Some(level) = dropped.filter(|_| cols.is_empty()) {

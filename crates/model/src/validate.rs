@@ -1761,37 +1761,77 @@ fn validate_admits(s: &Spec, o: &Object, rels: &Rels) -> Vec<Finding> {
 
 fn check_dropped_level(s: &Spec, o: &Object, tree: &PermNode, level: &str, rels: &Rels) -> Option<String> {
     let refuse = |why: String| Some(why);
-    if o.scoped.last().map(String::as_str) != Some(level) {
-        return refuse(format!("an arm may name only the innermost level of the object's scope {}, whose containment it drops", fmt_slice(&o.scoped)));
+    let dropped = o.scope_from(level);
+    if dropped.is_empty() {
+        return refuse(format!("an arm may name only a level of the object's scope {}, whose containment it drops", fmt_slice(&o.scoped)));
     }
-    if o.is_level_entity() && o.level() == level {
+    if o.is_level_entity() && contains(dropped, o.level()) {
         return refuse("the object is the level's own entity, whose containment holds no column at it".to_string());
     }
-    if !o.scoped.iter().any(|l| l != level && s.level_by_name(l).is_some_and(|lvl| !lvl.is_virtual)) {
+    let real = |l: &&String| s.level_by_name(l).is_some_and(|lvl| !lvl.is_virtual);
+    if !o.scoped.iter().take(o.scoped.len() - dropped.len()).any(|l| real(&l)) {
         return refuse("the object is scoped at no level above it, so the arm would hold the row to no scope at all".to_string());
     }
-    let Some(entity) = s.objects.iter().find(|x| x.is_level_entity() && x.level() == level) else {
+    let Some(entity) = level_entity(s, level) else {
         return refuse(format!("no object is the level's own entity (`level {level}`), so no borrow can bind it"));
     };
     let col = s.scope_col(o, level);
-    let binding = |t: &Term| match rels.get(t.ident()).map(|r| &r.repr) {
-        Some(Repr::Object(vo)) if t.walk_verb().is_empty() && vo.object == entity.name && vo.col == col && !vo.pinned => Some(vo),
-        _ => None,
-    };
-    if let Some(branch) = unbound_branch(tree, &|t: &Term| binding(t).is_some()) {
+    if let Some(branch) = unbound_branch(tree, &|t: &Term| borrows_the_level(rels, t, entity, &col).is_some()) {
         return refuse(format!("the branch `{branch}` binds no {level}: each branch must borrow, unpinned, from {} on {col}", quote(&entity.name)));
     }
+    borrows_a_level_naming_nobody(s, tree, rels, entity, level, &col)
+        .or_else(|| dropped[1..].iter().filter(real).find_map(|beneath| check_level_beneath(s, o, tree, (level, beneath.as_str()), rels)))
+}
+
+fn check_level_beneath(s: &Spec, o: &Object, tree: &PermNode, (named, level): (&str, &str), rels: &Rels) -> Option<String> {
+    let col = s.scope_col(o, level);
+    let entity = level_entity(s, level);
+    let binds = |t: &Term| {
+        (t.row_null() && t.row_col() == col)
+            || entity.is_some_and(|entity| borrows_the_level(rels, t, entity, &col).is_some())
+            || is_the_requests_own(s, rels, t, &col)
+    };
+    if let Some(branch) = unbound_branch(tree, &binds) {
+        let borrow = entity.map_or_else(String::new, |entity| format!("borrow, unpinned, from {} on {col}, ", quote(&entity.name)));
+        return Some(format!(
+            "the branch `{branch}` binds no {level}, whose containment an arm at {named} drops too: each branch must {borrow}hold `@row({col}, null)`, or name a transient subject via {col}"
+        ));
+    }
+    entity.and_then(|entity| borrows_a_level_naming_nobody(s, tree, rels, entity, level, &col))
+}
+
+fn level_entity<'a>(s: &'a Spec, level: &str) -> Option<&'a Object> {
+    s.objects.iter().find(|x| x.is_level_entity() && x.level() == level)
+}
+
+fn borrows_the_level<'a>(rels: &Rels<'a>, t: &Term, entity: &Object, col: &str) -> Option<&'a ViaObject> {
+    match rels.get(t.ident()).map(|r| &r.repr) {
+        Some(Repr::Object(vo)) if t.walk_verb().is_empty() && vo.object == entity.name && vo.col == col && !vo.pinned => Some(vo),
+        _ => None,
+    }
+}
+
+fn is_the_requests_own(s: &Spec, rels: &Rels, t: &Term, col: &str) -> bool {
+    t.walk_verb().is_empty()
+        && rels.get(t.ident()).is_some_and(|r| {
+            matches!(&r.repr, Repr::Column(c) if c.column == col)
+                && !r.types.is_empty()
+                && r.types.iter().all(|kind| s.subject_by_name(kind).is_some_and(|sub| sub.transient && !sub.transient_set))
+        })
+}
+
+fn borrows_a_level_naming_nobody(s: &Spec, tree: &PermNode, rels: &Rels, entity: &Object, level: &str, col: &str) -> Option<String> {
     let bound = bound_level(s, entity, level);
-    tree.leaves().into_iter().filter_map(|t| binding(t).map(|vo| (t, vo))).find_map(|(t, vo)| {
-        borrowed_nameless(s, vo, 0, bound.as_ref()).and_then(|branch| {
+    tree.leaves().into_iter().filter_map(|t| borrows_the_level(rels, t, entity, col).map(|vo| (t, vo))).find_map(|(t, vo)| {
+        borrowed_nameless(s, vo, 0, bound.as_ref()).map(|branch| {
             let claim = bound.as_ref().map_or_else(|| format!("{level}_id"), |b| b.claim.clone());
-            refuse(format!(
+            format!(
                 "the borrow `{}` asks {}, whose branch `{branch}` names nobody, so it holds at every {level} the request's other claims reach: a borrow binds the level only where every branch of what it asks names the caller, through a relation to a principal, a grant, @holds or @self, or through a closure from the caller's own claim {} on {}'s key or the parent edge its closure walks down, beside @within for every level above {level}, within {MAX_BORROW_DEPTH} borrows",
                 t.display(),
                 vo.borrowed(),
                 quote(&claim),
                 quote(&entity.name)
-            ))
+            )
         })
     })
 }

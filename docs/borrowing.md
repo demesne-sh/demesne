@@ -217,8 +217,8 @@ object folder_note {
 
 An arm is contained like the permission: the row's column at each level of its
 scope is held to the request's claim there. `admit <ops> at <level> = <expression>`
-drops that hold at the object's innermost level, for that arm alone, because
-its terms bind the level themselves. Here a person standing at the estate, with
+drops that hold at the level, and at any level of the scope beneath it, for that
+arm alone, because its terms bind them themselves. Here a person standing at the estate, with
 no space claim, writes a note at any space they may edit:
 
 ```demesne context=folder-people-and-tokens
@@ -246,9 +246,8 @@ the request's estate, so a note lands only at a space the caller may edit there.
 Its function is `STRICT`, so a row with no space is admitted by none of it. The
 permission, the object's other arms and its `require` keep every conjunct.
 
-The compiler refuses an arm at a level unless the level is the innermost of the
-object's scope, a level above it stays to contain the row, and every branch of
-the expression borrows, unpinned, from the level's own object on the object's
+The compiler refuses an arm at a level unless a level above it stays to contain
+the row, and every branch of the expression borrows, unpinned, from the level's own object on the object's
 column for that level, a verb or an admission. A pinned borrow is asked at the claim, which the arm no
 longer holds the row to. What the borrow asks must also name the caller on
 every branch, through a relation to a principal, a grant, `@holds` or `@self`:
@@ -315,6 +314,48 @@ The closure still names nobody in four cases: it comes from any other claim, it
 reads any other column, it reads the parent edge upward, or the branch's
 `@within` is missing, `nullable` or inside a union. It also names nobody when
 what it reads is reached through a further borrow.
+
+### A level above the innermost
+
+`admit … at` may name any level of the scope that has another above it. The arm
+then drops the row's containment at that level and at each level beneath it, and
+every branch must bind them all. The named level takes a borrow, as above. Each
+level beneath it takes one of three terms:
+
+- such a borrow, from that level's own object on its column;
+- `@row(<column>, null)`, so the row stands at no such container;
+- a [transient subject](transient-subjects.md) on that column, so the row stands
+  at the one the request's claim names. A `transient set` doesn't count.
+
+Here a person standing at the estate records something at any space they may
+edit, either at no folder or at the folder their request was made for:
+
+```demesne
+topology { level estate level space parent estate level folder parent space }
+subject person { anchor folder; reach self; identifies sub; roles none; binds owner }
+subject made_folder { anchor folder; reach self; identifies made_folder; roles none; transient }
+
+object space {
+  table spaces
+  level space
+  scoped estate
+  relation owner: person via owner_id
+  permission view = owner @rls maps select
+  permission edit = owner @rls maps update
+}
+
+object entry {
+  table entries
+  scoped estate > space > folder
+  relation space_writer: person via object space->edit on space_id
+  relation made: made_folder via folder_id
+  permission create = @self(author_id) @rls maps insert
+  admit insert at space = space_writer and (@row(folder_id, null) + made)
+}
+```
+
+The arm doesn't prove that the folder belongs to that space: a foreign key on both
+columns, or whatever mints the claim, must hold that.
 
 ## Exporting a permission
 

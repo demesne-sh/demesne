@@ -44,6 +44,15 @@ operation may be lent once plainly and once at the level. See `docs/markers.md`.
 `demesne_syntax::MarkerLend` gains `at` and is now `#[non_exhaustive]`.
 `Object::markers_lent_to` is replaced by `Object::marker_lends_for`.
 
+### An arm may bind a level above the innermost
+
+`admit <operations> at <level>` and `lend markers … at <level>` took only the
+innermost level of the object's scope. They now take any level with one above it,
+and drop the containment at that level and at each beneath it. Every branch must
+bind the level by a borrow, as before, and each level beneath it by such a borrow,
+by `@row(<column>, null)` or by a transient subject on that column. See
+`docs/borrowing.md`.
+
 ### An exclusion by a transient set refuses a request without the claim
 
 A relation to a `transient set` that narrows a rule, under a `not` or inside a

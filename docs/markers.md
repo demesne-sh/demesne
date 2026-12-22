@@ -114,11 +114,10 @@ is lent once, and only where a marker confines it.
 `lend markers for <operations> to <permission> at <level>` is for a row written
 through [an arm that binds its own level](borrowing.md): the caller stands above
 the level and carries no claim for it, so the permission's containment there
-could never hold. It drops that one level's containment from what is lent, as
-`admit … at` does, and is refused on the same terms: the level is the innermost
-of the object's scope, a level above it stays, and every branch of the
-permission borrows, unpinned, from the level's own object on the object's
-column for it, from a rule that names the caller. The permission still needs an
+could never hold. It drops the same containment from what is lent as
+`admit … at` does, and is refused on the same terms: a level above it stays, and
+every branch of the permission binds the level, and each level beneath it, as an
+arm's must. The permission still needs an
 arm or a permission that admits the row. An operation may be lent twice, once
 plainly and once at the level; either passes the markers.
 

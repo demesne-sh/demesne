@@ -577,6 +577,13 @@ impl Object {
         self.perms.iter().flat_map(|pm| pm.tree.leaves().into_iter().map(move |t| (pm, t)))
     }
 
+    /// The levels of this object's scope from `level` inwards, whose containment an arm `at <level>` drops: `level` and every
+    /// level beneath it. Empty where the object isn't scoped at `level`.
+    #[must_use]
+    pub fn scope_from(&self, level: &str) -> &[String] {
+        self.scoped.iter().position(|l| l == level).map_or(&[], |at| &self.scoped[at..])
+    }
+
     #[must_use]
     pub fn is_level_entity(&self) -> bool {
         self.level.is_some()
