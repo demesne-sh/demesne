@@ -68,7 +68,9 @@ what they pass. Every value taken must be read, and a NULL value matches nothing
 An external predicate is your own SQL. Write it `LANGUAGE sql`, without
 `SECURITY DEFINER` or a `SET` clause, and Postgres puts its body in the query, so
 the indexes behind the operators it uses still serve. Written any other way it is
-called for each row.
+called for each row. It may see rows the rule would refuse, so it must not raise
+an error that quotes one. Among its arguments, a name that `given` declares is
+the value, never a column, so give a value a name no column has.
 
 ## An array that holds the caller's claim
 
@@ -76,3 +78,9 @@ called for each row.
 claim among its elements. It compiles to `column @> ARRAY[<claim>]`, and a
 request without the claim passes no row. Beside an `or` the index may not be
 used, so give such a rule a projection of its own where the table is large.
+
+## A table with an exclusion
+
+A projection is compiled without its object's `require`. Over a table whose read
+asks an [exclusion](exclusions.md), it asks the exclusion itself, or gives a
+reason before the `=`: `unexcluded <exclusion> "<why>"`.

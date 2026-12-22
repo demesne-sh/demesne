@@ -78,6 +78,24 @@ fn markers_lent_to_a_permission_are_passed_by_it_for_the_named_operation_alone()
     }
 }
 
+const FROM_THE_TOP: &str = "topology { level platform virtual level estate parent platform level space parent estate }\nsubject root { anchor platform; reach descendants; identifies sub via membership ops_users(user_ref, is_ops) active state = \"ON\"; roles none }\nsubject member { anchor space; reach self; identifies sub; roles none }\n";
+
+#[test]
+fn a_subject_that_reaches_the_object_from_the_top_still_meets_the_lent_permissions_terms() {
+    let topped = |closing: &str| {
+        spec(MADE_BY, &format!("  relation keeper: member via keeper_id\n{closing}\n  lend markers for insert to closing")).replace(HEAD, FROM_THE_TOP)
+    };
+    let src = topped(CLOSING);
+    let insert = named(&policies(&src), "notes_insert_require").check.clone();
+    let reach = insert.find("is_ops").or_else(|| insert.find("ops_users")).unwrap_or_else(|| panic!("the subject reaches the lent permission: {insert}"));
+    let terms = format!(") AND (({} = 'close'))", claim(&src, "act"));
+    assert!(insert.rfind(&terms).is_some_and(|at| at > reach), "the terms stand outside the reach, {terms}: {insert}");
+    let err = compiled(&topped("  permission closing = @scoped and @claim(\"act\", \"close\") or @self(keeper_id) @rls predicate"))
+        .map(|(p, _)| p.len())
+        .expect_err("a lone term is lent");
+    assert!(err.contains("admits a row by itself"), "{err}");
+}
+
 #[test]
 fn lending_markers_is_refused_where_it_could_lend_nothing() {
     let cases = [

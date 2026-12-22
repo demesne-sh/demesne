@@ -4,8 +4,9 @@ sidebar:
   label: "Exclusions"
 ---
 
-A permission says who may. An exclusion says who may not, and it wins: over a
-grant, a role, a public row and a permission added next year. Declare the table
+A permission says who may. An exclusion says who may not, and where it is asked
+it wins: over a grant, a role, a public row and a permission added next year.
+The compiler refuses a read of the table that neither asks it nor says why. Declare the table
 your exclusions are kept in, and say which of them cover an object's rows:
 
 ```demesne spec
@@ -34,7 +35,7 @@ object doc {
   table docs
   scoped estate
   relation owner: member via owner_id
-  relation grantee: member via grant doc_grants(doc_id, principal_kind, principal_id, access)
+  relation grantee: member via grant doc_grants(doc_id, principal_kind, principal_id, access) read admits write
   excluded by barred
     covers "doc" id, "owner" owner_id, "space" space_id through closure paths, "estate" estate_id
     spares owner_id
@@ -82,26 +83,74 @@ A request with no person is never excluded, and neither is the person in the
 
 ## Where it is written
 
-`@excluded(<exclusion>, <access>)` stands only in a `require`, and only under
-`not`. An update or a delete should ask the read as well as its own access:
+`@excluded(<exclusion>, <access>)` stands only in a `require` or in a
+projection's rule, and only under `not`. An update or a delete should ask the read as well as its own access:
 Postgres changes only rows the read shows, so without it an excluded person's
 write would change nothing and report success, and the compiler refuses it.
 
 Each check first asks, once a statement, whether the request's estate has any
 exclusion at all.
 
+An access that nothing in the spec asks is refused too: a row that took only
+that would keep nobody from anything. So is an object that maps a write and
+never asks an access that another object asks, unless it says why:
+`unexcluded barred for write "a job alone writes it"`.
+
+## Every other read of the table
+
+A `require` belongs to one object's permission. A projection is compiled without
+it, and so is a second object over the same table. Once a table's read asks an
+exclusion, each of these must do one of three things, or the compiler refuses it:
+
+- ask it: `and not @excluded(barred, read)` in a projection's rule, or a
+  `require` on a second object's permission;
+- borrow, from the row itself, a permission that asks it;
+- say why not, with `unexcluded <exclusion> "<why>"`.
+
+```demesne context=barred-docs
+object doc_entry {
+  table docs
+  scoped estate
+  relation seen: member via object doc->view on id
+  permission counted = @scoped @rls predicate
+  check counted as doc_counted(id text)
+  unexcluded barred for counted "a count is the same for everybody"
+  projection entries(id text) = seen
+  projection taken_ids(id text) unexcluded barred "whether an id is taken is the same for everybody" = @kind("member")
+}
+```
+
+`for <names>` names the permissions and projections the reason speaks for. Without it the
+reason speaks for every read of the object, and for one added next year. A second
+object over the table needs its own `excluded by` to ask. A reason for an
+exclusion the table's read does not ask is refused.
+
+## One answer for everybody
+
+An answer that is computed once and shown to many can't ask about a caller.
+`not @excluded(<exclusion>, <access>, anyone)` leaves out a row that any standing
+exclusion of that access covers, whoever it names and whoever asks. It spares
+nobody, the owner included.
+
+Without the `not`, and only in a projection beside a term that grants, it answers
+the rows that are covered, so you can tell whether a shared answer still holds.
+It names no person. It must give a reason, since whoever is kept from a row would
+be told that the row is covered.
+
 ## Who is listed
 
 `<table>_accessors` leaves out a person that an exclusion of the read names, by
-name, by membership or by a role, and a role that one names. Two people it can't
-leave out stay listed, though the policy refuses them:
+name, by membership or by a role. It keeps the row of a role or an organisation
+that one names, because somebody may still get in by it. Others it can't leave
+out stay listed too, though the policy refuses them:
 
 - one who is let in by a role or by a grant to anyone. The listing names the
   role, not its people;
 - one excluded by something only a claim says. Write `held <claim> by
   <rolestore>` for roles, and the listing reads who holds one there. It counts
   only a role held for the exclusion's whole scope, since a narrower one is not
-  held in every request.
+  held in every request;
+- anybody in a level's own listing, which is not filtered.
 
 `<table>_<exclusion>_excluded(<id>)` lists whom the row's exclusions name, with
 each access taken, so a screen can show the listing and then "except". It

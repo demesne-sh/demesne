@@ -1,0 +1,22 @@
+topology { level estate }
+
+subject member { anchor estate; reach self; identifies sub; roles none }
+
+exclusion barred {
+  table bars
+  scoped estate
+  covers what what_id
+  principal who who_id
+  access read stops_read
+  person member
+  kind "member" named
+}
+
+object doc {
+  table docs
+  scoped estate
+  relation owner: member via owner_id
+  excluded by barred covers "doc" id
+  permission view = owner @rls maps select
+  require view = not @excluded(barred, read)
+}

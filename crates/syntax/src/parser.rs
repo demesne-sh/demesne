@@ -4,8 +4,8 @@ use crate::ast::{
     ExcludedKind, ExcludedUse, Exclusion, ExportParameter, Extension, External, ExternalArg, FieldRule, FieldScopeEntry, FieldScopes, Gate, GivenValue, Grant,
     GrantAdmits, GrantAnyone, GrantRole, GrantScope, GrantUse, Guard, GuardOp, Implication, Level, Marker, MarkerClosure, MarkerLend, Matching, Membership,
     Nearest, Object, Perm, PermNode, PermissionExport, PointCheck, Pos, Preset, Probe, ProbeAnswer, ProcEntry, Procedures, Projection, Quantifier, Relation,
-    RelationKind, Repr, Require, RoleForm, RoleStore, SessionRel, SomeScope, Spec, Subject, Template, Term, TermKind, Topology, TrackOwner, UngovEntry,
-    Ungoverned, ViaClosure, ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant, ViaGroup, ViaMemberIn, ViaObject, Vocabulary,
+    RelationKind, Repr, Require, RoleForm, RoleStore, SessionRel, SomeScope, Spec, Subject, Template, Term, TermKind, Topology, TrackOwner, Unexcluded,
+    UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant, ViaGroup, ViaMemberIn, ViaObject, Vocabulary,
 };
 use crate::lexer::{Tok, Token, is_plain_identifier, lex, lex_from};
 use demesne_gocompat::quote;
@@ -524,6 +524,14 @@ impl Parser {
         Ok(())
     }
 
+    fn parse_unexcluded(&mut self, by_verb: bool) -> PResult<Unexcluded> {
+        let pos = self.pos();
+        self.advance();
+        let exclusion = self.ident()?;
+        let verbs = if by_verb && self.accept_kw("for") { self.ident_list()? } else { Vec::new() };
+        Ok(Unexcluded { exclusion, verbs, why: self.string()?, pos })
+    }
+
     fn set_closure_option(&self, table: &str, option: &str, set: bool) -> PResult<()> {
         if set {
             return Err(self.err(format!("closure {table} says `{option}` twice")));
@@ -795,6 +803,9 @@ impl Parser {
             self.parse_marker(o)?;
         } else if self.is_kw("excluded") {
             self.parse_excluded_use(o)?;
+        } else if self.is_kw("unexcluded") {
+            let spoken = self.parse_unexcluded(true)?;
+            o.unexcluded.push(spoken);
         } else if self.is_kw("lend") {
             self.parse_marker_lend(o)?;
         } else if self.is_kw("beneath") {
@@ -1661,8 +1672,13 @@ impl Parser {
         let exclusion = self.ident()?;
         self.expect(Tok::Comma)?;
         let access = self.ident()?;
+        let anyone = self.peek() == Tok::Comma;
+        if anyone {
+            self.advance();
+            self.expect_kw("anyone")?;
+        }
         self.expect(Tok::RParen)?;
-        Ok(Builtin::Excluded { exclusion, access })
+        Ok(Builtin::Excluded { exclusion, access, anyone })
     }
 
     fn parse_term_slot(&mut self) -> PResult<Builtin> {
@@ -2117,9 +2133,13 @@ impl Parser {
                 matching.push(self.parse_matching()?);
             }
         }
+        let mut unexcluded = Vec::new();
+        while self.is_kw("unexcluded") {
+            unexcluded.push(self.parse_unexcluded(false)?);
+        }
         self.expect(Tok::Eq)?;
         let tree = self.parse_perm_union()?;
-        o.projections.push(Projection { name, columns, given, matching, tree, pos });
+        o.projections.push(Projection { name, columns, given, matching, unexcluded, tree, pos });
         Ok(())
     }
 

@@ -42,6 +42,23 @@ object doc {
   require view = not @excluded(barred, read)
   require add  = not @excluded(barred, write)
   require edit = not @excluded(barred, read) and not @excluded(barred, write)
+  projection in_the_estate(id text) = @claim("act", "find") and not @excluded(barred, read)
+  projection for_all(id text) = @claim("act", "find") and not @excluded(barred, read, anyone)
+  projection covered(id text) unexcluded barred "it says that a row is covered, and names nobody" = @claim("act", "find") and @excluded(barred, read, anyone)
+  projection taken(id text) unexcluded barred "whether an id is taken is the same for everybody" = @claim("act", "find")
+}
+object doc_line {
+  table docs
+  scoped estate
+  relation seen: staff via object doc->view on id
+  permission line = @scoped and seen @rls predicate
+  projection lines(id text) = seen
+}
+object remark {
+  table remarks
+  scoped estate
+  relation on_doc: staff via object doc_line->line on doc_id
+  permission view = @scoped and on_doc @rls maps select
 }
 "#;
 
@@ -89,6 +106,7 @@ fn install(db: &mut Client) {
          CREATE TABLE spaces (id text PRIMARY KEY, parent_id text);
          CREATE TABLE paths (anc text, des text, PRIMARY KEY (anc, des));
          CREATE TABLE docs (id text PRIMARY KEY, estate_id text, space_id text, owner_id text, topic_id text, body text);
+         CREATE TABLE remarks (id text PRIMARY KEY, estate_id text, doc_id text);
          CREATE TABLE doc_grants (doc_id text, principal_kind text, principal_id text, access text);
          CREATE TABLE roles (id text PRIMARY KEY, key text, permissions text[]);
          CREATE TABLE holdings (person_id text, role_id text, estate_id text, space_id text, revoked_at timestamptz);
@@ -101,11 +119,12 @@ fn install(db: &mut Client) {
         db.batch_execute(&stmt).unwrap_or_else(|e| panic!("apply: {e}\n{stmt}"));
     }
     db.batch_execute(&format!(
-        "GRANT USAGE ON SCHEMA {ROWS}, {AUTH} TO {CALLER}; GRANT SELECT, INSERT, UPDATE, DELETE ON {ROWS}.docs TO {CALLER};
+        "GRANT USAGE ON SCHEMA {ROWS}, {AUTH} TO {CALLER}; GRANT SELECT, INSERT, UPDATE, DELETE ON {ROWS}.docs, {ROWS}.remarks TO {CALLER};
          GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA {AUTH} TO {CALLER}; SET search_path = {ROWS};
          INSERT INTO spaces VALUES ('s1', NULL), ('s2', 's1'), ('s3', NULL);
          INSERT INTO paths VALUES ('s1','s1'), ('s1','s2'), ('s2','s2'), ('s3','s3') ON CONFLICT DO NOTHING;
          INSERT INTO docs VALUES ('d1', 'e1', 's2', 'bob', 'p1', 'first'), ('open', 'e1', NULL, 'bob', NULL, 'first');
+         INSERT INTO remarks VALUES ('r1', 'e1', 'd1');
          INSERT INTO doc_grants VALUES ('d1', 'staff', 'ann', 'write'), ('d1', 'staff', 'cat', 'read'), ('d1', 'team', 't1', 'read'), ('open', 'anyone', NULL, 'read');
          INSERT INTO roles VALUES ('t1', 'one', '{{}}'), ('t2', 'two', '{{}}');
          INSERT INTO holdings VALUES ('ann', 't1', 'e1', NULL, NULL), ('cat', 't1', 'e1', 's2', NULL), ('dan', 't1', 'e1', NULL, now());
@@ -260,7 +279,7 @@ fn the_listing_leaves_out_whom_an_exclusion_names_and_another_says_who_they_are(
         ("nobody", bar(("doc", "d2"), NAMED), vec![]),
         ("a person by name", bar(THE_DOC, NAMED), vec![("staff", "ann")]),
         ("the owner", bar(THE_DOC, ("staff", "bob")), vec![]),
-        ("a team, and who holds it for the whole estate", bar(THE_DOC, ("team", "t1")), vec![("staff", "ann"), ("team", "t1")]),
+        ("a team, and who holds it for the whole estate", bar(THE_DOC, ("team", "t1")), vec![("staff", "ann")]),
         ("a crew, which no table answers", bar(THE_DOC, ("crew", "c1")), vec![]),
         ("a guild's member", bar(THE_DOC, ("guild", "s1")), vec![("staff", "ann")]),
         ("one that leaves the read", bar(THE_DOC, NAMED).with("'e1', NULL, NULL, false, true"), vec![]),
@@ -279,4 +298,53 @@ fn the_listing_leaves_out_whom_an_exclusion_names_and_another_says_who_they_are(
     let reader = r#"{"sub":"eve","estate_id":"e1","teams_held":["t9"],"crews_held":[]}"#;
     assert_eq!(rows(&mut db, &bars(), reader, "docs_barred_excluded"), [], "who may not is told nothing");
     assert_eq!(rows(&mut db, &[bar(THE_DOC, NAMED)], ANN, "docs_barred_excluded"), [], "whom it names is told nothing");
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn an_exclusion_binds_a_projection_and_a_second_object_that_ask_it() {
+    let mut db = connect();
+    db.batch_execute(&format!("SET search_path = {ROWS}")).expect("the search path");
+    let finding = |person: &str| format!(r#"{{"sub":"{person}","estate_id":"e1","act":"find","teams_held":["t1"],"crews_held":[]}}"#);
+    let ids = |db: &mut Client, bars: &[Bar], claims: &str, from: &str| -> Vec<String> {
+        under(db, bars, claims, |tx| {
+            tx.query(&format!("SELECT id FROM {from} ORDER BY id"), &[]).unwrap_or_else(|e| panic!("{from}: {e}")).iter().map(|r| r.get(0)).collect()
+        })
+    };
+    let function = |name: &str| format!("{AUTH}.{name}()");
+    for who in [NAMED, ("team", "t1"), ("guild", "s1")] {
+        let bars = || [bar(THE_DOC, who)];
+        assert_eq!(ids(&mut db, &[], &finding("ann"), &function("in_the_estate")), ["d1", "open"], "with no exclusion");
+        assert_eq!(ids(&mut db, &bars(), &finding("ann"), &function("in_the_estate")), ["open"], "one naming {who:?} takes the row from the projection");
+        assert_eq!(ids(&mut db, &bars(), &finding("bob"), &function("in_the_estate")), ["d1", "open"], "the owner is spared one naming {who:?}");
+        assert_eq!(ids(&mut db, &bars(), &finding("ann"), &function("taken")), ["d1", "open"], "one that says why it does not ask answers for every row");
+        assert_eq!(ids(&mut db, &[], &finding("dan"), &function("for_all")), ["d1", "open"], "one answer for all, with no exclusion");
+        for asking in ["ann", "bob", "dan"] {
+            assert_eq!(ids(&mut db, &bars(), &finding(asking), &function("covered")), ["d1"], "what is covered");
+            assert_eq!(ids(&mut db, &[], &finding(asking), &function("covered")), [] as [&str; 0], "nothing is, with no exclusion");
+            assert_eq!(
+                ids(&mut db, &bars(), &finding(asking), &function("for_all")),
+                ["open"],
+                "one naming {who:?} takes the row from the answer {asking} shares"
+            );
+        }
+        assert_eq!(
+            ids(&mut db, &[bar(THE_DOC, who).with("'e1', now() - interval '1 second', NULL, true, true")], &finding("dan"), &function("for_all")),
+            ["d1", "open"],
+            "one that has ended does not"
+        );
+        assert_eq!(
+            ids(&mut db, &[bar(THE_DOC, who).with("'e1', NULL, NULL, false, true")], &finding("dan"), &function("for_all")),
+            ["d1", "open"],
+            "nor one that leaves the read"
+        );
+        assert_eq!(
+            ids(&mut db, &bars(), r#"{"estate_id":"e1","act":"find"}"#, &function("for_all")),
+            ["open"],
+            "a request for nobody is given the same answer"
+        );
+        assert_eq!(ids(&mut db, &bars(), &finding("ann"), &function("lines")), ["open"], "a projection that borrows the row's own read carries it");
+        assert_eq!(ids(&mut db, &[], &finding("ann"), "remarks"), ["r1"], "a row that borrows through a second object");
+        assert_eq!(ids(&mut db, &bars(), &finding("ann"), "remarks"), [] as [&str; 0], "is taken away with the row it borrows");
+    }
 }

@@ -178,6 +178,16 @@ pub enum ExcludedBy {
     Member { table: String, person_col: String, group_col: String, filter: Option<(String, String)>, closure: Option<String> },
 }
 
+/// `unexcluded <exclusion> "<why>"`: who reads the table's rows here without asking the exclusion, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unexcluded {
+    pub exclusion: String,
+    /// `for <names>`: the object's permissions, projections and the exclusion's accesses it speaks for, every one where empty.
+    pub verbs: Vec<String>,
+    pub why: String,
+    pub pos: Pos,
+}
+
 /// `excluded by <exclusion> covers …` in an object: which exclusions cover one of its rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -538,6 +548,7 @@ pub struct Object {
     pub point_checks: Vec<PointCheck>,
     pub markers: Vec<Marker>,
     pub excluded: Vec<ExcludedUse>,
+    pub unexcluded: Vec<Unexcluded>,
     /// `lend markers for <operations> to <permission>`: the operations whose markers a named permission also passes.
     pub marker_lends: Vec<MarkerLend>,
     /// `beneath <level>`: the level whose containers the object's rows sit beneath, by the level's column, though the object is scoped only above it.
@@ -1338,9 +1349,11 @@ pub enum Builtin {
         claim: String,
     },
     /// `@excluded(<exclusion>, <access>)`: an exclusion covering the row takes the access from the caller.
+    /// With `, anyone`, from anybody at all, whoever asks.
     Excluded {
         exclusion: String,
         access: String,
+        anyone: bool,
     },
     Other(String),
 }
@@ -1404,7 +1417,7 @@ impl Builtin {
             Builtin::ClaimAbsent(key) => format!("@claim({}, null)", quote(key)),
             Builtin::WithinExact(level) => format!("@within({level} exact)"),
             Builtin::Nearest { lookup, col, claim } => format!("@nearest({lookup}, {col} from claim {claim})"),
-            Builtin::Excluded { exclusion, access } => format!("@excluded({exclusion}, {access})"),
+            Builtin::Excluded { exclusion, access, anyone } => format!("@excluded({exclusion}, {access}{})", if *anyone { ", anyone" } else { "" }),
             Builtin::Session(None) | Builtin::AppScope(_) | Builtin::Other(_) => format!("@{}", self.name()),
         }
     }
@@ -1724,11 +1737,17 @@ impl Term {
         }
     }
 
+    /// Reports whether an `@excluded` term asks of anybody rather than of the caller.
+    #[must_use]
+    pub fn excluded_for_anyone(&self) -> bool {
+        matches!(self.builtin_ref(), Some(Builtin::Excluded { anyone: true, .. }))
+    }
+
     /// Returns the exclusion and the access of an `@excluded` term.
     #[must_use]
     pub fn excluded(&self) -> Option<(&str, &str)> {
         match self.builtin_ref() {
-            Some(Builtin::Excluded { exclusion, access }) => Some((exclusion, access)),
+            Some(Builtin::Excluded { exclusion, access, .. }) => Some((exclusion, access)),
             _ => None,
         }
     }
@@ -1889,6 +1908,7 @@ pub struct Projection {
     pub given: Vec<GivenValue>,
     /// `where … and …`: how a row must match them, beside the rule that admits it.
     pub matching: Vec<Matching>,
+    pub unexcluded: Vec<Unexcluded>,
     pub tree: PermNode,
     pub pos: Pos,
 }

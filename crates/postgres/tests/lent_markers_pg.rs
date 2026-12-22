@@ -4,7 +4,8 @@ const ROWS: &str = "demesne_lent_rows";
 const AUTH: &str = "demesne_lent_auth";
 const CALLER: &str = "demesne_lent_caller";
 
-const SPEC: &str = r#"topology { level estate level space parent estate }
+const SPEC: &str = r#"topology { level platform virtual level estate parent platform level space parent estate }
+subject root { anchor platform; reach descendants; identifies sub via membership ops_users(user_ref, is_ops) active state = "ON"; roles none }
 subject member { anchor space; reach self; identifies sub; roles none }
 closure paths(anc, des) base spaces(id, parent_id)
 object space {
@@ -45,6 +46,7 @@ fn connect() -> Client {
         "DROP SCHEMA IF EXISTS {ROWS} CASCADE; DROP SCHEMA IF EXISTS {AUTH} CASCADE; CREATE SCHEMA {ROWS}; CREATE SCHEMA {AUTH};
          DO $$ BEGIN CREATE ROLE {CALLER} NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$;
          CREATE TABLE {ROWS}.spaces (id text PRIMARY KEY, estate_id text, parent_id text, made_by bigint);
+         CREATE TABLE {ROWS}.ops_users (user_ref text, is_ops boolean, state text);
          CREATE TABLE {ROWS}.paths (anc text, des text);
          CREATE TABLE {ROWS}.events (id text PRIMARY KEY, estate_id text, space_id text, kind text, state text);
          CREATE TABLE {ROWS}.notes (id text PRIMARY KEY, estate_id text, space_id text);"
@@ -58,6 +60,7 @@ fn connect() -> Client {
          GRANT SELECT, INSERT, UPDATE, DELETE ON {ROWS}.events, {ROWS}.notes TO {CALLER};
          GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA {AUTH} TO {CALLER};
          INSERT INTO {ROWS}.spaces VALUES ('plain', 'e1', NULL, NULL), ('job', 'e1', NULL, 101);
+         INSERT INTO {ROWS}.ops_users VALUES ('op', true, 'ON');
          INSERT INTO {ROWS}.paths VALUES ('plain', 'plain'), ('job', 'job');
          INSERT INTO {ROWS}.events VALUES ('kept_plain', 'e1', 'plain', 'closed', 'whole'), ('kept_job', 'e1', 'job', 'closed', 'whole');"
     ))
@@ -66,7 +69,10 @@ fn connect() -> Client {
 }
 
 fn affected(db: &mut Client, space: &str, extra: &str, statement: &str) -> u64 {
-    let claims = format!(r#"{{"sub":"ann","estate_id":"e1","space_id":"{space}"{extra}}}"#);
+    affected_as(db, &format!(r#"{{"sub":"ann","estate_id":"e1","space_id":"{space}"{extra}}}"#), statement)
+}
+
+fn affected_as(db: &mut Client, claims: &str, statement: &str) -> u64 {
     let mut tx = db.transaction().expect("a transaction");
     tx.batch_execute(&format!("SET LOCAL ROLE {CALLER}")).expect("the caller role");
     tx.execute("SELECT set_config('request.jwt.claims', $1, true)", &[&claims]).expect("the claims");
@@ -105,5 +111,16 @@ fn a_lent_marker_passes_the_named_permission_alone_for_the_lent_operation_alone(
     ];
     for (what, space, extra, statement, want) in cases {
         assert_eq!(affected(&mut db, space, extra, &statement), want, "{what}: {statement}");
+    }
+
+    let from_the_top = [
+        ("a subject from the top writes to an unmarked space", nobody, event("e1", "plain", "opened", "whole"), 1),
+        ("and not to a marked one", nobody, event("e1", "job", "opened", "whole"), 0),
+        ("nor by the act alone", closing, event("e1", "job", "opened", "whole"), 0),
+        ("nor by the kind of row alone", nobody, event("e1", "job", "closed", "whole"), 0),
+        ("only by all the lent permission asks", closing, event("e1", "job", "closed", "whole"), 1),
+    ];
+    for (what, extra, statement, want) in from_the_top {
+        assert_eq!(affected_as(&mut db, &format!(r#"{{"sub":"op"{extra}}}"#), &statement), want, "{what}: {statement}");
     }
 }

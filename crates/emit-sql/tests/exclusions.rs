@@ -1,13 +1,19 @@
 use demesne_emit_sql::Sql;
 
 const HEAD: &str = "topology { level estate level space parent estate }\nsubject member { anchor estate; reach self; identifies sub; roles none }\nclosure paths(anc, des) base spaces(id, parent_id)\n";
-const BARRED: &str = "exclusion barred {\n  table bars\n  scoped estate\n  covers what what_id\n  principal who who_id\n  access read stops_read, write stops_write\n  person member\n  kind \"member\" named\n}\n";
+const BARRED: &str = "exclusion barred {\n  table bars\n  scoped estate\n  covers what what_id\n  principal who who_id\n  access read stops_read\n  person member\n  kind \"member\" named\n}\n";
 const COVERS: &str = "  excluded by barred covers \"doc\" id\n";
 const READS: &str = "  require view = not @excluded(barred, read)\n";
 
 fn spec(declared: &str, clauses: &str) -> String {
     format!(
         "{HEAD}{declared}object doc {{\n  table docs\n  scoped estate\n  relation owner: member via owner_id\n{clauses}  permission view = owner @rls maps select\n}}\n"
+    )
+}
+
+fn shelf(clauses: &str) -> String {
+    format!(
+        "object shelf {{\n  table docs\n  scoped estate\n  relation owner: member via owner_id\n  permission known = owner @rls predicate\n  check known as doc_known(id text)\n{clauses}}}\n"
     )
 }
 
@@ -49,7 +55,8 @@ fn a_spec_that_could_not_exclude_as_it_says_is_refused() {
         ),
         ("the term with nothing it covers", whole(READS), "says no `excluded by barred`"),
         ("an access it does not take", whole(&format!("{COVERS}  require view = not @excluded(barred, sell)\n")), "takes away no \"sell\""),
-        ("a cover no require asks", whole(COVERS), "asked by no `require`"),
+        ("a cover no require asks", whole(COVERS), "asked by no `require` and no projection"),
+        ("an access nothing asks", with("read stops_read", "read stops_read, write stops_write"), "takes away \"write\", which nothing in the spec asks"),
         ("a cover twice", whole(&format!("{COVERS}{COVERS}{READS}")), "is declared twice"),
         ("an unknown exclusion", whole("  excluded by shunned covers \"doc\" id\n"), "names no `exclusion` of the spec"),
         (
@@ -62,7 +69,7 @@ fn a_spec_that_could_not_exclude_as_it_says_is_refused() {
         ("a level that may be null", with("scoped estate", "scoped estate wildcard"), "`wildcard` or `exact`"),
         ("a person who is no subject", with("person member", "person guest"), "judges person \"guest\""),
         ("a kind twice", with("named\n", "named\n  kind \"member\" named\n"), "names kind \"member\" twice"),
-        ("an access twice", with("write stops_write", "read stops_write"), "names access \"read\" twice"),
+        ("an access twice", with("read stops_read", "read stops_read, read stops_write"), "names access \"read\" twice"),
         ("no kind", with("  kind \"member\" named\n", ""), "names no `kind`"),
         ("an unknown rolestore", with("named\n", "named\n  kind \"team\" held teams_held by staff\n"), "from rolestore \"staff\""),
         ("a kind matched by nothing", with("named\n", "named\n  kind \"team\" guessed\n"), "needs `named`, `held <claim>`"),
@@ -72,4 +79,127 @@ fn a_spec_that_could_not_exclude_as_it_says_is_refused() {
         let err = refusal(&src).unwrap_or_else(|| panic!("{what} is accepted"));
         assert!(err.contains(want), "{what}: {err}");
     }
+}
+
+#[test]
+fn a_read_of_an_excluded_table_that_neither_asks_nor_says_why_is_refused() {
+    let whole = |clauses: &str| spec(BARRED, clauses);
+    let second = |clauses: &str| format!("{}{}", whole(&format!("{COVERS}{READS}")), shelf(clauses));
+    let cases = [
+        (
+            "a projection that does not ask",
+            whole(&format!("{COVERS}{READS}  projection ids(id text) = @claim(\"act\", \"find\")\n")),
+            "projection \"ids\" reads table \"docs\"",
+        ),
+        (
+            "a projection that asks on one path of two",
+            whole(&format!("{COVERS}{READS}  projection ids(id text) = @claim(\"act\", \"find\") or (owner and not @excluded(barred, read))\n")),
+            "projection \"ids\" reads table \"docs\"",
+        ),
+        (
+            "a projection that borrows another row's read",
+            second(
+                "  relation above: member via object doc->view on parent_id\n  unexcluded barred for known \"a verdict\"\n  projection ids(id text) = above\n",
+            ),
+            "projection \"ids\" reads table \"docs\"",
+        ),
+        (
+            "a projection that gives no reason",
+            whole(&format!("{COVERS}{READS}  projection ids(id text) unexcluded barred \" \" = @claim(\"act\", \"find\")\n")),
+            "gives no reason",
+        ),
+        (
+            "a projection admitting by the exclusion",
+            whole(&format!("{COVERS}{READS}  projection ids(id text) = owner and @excluded(barred, read)\n")),
+            "without `not`",
+        ),
+        (
+            "a reason for an exclusion the table's read does not ask",
+            whole(&format!("{COVERS}{READS}  unexcluded shunned \"no need\"\n")),
+            "whose read asks no such exclusion",
+        ),
+        ("a reason for a permission that does not read", whole(&format!("{COVERS}{READS}  unexcluded barred for sell \"no need\"\n")), "speaks for \"sell\""),
+        (
+            "a projection of whatever is covered, with no grant",
+            whole(&format!("{COVERS}{READS}  projection ids(id text) unexcluded barred \"a yes or no\" = @excluded(barred, read, anyone)\n")),
+            "admit a caller by itself",
+        ),
+        (
+            "a projection of covered rows that says no reason",
+            whole(&format!("{COVERS}{READS}  projection ids(id text) = @claim(\"act\", \"find\") and @excluded(barred, read, anyone)\n")),
+            "projection \"ids\" reads table \"docs\"",
+        ),
+        ("a require that admits whom it names", whole(&format!("{COVERS}  require view = owner and @excluded(barred, read, anyone)\n")), "without `not`"),
+        ("a second object that does not ask", second(""), "permission shelf.known reads table \"docs\""),
+        (
+            "a second object that speaks for another permission",
+            second("  permission other = owner @rls predicate\n  unexcluded barred for other \"a verdict\"\n"),
+            "permission shelf.known reads",
+        ),
+    ];
+    for (what, src, want) in cases {
+        let err = refusal(&src).unwrap_or_else(|| panic!("{what} is accepted"));
+        assert!(err.contains(want), "{what}: {err}");
+    }
+}
+
+#[test]
+fn a_read_of_an_excluded_table_asks_borrows_or_says_why_not() {
+    let doc = spec(
+        BARRED,
+        &format!(
+            "{COVERS}{READS}  projection asked(id text) = @claim(\"act\", \"find\") and not @excluded(barred, read)\n  projection said(id text) unexcluded barred \"a count\" = @claim(\"act\", \"count\")\n"
+        ),
+    );
+    let borrowing =
+        shelf("  relation same: member via object doc->view on id\n  unexcluded barred for known \"a verdict\"\n  projection borrowed(id text) = same\n");
+    let covered = shelf(&format!("{COVERS}  require known = not @excluded(barred, read)\n"));
+    for (what, other) in [
+        ("nothing else", String::new()),
+        ("a reason", shelf("  unexcluded barred for known \"a verdict\"\n")),
+        ("a reason for all", shelf("  unexcluded barred \"a verdict\"\n")),
+        ("asking", covered),
+        (
+            "a reason for a projection by name",
+            shelf("  unexcluded barred for known, listed \"a verdict\"\n  projection listed(id text) = @claim(\"act\", \"find\")\n"),
+        ),
+        ("one reason for the whole object", shelf("  unexcluded barred \"a verdict\"\n  projection listed(id text) = @claim(\"act\", \"find\")\n")),
+        ("borrowing the row's read", borrowing),
+    ] {
+        assert_eq!(refusal(&format!("{doc}{other}")), None, "{what}");
+    }
+    let s = demesne_syntax::parse(&doc).expect("parses");
+    let defs = Sql::new(&s).emit_definers().expect("the definers compile");
+    let body = |name: &str| defs.iter().find(|d| d.name == name).unwrap_or_else(|| panic!("no {name}")).body.clone();
+    assert!(body("asked").contains("auth.docs_barred('read', estate_id, id))) IS NOT TRUE"), "{}", body("asked"));
+    assert!(!body("said").contains("barred"), "{}", body("said"));
+}
+
+#[test]
+fn an_update_that_does_not_ask_the_reads_exclusion_is_refused() {
+    let declared = BARRED.replace("read stops_read", "read stops_read, write stops_write");
+    let edit = "  permission edit = owner @rls maps update\n";
+    assert_eq!(
+        refusal(&spec(&declared, &format!("{COVERS}{READS}{edit}  require edit = not @excluded(barred, read) and not @excluded(barred, write)\n"))),
+        None
+    );
+    let err = refusal(&spec(&declared, &format!("{COVERS}{READS}{edit}  require edit = not @excluded(barred, write)\n"))).expect("a silent write is accepted");
+    assert!(err.contains("edit"), "{err}");
+}
+
+#[test]
+fn an_access_one_object_asks_and_another_forgets_is_named() {
+    let declared = BARRED.replace("read stops_read", "read stops_read, write stops_write");
+    let edits = "  permission edit = owner @rls maps update\n";
+    let doc = spec(&declared, &format!("{COVERS}{READS}{edits}  require edit = not @excluded(barred, read) and not @excluded(barred, write)\n"));
+    let sheet = |maps: &str, more: &str| {
+        format!(
+            "object sheet {{\n  table sheets\n  scoped estate\n  relation owner: member via owner_id\n  excluded by barred covers \"sheet\" id\n  permission view = owner @rls maps select\n  require view = not @excluded(barred, read)\n{maps}{more}}}\n"
+        )
+    };
+    let writes = "  permission edit = owner @rls maps update\n  require edit = not @excluded(barred, read)\n";
+    let err = refusal(&format!("{doc}{}", sheet(writes, ""))).expect("a forgotten access is accepted");
+    assert!(err.contains("object \"sheet\": excluded by \"barred\" never asks \"write\""), "{err}");
+    assert_eq!(refusal(&format!("{doc}{}", sheet(writes, "  unexcluded barred for write \"a job alone writes it\"\n"))), None, "a reason");
+    assert_eq!(refusal(&format!("{doc}{}", sheet("", ""))), None, "an object nobody writes through its rules");
 }

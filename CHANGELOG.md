@@ -11,7 +11,7 @@ external predicate. The rule still decides which rows the caller may have.
 `@row(<column> holds claim <key>)` asks the array test of the caller's own claim.
 A projection that takes no value emits what it did.
 
-`demesne_syntax::Projection` gains `given` and `matching`, and `Builtin` gains
+`demesne_syntax::Projection` gains `given`, `matching` and `unexcluded`, and `Builtin` gains
 `RowHolds`. New types: `GivenValue` and `Matching`.
 
 ### Exclusions
@@ -21,12 +21,21 @@ they cover, whatever else admits them. An object says `excluded by <name> covers
 …`, and `not @excluded(<name>, <access>)` in a `require` asks it. A person is
 matched by name, by a list a claim carries, or by a membership table, and a list
 that is missing binds rather than lets through. The accessor listing leaves out
-whom an exclusion of the read names, and `<table>_<name>_excluded` lists them.
+people an exclusion of the read names, and `<table>_<name>_excluded` lists them.
 See `docs/exclusions.md`.
 
-`demesne_syntax::Spec` gains `exclusions`, `Object` gains `excluded`, `Term`
-gains `excluded()` and `Builtin` gains `Excluded`. New types: `Exclusion`,
-`ExcludedKind`, `ExcludedBy`, `ExcludedUse` and `Covered`.
+A projection's rule may ask it too. Once a table's read asks an exclusion, every
+projection of the table and every second object that reads it must ask it, borrow
+a permission on the same row that does, or say why not: `unexcluded <name>
+"<why>"`. The compiler refuses one that does none of these, and an object that
+maps a write and forgets an access another object asks. `@excluded(<name>,
+<access>, anyone)` asks whether any exclusion covers the row, whoever asks, for an
+answer many callers share.
+
+`demesne_syntax::Spec` gains `exclusions`, `Object` gains `excluded` and
+`unexcluded`, `Term` gains `excluded()` and `excluded_for_anyone()`, and `Builtin`
+gains `Excluded`. New types: `Exclusion`, `ExcludedKind`, `ExcludedBy`,
+`ExcludedUse`, `Covered` and `Unexcluded`.
 
 ### Markers lent to one named permission
 

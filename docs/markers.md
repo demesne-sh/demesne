@@ -104,7 +104,9 @@ It widens nothing else. The write must still pass a permission of its own, so
 above a caller still needs `record`, and it must still pass the object's
 `require` for that operation. Every other row keeps the markers' whole
 condition, and so does every other object. The lent permission carries its own
-containment and its own `require`, and it is compiled for the operation.
+containment and its own `require`, and it is compiled for the operation. A
+subject whose reach passes the containment, such as a platform role, must still
+meet the permission's terms to pass the markers.
 
 The permission is one of the object's own and is `@rls predicate`. An operation
 is lent once, and only where a marker confines it.

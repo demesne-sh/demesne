@@ -58,6 +58,18 @@ fn a_value_that_could_not_narrow_is_refused() {
             format!("projection p(id text) given (word text) where words_match(words, word) {rule}"),
             "no `external predicate words_match",
         ),
+        (
+            "a predicate of no column",
+            MATCH,
+            format!("projection p(id text) given (words text, word text) where words_match(words, word) {rule}"),
+            "with no column of the row",
+        ),
+        (
+            "one name for a column and a value",
+            MATCH,
+            format!("projection p(id text) given (word text) where words_match(word, word) {rule}"),
+            "with \"word\" twice",
+        ),
         ("a predicate short of arguments", MATCH, format!("projection p(id text) given (word text) where words_match(word) {rule}"), "declared with 2"),
     ];
     for (what, external, clauses, want) in cases {

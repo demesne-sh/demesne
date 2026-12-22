@@ -141,7 +141,6 @@ impl Judged<'_> {
         let (kind, id) = &self.exclusion.principal_cols;
         let person = "a.principal_id";
         let mut people: Vec<String> = Vec::new();
-        let mut groups: Vec<String> = Vec::new();
         for k in &self.exclusion.kinds {
             let of = format!("x.{kind} = {}", quote_literal(&k.kind));
             let by = match &k.by {
@@ -152,14 +151,10 @@ impl Judged<'_> {
                 ExcludedBy::Member { .. } => self.membership(sql, &k.by, person),
             };
             people.extend(by.map(|by| format!("({of} AND {by})")));
-            if !matches!(k.by, ExcludedBy::Named) {
-                groups.push(format!("(a.principal_kind = {0} AND {of} AND x.{id} = {person})", quote_literal(&k.kind)));
-            }
         }
         let kinds: Vec<String> = self.person_kinds(sql).iter().map(|k| quote_literal(k)).collect();
         let not_spared = spared.map(|col| format!(" AND {col} IS DISTINCT FROM {person}")).unwrap_or_default();
-        groups.insert(0, format!("(a.principal_kind IN ({}){not_spared} AND ({}))", kinds.join(", "), people.join(" OR ")));
-        format!("({})", groups.join(" OR "))
+        format!("(a.principal_kind IN ({}){not_spared} AND ({}))", kinds.join(", "), people.join(" OR "))
     }
 
     fn person_kinds(&self, sql: &Sql<'_>) -> Vec<String> {
@@ -176,6 +171,11 @@ impl Judged<'_> {
     }
 }
 
+fn asks_of_anyone(o: &Object, exclusion: &str) -> bool {
+    let trees = o.requires.iter().map(|rq| &rq.tree).chain(o.projections.iter().map(|p| &p.tree));
+    trees.flat_map(demesne_syntax::PermNode::leaves_deep).any(|t| t.excluded_for_anyone() && t.excluded().is_some_and(|(name, _)| name == exclusion))
+}
+
 impl Sql<'_> {
     fn excluded_by<'o>(&'o self, object: &'o Object, name: &str) -> Option<Judged<'o>> {
         let used = object.excluded.iter().find(|u| u.exclusion == name)?;
@@ -189,6 +189,10 @@ impl Sql<'_> {
             return Err(format!("object {} says no `excluded by {name}`, so {} covers none of its rows", quote(&obj.name), t.display()));
         };
         let schema = self.s.definer_schema();
+        let args: Vec<String> = std::iter::once(quote_literal(access)).chain(judged.row_cols(self)).collect();
+        if t.excluded_for_anyone() {
+            return Ok(format!("((SELECT {schema}.{name}_stands()) AND {schema}.{}_anyone({}))", judged.function(), args.join(", ")));
+        }
         let mut binds = vec![format!("(SELECT {schema}.{name}_any())")];
         binds.extend(
             judged
@@ -197,7 +201,6 @@ impl Sql<'_> {
                 .iter()
                 .map(|lvl| format!("{} IS DISTINCT FROM {}", self.s.scope_col(obj, lvl), self.id_claim(&self.s.claim_key_for_level(lvl)))),
         );
-        let args: Vec<String> = std::iter::once(quote_literal(access)).chain(judged.row_cols(self)).collect();
         Ok(format!("(({}) AND {schema}.{}({}))", binds.join(" OR "), judged.function(), args.join(", ")))
     }
 
@@ -222,6 +225,11 @@ impl Sql<'_> {
                 body: format!("{person} IS NOT NULL AND EXISTS (SELECT 1 FROM {} x WHERE {})", x.table, scope.join(" AND ")),
                 ..Default::default()
             });
+            let of_anyone: Vec<GenFn> = uses.iter().filter(|j| asks_of_anyone(j.object, &x.name)).map(|j| self.anyones_definer(j)).collect();
+            if !of_anyone.is_empty() {
+                out.push(GenFn { name: format!("{}_stands", x.name), body: format!("EXISTS (SELECT 1 FROM {} x)", x.table), ..Default::default() });
+            }
+            out.extend(of_anyone);
             for judged in uses {
                 out.push(self.exclusion_definer(&judged, &person));
                 out.extend(self.exclusion_listing(&judged)?);
@@ -246,6 +254,16 @@ impl Sql<'_> {
                 judged.covering(self, &judged.accesses(), &row),
                 judged.names_the_caller(self, person)
             ),
+            ..Default::default()
+        }
+    }
+
+    fn anyones_definer(&self, judged: &Judged<'_>) -> GenFn {
+        let row = |col: &str| format!("p_{col}");
+        GenFn {
+            name: format!("{}_anyone", judged.function()),
+            params: std::iter::once(Param::typed("p_access", "text")).chain(judged.row_cols(self).iter().map(|col| Param::id(row(col)))).collect(),
+            body: format!("EXISTS (SELECT 1 FROM {} x WHERE {})", judged.exclusion.table, judged.covering(self, &judged.accesses(), &row)),
             ..Default::default()
         }
     }

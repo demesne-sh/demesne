@@ -930,6 +930,7 @@ impl Sql<'_> {
             "kind" => Ok(vec![format!("{} = {}", self.claim("kind"), quote_literal(t.kind_val()))]),
             "claim" if t.claim_absent() => Ok(vec![format!("{} IS NULL", self.claim(t.claim_key()))]),
             "claim" => Ok(vec![format!("{} = {}", self.claim(t.claim_key()), quote_literal(t.claim_val()))]),
+            "excluded" => self.excluded_sql(obj, t).map(|sql| vec![sql]),
             "row_holds" => {
                 let (col, claim) = t.row_holds().expect("a row_holds term carries its column and claim");
                 Ok(vec![format!("{col} @> ARRAY[{}]", self.id_claim(claim))])
@@ -1904,7 +1905,22 @@ impl Sql<'_> {
         };
         let mut lent = pm.clone();
         lent.maps = Some(op.to_string());
-        let pred = self.rls_predicate(obj, &lent, cust, &self.virtual_levels()?)?;
+        let virt = self.virtual_levels()?;
+        let mut pred = self.rls_predicate(obj, &lent, cust, &virt)?;
+        if !self.structural_branches(obj, &virt, op).is_empty() {
+            if let Some(t) = lent.tree.leaves().into_iter().find(|t| !t.grant_ref().is_empty() || matches!(t.builtin(), "self" | "public")) {
+                return Err(format!(
+                    "object {} lends its markers to {}, whose term {} admits a row by itself; a subject reaches the object without its terms, so lend to a permission that uses none",
+                    quote(&obj.name),
+                    quote(verb),
+                    quote(&t.display())
+                ));
+            }
+            let terms = self.node_frags(obj, &lent, &lent.tree, &rels_of(obj), cust.map_or("", demesne_syntax::Subject::identifies))?;
+            if !terms.is_empty() {
+                pred = format!("({pred}) AND ({})", terms.join(" OR "));
+            }
+        }
         match obj.require_for(verb) {
             None => Ok(pred),
             Some(rq) => Ok(format!("({pred}) AND ({})", self.require_predicate(obj, &lent, rq, cust)?)),

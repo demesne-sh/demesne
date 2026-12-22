@@ -534,6 +534,14 @@ pub(crate) fn exported_row(s: &Spec, obj: &Object, pm: &Perm) -> Object {
             terms.extend(a.tree.leaves().into_iter().cloned());
         }
     }
+    if let Some(lent) = obj.markers_lent_to(pm.maps()).and_then(|verb| obj.perms.iter().find(|p| p.verb == verb && p.verb != pm.verb)) {
+        row.perms.push(lent.clone());
+        terms.extend(lent.tree.leaves().into_iter().cloned());
+        if let Some(rq) = obj.require_for(&lent.verb) {
+            row.requires.push(rq.clone());
+            terms.extend(rq.tree.leaves().into_iter().cloned());
+        }
+    }
     let mut used: BTreeSet<String> = BTreeSet::new();
     for t in &terms {
         used.insert(t.ident().split(':').next().unwrap_or("").to_string());
@@ -553,7 +561,11 @@ pub(crate) fn exported_row(s: &Spec, obj: &Object, pm: &Perm) -> Object {
 }
 
 fn requirement_columns(s: &Spec, row: &Object, t: &Term) -> Vec<String> {
-    let mut cols: Vec<String> = [t.mode_col().unwrap_or(""), t.self_col(), t.row_col()].into_iter().filter(|c| !c.is_empty()).map(str::to_string).collect();
+    let mut cols: Vec<String> = [t.mode_col().unwrap_or(""), t.self_col(), t.row_col(), t.row_holds().map_or("", |(col, _)| col)]
+        .into_iter()
+        .filter(|c| !c.is_empty())
+        .map(str::to_string)
+        .collect();
     if !t.within_level().is_empty() {
         cols.push(s.scope_col(row, t.within_level()));
     }
