@@ -330,7 +330,7 @@ level beneath it takes one of three terms:
 Here a person standing at the estate records something at any space they may
 edit, either at no folder or at the folder their request was made for:
 
-```demesne
+```demesne spec
 topology { level estate level space parent estate level folder parent space }
 subject person { anchor folder; reach self; identifies sub; roles none; binds owner }
 subject made_folder { anchor folder; reach self; identifies made_folder; roles none; transient }

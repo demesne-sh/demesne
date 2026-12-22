@@ -14,6 +14,8 @@ ask the part of the rule that the request settles. See `docs/require.md`.
 A spec without the clause compiles to the same SQL. In the syntax crate `Require`
 has a new field, `written`, and `inspect` prints it.
 
+## v16.0.0
+
 ### A projection asks a borrowed rule about the rows it names, not every row
 
 A relation `via object` in a projection's rule was one function call a row, so a
