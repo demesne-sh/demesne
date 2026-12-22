@@ -1733,7 +1733,8 @@ fn check_require_terms(s: &Spec, o: &Object, rq: &Require, rels: &Rels) -> Vec<F
     let mut errs = Vec::new();
     let written = if rq.written { "written " } else { "" };
     let at = |what: String| Finding::at(rq.pos.line, format!("require {written}{}.{} {what}", o.name, rq.verb));
-    if !rq.tree.is_nil() && !require_positive(&rq.tree) && !(rq.written && names_nobody(&rq.tree)) {
+    let gated = rq.tree.is_nil() || require_positive(&rq.tree) || (rq.written && names_nobody(&rq.tree));
+    if !gated {
         errs.push(at("is not positively gated — a `not` must be combined with `and` with a positive term".into()));
     }
     errs.extend(check_some_scopes(&rq.tree, rels).into_iter().map(&at));
