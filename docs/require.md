@@ -170,6 +170,64 @@ A composition over the object's own table whose two columns are the same
 column, `docs(id, id)`, is refused: it reaches only the row itself, and a
 requirement asks a composition of another row.
 
+## A `require` of the written row alone: `require written update`
+
+Postgres asks an update two questions: may this row be changed, and may it be left
+like this. A `require` on an update permission is asked both times. `require
+written update` is asked only the second, of the row as the write leaves it:
+
+```demesne context=estate-spaces
+object device {
+  table devices
+  scoped estate
+  relation owner: member via owner_id
+  permission view = owner @rls maps select
+  permission edit = owner @rls maps update
+  require written update = @row(is_on, "false") + (owner and @claim("purpose", "register"))
+}
+```
+
+An owner may switch a device off, though it is on when they do. They may leave
+one on only while registering it.
+
+It compiles to a policy of its own, `<table>_update_written`, `AS RESTRICTIVE FOR
+UPDATE USING (true) WITH CHECK (<rule>)`. An object has at most one. It names the
+operation, `update`: an insert has no stored row to tell apart, and a delete
+writes none, so both are refused. It takes the terms a `require` takes, except a
+composition, and a rule may also be a `not` of a `@claim` or a `@kind` by itself.
+
+**A purpose that locks and never writes.** `SELECT … FOR UPDATE` and the other row
+locks ask an update's first question and not its second. An arm that admits a
+purpose to `update` so that it can lock rows also lets it write them, and lets a
+write of another arm start from them. An arm like that is safe only with this
+clause beside it:
+
+```demesne context=estate-spaces
+object note {
+  table notes
+  scoped estate
+  relation author: member via author_id
+  permission view = author @rls maps select
+  permission edit = author @rls maps update
+  admit select, update = @claim("purpose", "lock") and @within(estate)
+  require written update = not @claim("purpose", "lock")
+}
+```
+
+Under the purpose every update and every `INSERT … ON CONFLICT DO UPDATE` that
+reaches a row is refused, even one that changes nothing. A lock taken only to ask
+whether the caller may change a row then says yes where the write is refused.
+
+**The application's check sees only the stored row.** `canEdit`, and a borrow of
+the update, ask the part of the rule that the request settles, its `@claim` and
+`@kind` tests. Every other test counts as met there, plain or under a `not`, as
+the write may change what it reads. So the check says no only where no written
+row could pass, and may say yes to a write the policy then refuses. It is asked
+beside what the check asked already, so a borrow never gains by it.
+
+An object with no `@rls` permission that maps `select` earns a warning: an update
+or a lock finds no row there, so the clause is never asked.
+
 ## `require` does not replace a trigger
 
 **`BYPASSRLS` skips policies. It does not skip triggers.** If any lane in your

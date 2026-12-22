@@ -21,4 +21,4 @@ pub use error::Error;
 pub use schema::{Column, ForeignKey, Nullability, Schema, TableCoverage, exclusion_scope_warnings, table_coverage, validate_against};
 pub use spec::{Principal, ReachGrantRef, SpecExt};
 pub use surfaces::SurfaceExt;
-pub use validate::{Structure, validate_structure};
+pub use validate::{Structure, unshown_written_requires, validate_structure, written_policy};

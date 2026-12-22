@@ -634,7 +634,13 @@ impl Object {
 
     #[must_use]
     pub fn require_for(&self, verb: &str) -> Option<&Require> {
-        self.requires.iter().find(|r| r.verb == verb)
+        self.requires.iter().find(|r| !r.written && r.verb == verb)
+    }
+
+    /// Returns the object's `require written update`, asked of each updated row as it is left.
+    #[must_use]
+    pub fn written_require(&self) -> Option<&Require> {
+        self.requires.iter().find(|r| r.written)
     }
 
     #[must_use]
@@ -1214,7 +1220,10 @@ impl ExternalArg {
 
 #[derive(Debug, Clone)]
 pub struct Require {
+    /// The permission the clause narrows, or the operation where `written` is set.
     pub verb: String,
+    /// `require written <operation>`: asked of the row as the write leaves it, and not of the row it finds.
+    pub written: bool,
     pub tree: PermNode,
     pub pos: Pos,
 }

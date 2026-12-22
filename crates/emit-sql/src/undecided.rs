@@ -182,7 +182,10 @@ impl Walk<'_> {
 fn enforced(obj: &Object) -> Vec<(String, &'static str, &PermNode)> {
     let mut rules: Vec<(String, &'static str, &PermNode)> =
         obj.perms.iter().filter(|pm| pm.has_layer("rls")).map(|pm| (format!("permission {}.{}", obj.name, pm.verb), access_for(pm.maps()), &pm.tree)).collect();
-    for rq in &obj.requires {
+    if let Some(rq) = obj.written_require() {
+        rules.push((format!("require written {}.{}", obj.name, rq.verb), access_for("update"), &rq.tree));
+    }
+    for rq in obj.requires.iter().filter(|rq| !rq.written) {
         if let Some(pm) = obj.perms.iter().find(|pm| pm.has_layer("rls") && pm.verb == rq.verb) {
             rules.push((format!("require {}.{}", obj.name, rq.verb), access_for(pm.maps()), &rq.tree));
         }

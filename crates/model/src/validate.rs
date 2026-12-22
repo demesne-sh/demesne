@@ -1637,7 +1637,8 @@ fn check_holds_term(s: &Spec, o: &Object, pm: &Perm, t: &Term, has_pred: bool, h
 fn check_requires(s: &Spec, o: &Object, rels: &Rels) -> Vec<Finding> {
     let mut errs = Vec::new();
     let mut seen = HashSet::new();
-    for rq in &o.requires {
+    errs.extend(check_written_require(s, o, rels));
+    for rq in o.requires.iter().filter(|rq| !rq.written) {
         if seen.contains(&rq.verb) {
             errs.push(Finding::at(
                 rq.pos.line,
@@ -1677,10 +1678,63 @@ fn check_requires(s: &Spec, o: &Object, rels: &Rels) -> Vec<Finding> {
     errs
 }
 
+const NAME_BYTES: usize = 63;
+
+fn check_written_require(s: &Spec, o: &Object, rels: &Rels) -> Vec<Finding> {
+    let mut written = o.requires.iter().filter(|rq| rq.written);
+    let Some(rq) = written.next() else { return Vec::new() };
+    let at = |line: usize, why: String| Finding::at(line, format!("object {} require written {}: {why}", quote(&o.name), rq.verb));
+    let mut errs: Vec<Finding> = written.map(|again| at(again.pos.line, "is declared more than once; join the rules with `and`".into())).collect();
+    let refused = match rq.verb.as_str() {
+        "update" if !o.perms.iter().any(|pm| pm.has_layer("rls") && !pm.predicate_only && pm.maps() == "update") => {
+            Some("no @rls permission maps update, so there is no policy to restrict (V13)".to_string())
+        }
+        "update" => None,
+        "insert" => Some("an insert has no stored row to tell apart from the written one; `require` its permission instead".to_string()),
+        "delete" => Some("a delete writes no row, so nothing would ever ask this; `require` its permission instead".to_string()),
+        _ => Some("names no operation that writes over a stored row; only `update` does".to_string()),
+    };
+    errs.extend(refused.map(|why| at(rq.pos.line, why)));
+    let policy = written_policy(o);
+    if policy.len() > NAME_BYTES {
+        errs.push(at(rq.pos.line, format!("its policy {} is {} bytes, and Postgres cuts a name at {NAME_BYTES}", quote(&policy), policy.len())));
+    }
+    if let Some(t) = rq.tree.leaves_deep().into_iter().find(|t| rels.get(t.ident()).is_some_and(|r| matches!(r.repr, Repr::Composition(_)))) {
+        errs.push(at(rq.pos.line, format!("names composition relation {}, which this clause does not take", quote(t.ident()))));
+    }
+    errs.extend(check_require_terms(s, o, rq, rels));
+    errs
+}
+
+/// Returns the name of the policy that asks an object's `require written update`.
+#[must_use]
+pub fn written_policy(o: &Object) -> String {
+    format!("{}_update_written", o.table)
+}
+
+/// Warns of each `require written update` on an object whose rows no policy shows, since an update or a lock then finds none.
+#[must_use]
+pub fn unshown_written_requires(s: &Spec) -> Vec<Finding> {
+    let shown = |o: &Object| o.perms.iter().any(|pm| pm.has_layer("rls") && !pm.predicate_only && pm.maps() == "select");
+    let unshown = s.objects.iter().filter(|o| !shown(o)).filter_map(|o| o.written_require().map(|rq| (o, rq)));
+    unshown
+        .map(|(o, rq)| {
+            let why = "no @rls permission maps select, so an update or a row lock finds no row and this clause is never asked";
+            Finding::at(rq.pos.line, format!("object {} require written {}: {why}", quote(&o.name), rq.verb))
+        })
+        .collect()
+}
+
+fn names_nobody(n: &PermNode) -> bool {
+    n.leaves_deep().into_iter().all(|t| matches!(t.builtin(), "kind" | "claim") || is_row_leaf(&PermNode::Leaf(t.clone())))
+}
+
 fn check_require_terms(s: &Spec, o: &Object, rq: &Require, rels: &Rels) -> Vec<Finding> {
     let mut errs = Vec::new();
-    let at = |what: String| Finding::at(rq.pos.line, format!("require {}.{} {what}", o.name, rq.verb));
-    if !rq.tree.is_nil() && !require_positive(&rq.tree) {
+    let written = if rq.written { "written " } else { "" };
+    let at = |what: String| Finding::at(rq.pos.line, format!("require {written}{}.{} {what}", o.name, rq.verb));
+    let gated = rq.tree.is_nil() || require_positive(&rq.tree) || (rq.written && names_nobody(&rq.tree));
+    if !gated {
         errs.push(at("is not positively gated — a `not` must be combined with `and` with a positive term".into()));
     }
     errs.extend(check_some_scopes(&rq.tree, rels).into_iter().map(&at));

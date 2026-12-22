@@ -1375,10 +1375,14 @@ impl Parser {
     fn parse_object_require(&mut self) -> PResult<Require> {
         let pos = self.pos();
         self.advance();
+        let written = self.is_kw("written") && self.toks.get(self.i + 1).is_some_and(|t| t.kind == Tok::Ident);
+        if written {
+            self.advance();
+        }
         let verb = self.ident()?;
         self.expect(Tok::Eq)?;
         let tree = self.parse_perm_union()?;
-        Ok(Require { verb, tree, pos })
+        Ok(Require { verb, written, tree, pos })
     }
 
     fn parse_perm_union(&mut self) -> PResult<PermNode> {
