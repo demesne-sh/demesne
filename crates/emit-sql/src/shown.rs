@@ -51,10 +51,6 @@ struct Held {
 }
 
 impl Held {
-    fn gives_nothing(&self) -> bool {
-        self.given.is_empty() && self.choices.is_empty()
-    }
-
     fn all(kids: impl Iterator<Item = Self>) -> Self {
         kids.fold(Self::default(), |mut out, kid| {
             out.given.extend(kid.given);
@@ -63,11 +59,19 @@ impl Held {
         })
     }
 
-    fn any(mut kids: Vec<Self>) -> Self {
-        if kids.iter().any(Self::gives_nothing) {
-            return Self::default();
+    fn gives_no_more_than(&self, other: &Self) -> bool {
+        self.choices.is_empty() && self.given.is_subset(&other.given)
+    }
+
+    fn any(kids: impl Iterator<Item = Self>) -> Self {
+        let mut weakest: Vec<Self> = Vec::new();
+        for kid in kids {
+            if !weakest.iter().any(|w| w.gives_no_more_than(&kid)) {
+                weakest.retain(|w| !kid.gives_no_more_than(w));
+                weakest.push(kid);
+            }
         }
-        if kids.len() == 1 { kids.remove(0) } else { Self { given: Given::new(), choices: vec![kids] } }
+        if weakest.len() == 1 { weakest.remove(0) } else { Self { given: Given::new(), choices: vec![weakest] } }
     }
 }
 
@@ -106,7 +110,7 @@ impl<'a> Shown<'a> {
         match (e, neg) {
             (Expr::Atom(a), _) => Held { given: self.gives(neg, a), choices: Vec::new() },
             (Expr::Not(k), _) => self.held(k, !neg),
-            (Expr::Or(kids), false) | (Expr::And(kids), true) => Held::any(kids.iter().map(|k| self.held(k, neg)).collect()),
+            (Expr::Or(kids), false) | (Expr::And(kids), true) => Held::any(kids.iter().map(|k| self.held(k, neg))),
             (Expr::And(kids), false) | (Expr::Or(kids), true) => Held::all(kids.iter().map(|k| self.held(k, neg))),
         }
     }
