@@ -46,7 +46,7 @@ object held_note {{
 }}
 {}{}{}{}{}",
         object("barred_note", barred),
-        object("excused_note", "some r in rules_live (@kind(\"member\") and not named and (@claim(\"were\", null) + not named_before))"),
+        object("excused_note", "some r in rules_live (@kind(\"member\") and not (named + (named_before and not @claim(\"were\", null))))"),
         object("shelved_note", &barred.replace("slotted_before", "(slotted_before and not @claim(\"were\", null))")),
         object("other_note", "some r in rules_live (@kind(\"member\") and not (named + named_before))"),
         object("named_note", "some r in rules_live (named + named_before)"),

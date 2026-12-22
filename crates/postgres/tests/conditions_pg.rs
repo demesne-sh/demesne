@@ -502,11 +502,9 @@ fn an_exception_whose_condition_cannot_be_decided_bars() {
     db.batch_execute(&format!("RESET search_path; DROP SCHEMA {rows} CASCADE; DROP SCHEMA {auth} CASCADE;")).expect("drop the schemas");
 }
 
-#[test]
-#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
-fn a_list_from_the_caller_is_any_of_these_and_no_list_decides_nothing() {
+fn asked_of_lists(schema: &str) -> Client {
     let mut db = connect();
-    install(&mut db, "demesne_condl", "");
+    install(&mut db, schema, "");
     db.batch_execute(
         "INSERT INTO doc_terms (object_id, term, op, txt) VALUES ('eq_x', 'who', 'eq', 'a'), ('ne_x', 'who', 'ne', 'a'), ('eq_null', 'who', 'eq', NULL),
            ('ne_null', 'who', 'ne', NULL), ('ni_null', 'who', 'not_includes', NULL), ('prefix_x', 'who', 'prefix', 'a'), ('two', 'who', 'eq', 'a'), ('two', 'team', 'eq', 'blue'),
@@ -516,12 +514,19 @@ fn a_list_from_the_caller_is_any_of_these_and_no_list_decides_nothing() {
          INSERT INTO doc_terms (object_id, term, op, num) VALUES ('lt_x', 'who', 'lt', 5);",
     )
     .expect("the terms");
-    let answer = |db: &mut Client, object: &str, facts: &str| -> Option<bool> {
-        db.execute("SELECT set_config('request.jwt.claims', '{\"facts\":' || $1::text || '}', false)", &[&facts]).expect("the claims");
-        db.query_one("SELECT demesne_condl_auth.doc_fits_hold($1, ($2::text)::jsonb)", &[&object, &facts]).expect("the answer").get(0)
-    };
+    db
+}
+
+fn answer(db: &mut Client, schema: &str, object: &str, facts: &str) -> Option<bool> {
+    db.execute("SELECT set_config('request.jwt.claims', '{\"facts\":' || $1::text || '}', false)", &[&facts]).expect("the claims");
+    db.query_one(&format!("SELECT {schema}_auth.doc_fits_hold($1, ($2::text)::jsonb)"), &[&object, &facts]).expect("the answer").get(0)
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_list_from_the_caller_is_any_of_these_and_no_list_decides_nothing() {
+    let mut db = asked_of_lists("demesne_condl");
     let (both, other, none) = (r#"{"who":["b","a"]}"#, r#"{"who":["b","c"]}"#, r#"{"who":[]}"#);
-    let (own, unread, nulls) = (r#"{"who":["a",null]}"#, r#"{"who":["b",null]}"#, r#"{"who":[null,null]}"#);
     for (object, facts, want, why) in [
         ("eq_x", both, Some(true), "one of them is the stored one"),
         ("eq_x", other, Some(false), "none of them is"),
@@ -540,6 +545,35 @@ fn a_list_from_the_caller_is_any_of_these_and_no_list_decides_nothing() {
         ("ni_x", none, None, "an empty list"),
         ("ni_none", both, Some(true), "a stored list of nobody"),
         ("ni_null", both, None, "no list is stored"),
+        ("eq_x", r#"{"who":["a",true]}"#, None, "a list that is not of texts and numbers"),
+        ("eq_x", r#"{"who":["a",["a"]]}"#, None, "a list that is not of texts and numbers"),
+        ("ne_x", r#"{"who":["b",{"id":"a"}]}"#, None, "a list that is not of texts and numbers"),
+        ("ne_x", r#"{"who":["b",5]}"#, None, "a number cannot be told from a stored text"),
+        ("lt_x", r#"{"who":[1,2]}"#, None, "an order asks one value"),
+        ("prefix_x", both, None, "a test of a text asks one value"),
+        ("two", r#"{"who":["b","a"],"team":"blue"}"#, Some(true), "both terms hold"),
+        ("two", r#"{"who":["b","a"],"team":"red"}"#, Some(false), "the other term fails"),
+        ("two", r#"{"who":["b","a"]}"#, None, "the other term has no value"),
+    ] {
+        assert_eq!(answer(&mut db, "demesne_condl", object, facts), want, "{object} with {facts}: {why}");
+    }
+    let mut tx = db.transaction().expect("one transaction");
+    for (facts, want) in [(both, Some(true)), (r#"{"who":"b"}"#, Some(false)), (other, Some(false)), (r#"{"who":"a"}"#, Some(true)), (none, None)] {
+        tx.execute("SELECT set_config('request.jwt.claims', '{\"facts\":' || $1::text || '}', true)", &[&facts]).expect("the claims");
+        let got: Option<bool> = tx.query_one("SELECT demesne_condl_auth.doc_fits_hold('eq_x', ($1::text)::jsonb)", &[&facts]).expect("the answer").get(0);
+        assert_eq!(got, want, "{facts}: one caller's answer is never another's");
+    }
+    tx.rollback().expect("rollback");
+    db.batch_execute("RESET search_path; DROP SCHEMA demesne_condl_rows CASCADE; DROP SCHEMA demesne_condl_auth CASCADE;").expect("drop the schemas");
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_null_in_the_callers_list_leaves_open_only_what_the_others_do_not_settle() {
+    let mut db = asked_of_lists("demesne_condn");
+    let (other, none) = (r#"{"who":["b","c"]}"#, r#"{"who":[]}"#);
+    let (own, unread, nulls) = (r#"{"who":["a",null]}"#, r#"{"who":["b",null]}"#, r#"{"who":[null,null]}"#);
+    for (object, facts, want, why) in [
         ("eq_x", own, Some(true), "the known one is the stored one, whatever the rest are"),
         ("eq_x", unread, None, "the known one is not, and the rest cannot be told"),
         ("ne_x", own, Some(false), "the known one is kept out"),
@@ -553,10 +587,6 @@ fn a_list_from_the_caller_is_any_of_these_and_no_list_decides_nothing() {
         ("in_x", nulls, None, "no one of them is known"),
         ("ni_x", nulls, None, "no one of them is known"),
         ("ni_none", nulls, None, "no one of them is known, whatever is stored"),
-        ("eq_x", r#"{"who":["a",true]}"#, None, "a list that is not of texts and numbers"),
-        ("eq_x", r#"{"who":["a",["a"]]}"#, None, "a list that is not of texts and numbers"),
-        ("ne_x", r#"{"who":["b",{"id":"a"}]}"#, None, "a list that is not of texts and numbers"),
-        ("ne_x", r#"{"who":["b",5]}"#, None, "a number cannot be told from a stored text"),
         ("among", own, Some(true), "the known one is the stored one"),
         ("among", unread, None, "one that cannot be told may be the stored one"),
         ("among", nulls, None, "no one of them is known"),
@@ -571,23 +601,11 @@ fn a_list_from_the_caller_is_any_of_these_and_no_list_decides_nothing() {
         ("outside", other, Some(true), "every one is known, and none is the stored one"),
         ("outside", r#"{"who":["b",true]}"#, None, "a list that is not of texts and numbers"),
         ("outside", r#"{"who":["b",["a"]]}"#, None, "a list that is not of texts and numbers"),
-        ("lt_x", r#"{"who":[1,2]}"#, None, "an order asks one value"),
-        ("prefix_x", both, None, "a test of a text asks one value"),
-        ("two", r#"{"who":["b","a"],"team":"blue"}"#, Some(true), "both terms hold"),
-        ("two", r#"{"who":["b","a"],"team":"red"}"#, Some(false), "the other term fails"),
-        ("two", r#"{"who":["b","a"]}"#, None, "the other term has no value"),
         ("two", r#"{"who":["a",null],"team":"blue"}"#, Some(true), "the known one settles its term"),
         ("two", r#"{"who":["b",null],"team":"blue"}"#, None, "one term cannot be told"),
         ("two", r#"{"who":["b",null],"team":"red"}"#, Some(false), "the other term fails, whatever the first"),
     ] {
-        assert_eq!(answer(&mut db, object, facts), want, "{object} with {facts}: {why}");
+        assert_eq!(answer(&mut db, "demesne_condn", object, facts), want, "{object} with {facts}: {why}");
     }
-    let mut tx = db.transaction().expect("one transaction");
-    for (facts, want) in [(both, Some(true)), (r#"{"who":"b"}"#, Some(false)), (other, Some(false)), (r#"{"who":"a"}"#, Some(true)), (none, None)] {
-        tx.execute("SELECT set_config('request.jwt.claims', '{\"facts\":' || $1::text || '}', true)", &[&facts]).expect("the claims");
-        let got: Option<bool> = tx.query_one("SELECT demesne_condl_auth.doc_fits_hold('eq_x', ($1::text)::jsonb)", &[&facts]).expect("the answer").get(0);
-        assert_eq!(got, want, "{facts}: one caller's answer is never another's");
-    }
-    tx.rollback().expect("rollback");
-    db.batch_execute("RESET search_path; DROP SCHEMA demesne_condl_rows CASCADE; DROP SCHEMA demesne_condl_auth CASCADE;").expect("drop the schemas");
+    db.batch_execute("RESET search_path; DROP SCHEMA demesne_condn_rows CASCADE; DROP SCHEMA demesne_condn_auth CASCADE;").expect("drop the schemas");
 }

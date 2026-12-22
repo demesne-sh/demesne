@@ -50,7 +50,7 @@ A relation to a `transient set` that narrows a rule, under a `not` or inside a
 `none`, now counts as holding when the claim is absent, is `null` or lists a `null`, so the
 request is refused. It read as an empty list, and a request that lost the claim was let in.
 `[]` still means none. **Before upgrading, check that sessions mint `[]`**, or write
-`@claim("<key>", null) + not <relation>` where an absent claim means none.
+`not (<relation> and not @claim("<key>", null))` where an absent claim means none.
 `validate` names each such term, unless `--carries` names the claim, and names a
 borrow under a `not` whose rule reads such a list. See `docs/transient-subjects.md`.
 

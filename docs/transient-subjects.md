@@ -75,8 +75,8 @@ Three cases are worth knowing:
   and the request is refused. So does a list with a `null` in it, which names
   one the caller can't: `["ann", null]` is refused on every row, not on `ann`'s
   alone. Mint `[]` for a request with none. Where an
-  absent claim does mean none, the rule says so: `@claim("curates", null) + not
-  curated`.
+  absent claim does mean none, the rule says so: `not (curated and
+  not @claim("curates", null))`.
 - **A claim that is not an array is an error.** One bare value, or an object,
   fails the statement. A set that was minted wrongly refuses loudly; it is
   never read as empty or as everything.
