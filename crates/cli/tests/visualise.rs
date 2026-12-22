@@ -111,3 +111,11 @@ fn local_editor_validates_saves_detects_conflicts_and_refuses_foreign_requests()
     assert!(head.starts_with("HTTP/1.1 400") && body.contains("changed on disk"), "{head}: {body}");
     assert_eq!(std::fs::read_to_string(&server.path).expect("source"), changed);
 }
+
+#[test]
+fn a_refusal_reaches_a_client_still_sending_its_body() {
+    let server = Server::start();
+    let body = "x".repeat(4 * 1024 * 1024);
+    let (head, answer) = server.request("POST", "/api/save", "X-Demesne: 1\r\nContent-Type: application/json\r\nOrigin: https://untrusted.example\r\n", &body);
+    assert!(head.starts_with("HTTP/1.1 400") && answer.contains("cross-origin"), "{head}: {answer}");
+}
