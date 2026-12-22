@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Markers lent to one named permission
+
+`lend markers for <operations> to <permission>` lets a predicate-only permission
+of the object pass its containers' markers for the operations named. A marker's
+condition stood in the restrictive policy, so no permission could pass it, not
+even one for an act on the containers themselves. The write still needs a
+permission of its own and the object's own `require`, and every other row is
+confined as before. A spec that lends no markers emits what it did.
+
+`demesne_syntax::Object` gains `marker_lends` and `markers_lent_to`, and
+`demesne_syntax` gains `MarkerLend`.
+
 ### A listing a caller may ask for themselves
 
 `<table>_accessors` and `<table>_accessors_conditional` answer for any row, so

@@ -81,6 +81,34 @@ answers only for a container the caller holds. For any other it is false,
 whatever the container's marker column holds, so calling it directly tells a
 caller nothing about another tenant's containers.
 
+## Lending the markers to one permission: `lend markers`
+
+Some writes belong to an act on the containers themselves, not to the activity
+that marked one: closing an estate records an event about every space in it,
+marked or not. An object may let one named permission pass its markers:
+
+```demesne context=marked-spaces
+object space_event {
+  table space_events
+  scoped estate > space
+  permission view    = @scoped @rls maps select
+  permission record  = @scoped @rls maps insert
+  permission closing = @scoped and @row(kind, "closed") and @claim("act", "close") @rls predicate
+  lend markers for insert to closing
+}
+```
+
+`lend markers for <operations> to <permission>` turns the markers' condition
+for those operations into "the markers admit the row, or the permission holds".
+It widens nothing else. The write must still pass a permission of its own, so
+above a caller still needs `record`, and it must still pass the object's
+`require` for that operation. Every other row keeps the markers' whole
+condition, and so does every other object. The lent permission carries its own
+containment and its own `require`, and it is compiled for the operation.
+
+The permission is one of the object's own and is `@rls predicate`. An operation
+is lent once, and only where a marker confines it.
+
 ## An object scoped above the level: `beneath`
 
 An object scoped only above a level may still place each row in one of the

@@ -1877,14 +1877,31 @@ impl Sql<'_> {
             None => String::new(),
             Some(rq) => self.require_predicate(obj, pm, rq, cust)?,
         };
-        let marked = self.marker_conditions(obj, pm.maps());
+        let marked = self.marker_conditions(obj, pm.maps()).join(" AND ");
         if marked.is_empty() {
             return Ok(own);
         }
+        let marked = match obj.markers_lent_to(pm.maps()) {
+            None => marked,
+            Some(verb) => format!("(({marked}) OR ({}))", self.lent_the_markers(obj, verb, pm.maps(), cust)?),
+        };
         if own.is_empty() {
-            return Ok(marked.join(" AND "));
+            return Ok(marked);
         }
-        Ok(format!("({own}) AND {}", marked.join(" AND ")))
+        Ok(format!("({own}) AND {marked}"))
+    }
+
+    fn lent_the_markers(&self, obj: &Object, verb: &str, op: &str, cust: Option<&Subject>) -> R<String> {
+        let Some(pm) = obj.perms.iter().find(|pm| pm.verb == verb) else {
+            return Err(format!("object {} lends its markers for {op} to unknown permission {}", quote(&obj.name), quote(verb)));
+        };
+        let mut lent = pm.clone();
+        lent.maps = Some(op.to_string());
+        let pred = self.rls_predicate(obj, &lent, cust, &self.virtual_levels()?)?;
+        match obj.require_for(verb) {
+            None => Ok(pred),
+            Some(rq) => Ok(format!("({pred}) AND ({})", self.require_predicate(obj, &lent, rq, cust)?)),
+        }
     }
 
     pub(crate) fn marker_fn(container: &Object, m: &demesne_syntax::Marker) -> String {

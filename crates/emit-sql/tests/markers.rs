@@ -59,6 +59,40 @@ fn the_marker_condition_joins_the_objects_own_require_and_each_marker_adds_its_o
     assert_eq!(named(&pols, "notes_delete_require").using, made);
 }
 
+const CLOSING: &str = "  permission closing = @scoped and @claim(\"act\", \"close\") @rls predicate";
+
+#[test]
+fn markers_lent_to_a_permission_are_passed_by_it_for_the_named_operation_alone() {
+    let src = spec(MADE_BY, &format!("{CLOSING}\n  lend markers for insert to closing\n  require add = @row(locked_at, null)"));
+    let pols = policies(&src);
+    let cond = format!("(space_id IS NULL OR auth.spaces_made_by_marker_admits(space_id, {}))", claim(&src, "job_id"));
+    let insert = &named(&pols, "notes_insert_require").check;
+    let head = format!("(locked_at IS NULL) AND (({cond}) OR (");
+    let lent = insert.strip_prefix(head.as_str()).unwrap_or_else(|| panic!("the object's own require stands outside what is lent: {insert}"));
+    for part in [claim(&src, "estate_id"), claim(&src, "space_id"), claim(&src, "act")] {
+        assert!(lent.contains(&part), "the permission is asked with its own containment, {part}: {lent}");
+    }
+    assert!(!lent.contains("marker_admits"), "the permission is asked without the markers: {lent}");
+    for name in ["notes_update_require", "notes_delete_require"] {
+        assert_eq!(named(&pols, name).using, cond, "{name}");
+    }
+}
+
+#[test]
+fn lending_markers_is_refused_where_it_could_lend_nothing() {
+    let cases = [
+        ("an unknown permission", "  lend markers for insert to closing".to_string(), "names no permission of the object"),
+        ("a mapped permission", "  lend markers for insert to edit".to_string(), "is not predicate-only"),
+        ("an unknown operation", format!("{CLOSING}\n  lend markers for truncate to closing"), "is for \"truncate\", which is no table operation"),
+        ("an operation twice", format!("{CLOSING}\n  lend markers for insert, insert to closing"), "is for \"insert\", whose markers the object already lends"),
+        ("an operation no marker confines", format!("{CLOSING}\n  lend markers for select to closing"), "is for \"select\", which no marker confines"),
+    ];
+    for (what, note, want) in cases {
+        let err = compiled(&spec(MADE_BY, &note)).map(|(p, _)| p.len()).expect_err(what);
+        assert!(err.contains(want), "{what}: {err}");
+    }
+}
+
 #[test]
 fn the_definer_answers_only_for_a_container_the_caller_holds_and_fails_closed() {
     let (_, defs) = compiled(&spec(MADE_BY, "")).expect("compiles");

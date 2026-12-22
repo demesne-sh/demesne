@@ -470,6 +470,8 @@ pub struct Object {
     pub projections: Vec<Projection>,
     pub point_checks: Vec<PointCheck>,
     pub markers: Vec<Marker>,
+    /// `lend markers for <operations> to <permission>`: the operations whose markers a named permission also passes.
+    pub marker_lends: Vec<MarkerLend>,
     /// `beneath <level>`: the level whose containers the object's rows sit beneath, by the level's column, though the object is scoped only above it.
     pub beneath: Option<Beneath>,
     /// `nested <n>`: how many compositions deep an element is judged at another row of the object.
@@ -535,6 +537,12 @@ impl Object {
     #[must_use]
     pub fn point_checkable(&self) -> bool {
         self.pk_cols.is_empty()
+    }
+
+    /// Returns the permission the containers' markers are lent to for `op`, if any.
+    #[must_use]
+    pub fn markers_lent_to(&self, op: &str) -> Option<&str> {
+        self.marker_lends.iter().find(|l| l.ops.iter().any(|o| o == op)).map(|l| l.verb.as_str())
     }
 
     #[must_use]
@@ -1726,6 +1734,16 @@ impl MarkerClosure {
             Self::Every(table) | Self::Nearest(table) => table,
         }
     }
+}
+
+/// `lend markers for <operations> to <permission>`: a row passes its containers' markers for the operations where a predicate-only permission holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkerLend {
+    /// The operations the markers are lent for.
+    pub ops: Vec<String>,
+    /// The object's own predicate-only permission that passes the markers.
+    pub verb: String,
+    pub pos: Pos,
 }
 
 /// A `beneath` clause: an object scoped only above a level whose rows still name one of the level's containers.

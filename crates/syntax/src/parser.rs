@@ -2,8 +2,8 @@ use crate::Error;
 use crate::ast::{
     Admit, ArgSrc, Beneath, Builtin, Changelog, ClaimsAccessor, Closure, ClosureBase, CompPath, Counted, DeclaredScope, DeclaredSource, ExportParameter,
     Extension, External, ExternalArg, FieldRule, FieldScopeEntry, FieldScopes, Gate, Grant, GrantAdmits, GrantAnyone, GrantRole, GrantScope, GrantUse, Guard,
-    GuardOp, Implication, Level, Marker, MarkerClosure, Membership, Nearest, Object, Perm, PermNode, PermissionExport, PointCheck, Pos, Preset, Probe,
-    ProbeAnswer, ProcEntry, Procedures, Projection, Quantifier, Relation, RelationKind, Repr, Require, RoleForm, RoleStore, SessionRel, SomeScope, Spec,
+    GuardOp, Implication, Level, Marker, MarkerClosure, MarkerLend, Membership, Nearest, Object, Perm, PermNode, PermissionExport, PointCheck, Pos, Preset,
+    Probe, ProbeAnswer, ProcEntry, Procedures, Projection, Quantifier, Relation, RelationKind, Repr, Require, RoleForm, RoleStore, SessionRel, SomeScope, Spec,
     Subject, Template, Term, TermKind, Topology, TrackOwner, UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant,
     ViaGroup, ViaMemberIn, ViaObject, Vocabulary,
 };
@@ -703,6 +703,8 @@ impl Parser {
             o.fields.push(f);
         } else if self.is_kw("marker") {
             self.parse_marker(o)?;
+        } else if self.is_kw("lend") {
+            self.parse_marker_lend(o)?;
         } else if self.is_kw("beneath") {
             let pos = self.pos();
             self.advance();
@@ -1977,6 +1979,18 @@ impl Parser {
             None
         };
         o.markers.push(Marker { col, claim, ops, closure, pos });
+        Ok(())
+    }
+
+    fn parse_marker_lend(&mut self, o: &mut Object) -> PResult<()> {
+        let pos = self.pos();
+        self.advance();
+        self.expect_kw("markers")?;
+        self.expect_kw("for")?;
+        let ops = self.ident_list()?;
+        self.expect_kw("to")?;
+        let verb = self.ident()?;
+        o.marker_lends.push(MarkerLend { ops, verb, pos });
         Ok(())
     }
 

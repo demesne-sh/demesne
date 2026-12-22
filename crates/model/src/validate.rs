@@ -89,6 +89,7 @@ pub fn validate_structure(s: &Spec) -> Structure {
     errs.extend(validate_projections(s));
     errs.extend(validate_point_checks(s));
     errs.extend(validate_markers(s));
+    errs.extend(validate_marker_lends(s));
     errs.extend(validate_beneath(s));
     errs.extend(validate_chains(s));
     errs.extend(validate_role_forms(s));
@@ -417,6 +418,7 @@ fn validate_predicate_only_referenced(s: &Spec) -> Vec<Finding> {
             }
         }
         referenced.extend(obj.point_checks.iter().map(|c| format!("{}.{}", obj.name, c.verb)));
+        referenced.extend(obj.marker_lends.iter().map(|l| format!("{}.{}", obj.name, l.verb)));
     }
     let mut errs = Vec::new();
     for obj in &s.objects {
@@ -2591,6 +2593,38 @@ fn validate_markers(s: &Spec) -> Vec<Finding> {
         }
     }
     errs
+}
+
+fn validate_marker_lends(s: &Spec) -> Vec<Finding> {
+    let mut errs = Vec::new();
+    for o in &s.objects {
+        let mut lent: HashSet<&str> = HashSet::new();
+        for l in &o.marker_lends {
+            let at = |msg: String| Finding::at(l.pos.line, format!("object {}: lending markers to {} {msg}", quote(&o.name), quote(&l.verb)));
+            match o.perms.iter().find(|pm| pm.verb == l.verb) {
+                None => errs.push(at("names no permission of the object".into())),
+                Some(pm) if !pm.predicate_only => {
+                    errs.push(at("names a permission that is not predicate-only: markers are lent to one marked `@rls predicate`".into()))
+                }
+                Some(_) => {}
+            }
+            for op in &l.ops {
+                if !ORDERED_TABLE_OPS.contains(&op.as_str()) {
+                    errs.push(at(format!("is for {}, which is no table operation", quote(op))));
+                } else if !lent.insert(op) {
+                    errs.push(at(format!("is for {}, whose markers the object already lends", quote(op))));
+                } else if !confined_by_a_marker(s, o, op) {
+                    errs.push(at(format!("is for {}, which no marker confines on this object", quote(op))));
+                }
+            }
+        }
+    }
+    errs
+}
+
+fn confined_by_a_marker(s: &Spec, o: &Object, op: &str) -> bool {
+    let beneath = |level: &str| contains(&o.scoped, level) || o.beneath.as_ref().is_some_and(|b| b.level == level);
+    s.objects.iter().filter(|c| c.is_level_entity() && c.table != o.table && beneath(c.level())).any(|c| c.markers.iter().any(|m| contains(&m.ops, op)))
 }
 
 fn marker_faults(s: &Spec, o: &Object, m: &Marker) -> Vec<String> {
