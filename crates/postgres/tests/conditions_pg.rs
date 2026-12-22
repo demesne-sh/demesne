@@ -570,7 +570,7 @@ fn a_list_from_the_caller_is_any_of_these_and_no_list_decides_nothing() {
 #[test]
 #[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
 fn a_null_in_the_callers_list_leaves_open_only_what_the_others_do_not_settle() {
-    let mut db = asked_of_lists("demesne_condn");
+    let mut db = asked_of_lists("demesne_condu");
     let (other, none) = (r#"{"who":["b","c"]}"#, r#"{"who":[]}"#);
     let (own, unread, nulls) = (r#"{"who":["a",null]}"#, r#"{"who":["b",null]}"#, r#"{"who":[null,null]}"#);
     for (object, facts, want, why) in [
@@ -605,7 +605,7 @@ fn a_null_in_the_callers_list_leaves_open_only_what_the_others_do_not_settle() {
         ("two", r#"{"who":["b",null],"team":"blue"}"#, None, "one term cannot be told"),
         ("two", r#"{"who":["b",null],"team":"red"}"#, Some(false), "the other term fails, whatever the first"),
     ] {
-        assert_eq!(answer(&mut db, "demesne_condn", object, facts), want, "{object} with {facts}: {why}");
+        assert_eq!(answer(&mut db, "demesne_condu", object, facts), want, "{object} with {facts}: {why}");
     }
-    db.batch_execute("RESET search_path; DROP SCHEMA demesne_condn_rows CASCADE; DROP SCHEMA demesne_condn_auth CASCADE;").expect("drop the schemas");
+    db.batch_execute("RESET search_path; DROP SCHEMA demesne_condu_rows CASCADE; DROP SCHEMA demesne_condu_auth CASCADE;").expect("drop the schemas");
 }
