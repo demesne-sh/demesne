@@ -86,26 +86,30 @@ impl Caller {
 }
 
 fn notes() -> Vec<Note> {
-    let mut all = Vec::new();
+    let mut above = Vec::new();
     for estate in [Some("e1"), Some("e2"), None] {
-        for site in [Some("t1"), Some("t2"), Some("t3"), Some("gone"), None] {
-            for space in [Some("p1"), Some("p2"), Some("p3"), Some("p4"), Some("gone"), None] {
-                all.extend(["ann", "zed"].map(|author| Note { estate, site, space, author }));
-            }
+        above.extend([Some("t1"), Some("t2"), Some("t3"), Some("gone"), None].map(|site| (estate, site)));
+    }
+    let mut all = Vec::new();
+    for space in [Some("p1"), Some("p2"), Some("p3"), Some("p4"), Some("gone"), None] {
+        for author in ["ann", "zed"] {
+            all.extend(above.iter().map(|&(estate, site)| Note { estate, site, space, author }));
         }
     }
     all
 }
 
 fn callers() -> Vec<Caller> {
+    let mut standing = Vec::new();
+    for estate in [Some("e1"), Some("e2"), None] {
+        for site in [Some("t1"), Some("t3"), None] {
+            standing.extend([Some("p1"), None].map(|space| (estate, site, space)));
+        }
+    }
     let mut all = Vec::new();
     for sub in [Some("ann"), Some("bob"), None] {
-        for estate in [Some("e1"), Some("e2"), None] {
-            for site in [Some("t1"), Some("t3"), None] {
-                for space in [Some("p1"), None] {
-                    all.extend([Some("p2"), Some("gone"), None].map(|told| Caller { sub, estate, site, space, told }));
-                }
-            }
+        for told in [Some("p2"), Some("gone"), None] {
+            all.extend(standing.iter().map(|&(estate, site, space)| Caller { sub, estate, site, space, told }));
         }
     }
     all

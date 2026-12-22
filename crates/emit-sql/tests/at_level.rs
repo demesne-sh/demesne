@@ -407,7 +407,6 @@ object note {{
   relation told_elsewhere: told_space via from_space
   relation told_site: told_space via site_id
   permission add = @self(author_id) @rls maps insert
-  permission writes = {arm} @rls predicate
   admit insert at site = {arm}
 }}
 "
@@ -468,9 +467,10 @@ fn an_arm_above_the_innermost_level_binds_each_level_it_drops_on_every_branch() 
 #[test]
 fn markers_are_lent_above_the_innermost_level_on_the_same_terms() {
     let lending = |arm: &str| {
-        above(arm)
-            .replace("  level space\n", "  level space\n  marker making from claim making confines insert\n")
-            .replace("  admit insert at site", "  lend markers for insert to writes at site\n  admit insert at site")
+        above(arm).replace("  scoped estate > site\n", "  scoped estate > site\n  marker making from claim making confines insert\n").replace(
+            "  admit insert at site",
+            &format!("  permission writes = {arm} @rls predicate\n  lend markers for insert to writes at site\n  admit insert at site"),
+        )
     };
     assert_eq!(validation(&lending("in_site and told")), "");
     let err = validation(&lending("in_site"));
