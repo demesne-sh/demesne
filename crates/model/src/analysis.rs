@@ -256,7 +256,7 @@ fn cut_object(o: &Object, cut: Cut<'_>, followed: &[&str], through: Option<&str>
                 return Some(rq.clone());
             }
             match pruned_branches(&rq.tree, pruning, cut.root()) {
-                Pruned::Kept(tree) => Some(Require { verb: rq.verb.clone(), tree, pos: rq.pos }),
+                Pruned::Kept(tree) => Some(Require { verb: rq.verb.clone(), written: rq.written, tree, pos: rq.pos }),
                 Pruned::Always => None,
                 Pruned::Never => {
                     never_held.push(rq.verb.as_str());
@@ -314,6 +314,35 @@ impl Pruning<'_> {
             Some(through) if through != relation => CutAt::Unknown,
             Some(_) | None => self.cut.positive,
         }
+    }
+}
+
+/// Returns what a `require written` rule asks where only the stored row is at hand, or `None` where it asks nothing there.
+///
+/// Each test that reads the row counts as met, plain or negated, since the write may change what it reads, and each test
+/// of the request alone stands. The result refuses only what no written row could pass.
+#[must_use]
+pub fn asked_of_the_stored_row(rule: &PermNode) -> Option<PermNode> {
+    asked_before_the_write(rule, true)
+}
+
+fn asked_before_the_write(n: &PermNode, when_unknown: bool) -> Option<PermNode> {
+    let (kids, unknown_drops) = match n {
+        PermNode::Leaf(t) => return matches!(t.builtin(), "kind" | "claim").then(|| n.clone()),
+        PermNode::Not(k) => return asked_before_the_write(k, !when_unknown).map(|k| PermNode::Not(Box::new(k))),
+        PermNode::And(kids) => (kids, when_unknown),
+        PermNode::Or(kids) => (kids, !when_unknown),
+    };
+    let asked: Vec<Option<PermNode>> = kids.iter().map(|k| asked_before_the_write(k, when_unknown)).collect();
+    if !unknown_drops && asked.iter().any(Option::is_none) {
+        return None;
+    }
+    let mut kept: Vec<PermNode> = asked.into_iter().flatten().collect();
+    match (kept.len(), n) {
+        (0, _) => None,
+        (1, _) => Some(kept.remove(0)),
+        (_, PermNode::And(_)) => Some(PermNode::And(kept)),
+        _ => Some(PermNode::Or(kept)),
     }
 }
 

@@ -163,7 +163,14 @@ fn inspected_object(files: &SpecFiles, o: &Object, policies: &[Policy]) -> Resul
     let requires = o
         .requires
         .iter()
-        .map(|r| Ok(object([("verb", Value::str(&r.verb)), ("expression", expression(&r.tree, 0)?), ("source", position(files, r.pos))])))
+        .map(|r| {
+            Ok(object([
+                ("verb", Value::str(&r.verb)),
+                ("written", Value::Bool(r.written)),
+                ("expression", expression(&r.tree, 0)?),
+                ("source", position(files, r.pos)),
+            ]))
+        })
         .collect::<Result<Vec<_>, String>>()?;
     let admissions = o.admits.iter().map(|a| inspected_admission(files, a)).collect::<Result<Vec<_>, String>>()?;
     Ok(object([

@@ -203,6 +203,7 @@ pub fn validate_warnings_carrying(s: &Spec, carried: &BTreeSet<String>) -> Vec<F
     let sql = Sql::new(s);
     let mut out = sql.write_reach().warnings;
     out.extend(sql.undecided(carried));
+    out.extend(demesne_model::unshown_written_requires(s));
     out
 }
 

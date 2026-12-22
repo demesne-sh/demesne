@@ -528,6 +528,12 @@ pub(crate) fn exported_row(s: &Spec, obj: &Object, pm: &Perm) -> Object {
         row.requires = vec![rq.clone()];
         terms.extend(rq.tree.leaves().into_iter().cloned());
     }
+    if pm.maps() == "update"
+        && let Some(rq) = obj.written_require()
+        && let Some(tree) = crate::analysis::asked_of_the_stored_row(&rq.tree)
+    {
+        row.requires.push(Require { tree, ..rq.clone() });
+    }
     for a in &obj.admits {
         if contains(&a.ops, pm.maps()) {
             row.perms.push(a.perm(pm.maps()));

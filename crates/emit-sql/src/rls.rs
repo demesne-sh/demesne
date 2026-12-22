@@ -391,6 +391,14 @@ impl Sql<'_> {
             Ok(req) if !req.is_empty() => res.policies.push(op_policy(obj, op, format!("{}_{}_require", obj.table, op), &req, true)),
             Ok(_) => {}
         }
+        if let Some(rq) = obj.written_require().filter(|_| op == "update") {
+            match self.require_predicate(obj, pm, rq, cust) {
+                Err(e) => res.unsupported.push(format!("{}.{}: {}", obj.name, pm.verb, e)),
+                Ok(rule) => {
+                    res.policies.push(Policy { using: "true".into(), ..op_policy(obj, op, demesne_model::written_policy(obj), &rule, true) });
+                }
+            }
+        }
     }
 
     pub(crate) fn edit_point_check_sql(&self, o: &Object) -> R<String> {
@@ -449,11 +457,16 @@ impl Sql<'_> {
 
     pub(crate) fn admission_with_require(&self, obj: &Object, pm: &Perm, cust: Option<&Subject>, virt: &Virtual) -> R<String> {
         let pred = self.admission_predicate(obj, pm, cust, virt)?;
+        self.with_requires(obj, pm, cust, pred)
+    }
+
+    fn with_requires(&self, obj: &Object, pm: &Perm, cust: Option<&Subject>, pred: String) -> R<String> {
         let req = self.perm_require_sql(obj, pm, cust)?;
-        if req.is_empty() {
-            return Ok(pred);
-        }
-        Ok(format!("({pred}) AND ({req})"))
+        let asked = if req.is_empty() { pred } else { format!("({pred}) AND ({req})") };
+        let Some(rq) = obj.written_require().filter(|_| pm.maps() == "update") else { return Ok(asked) };
+        let Some(tree) = demesne_model::analysis::asked_of_the_stored_row(&rq.tree) else { return Ok(asked) };
+        let written = self.require_predicate(obj, pm, &Require { tree, ..rq.clone() }, cust)?;
+        Ok(format!("({asked}) AND ({written})"))
     }
 
     pub(crate) fn rls_predicate(&self, obj: &Object, pm: &Perm, cust: Option<&Subject>, virt: &Virtual) -> R<String> {
@@ -2042,11 +2055,7 @@ impl Sql<'_> {
 
     pub(crate) fn perm_predicate(&self, obj: &Object, pm: &Perm, cust: Option<&Subject>, virt: &Virtual) -> R<String> {
         let pred = self.rls_predicate(obj, pm, cust, virt)?;
-        let req = self.whole().perm_require_sql(obj, pm, cust)?;
-        if req.is_empty() {
-            return Ok(pred);
-        }
-        Ok(format!("({pred}) AND ({req})"))
+        self.whole().with_requires(obj, pm, cust, pred)
     }
 
     /// Returns the sorted names of every definer function the compiled policies call.
