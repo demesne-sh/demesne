@@ -4,8 +4,8 @@ use crate::conditional::in_some_brackets;
 use crate::error::{Error, refuse_any};
 use demesne_gocompat::quote;
 use demesne_syntax::{
-    Closure, ExcludedBy, Exclusion, ExternalArg, Finding, Grant, Level, Matching, Object, Perm, Projection, Relation, Repr, RoleStore, Spec, Subject, Term,
-    ViaConditions,
+    Closure, ExcludedBy, ExcludedUse, Exclusion, ExternalArg, Finding, Grant, Level, Matching, Object, Perm, Projection, Relation, Repr, RoleStore, Spec,
+    Subject, Term, ViaConditions,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -594,28 +594,27 @@ pub(crate) fn exported_columns(s: &Spec, row: &Object) -> BTreeSet<String> {
 /// Asked by the row, a level's column that may be NULL matches no exclusion there, so the row counts as excluded and nobody the exclusion judges is shown it. Asked `within claims`, a table whose level columns are never NULL shows a row that is excluded only at its own level.
 #[must_use]
 pub fn exclusion_scope_warnings(s: &Spec, sc: &Schema) -> Vec<String> {
-    let mut out = Vec::new();
-    for o in &s.objects {
-        for u in &o.excluded {
-            let scoped = s.exclusions.iter().filter(|x| x.name == u.exclusion).flat_map(|x| &x.scoped);
-            let cols: Vec<&Column> = scoped.filter_map(|lvl| sc.column(&o.table, &s.scope_col(o, lvl))).collect();
-            let asks = format!("object {} asks exclusion {}", quote(&o.name), quote(&u.exclusion));
-            if u.within_claims {
-                if !cols.is_empty() && cols.iter().all(|c| !c.nullable) {
-                    out.push(format!(
-                        "{asks} `within claims`, but every row of {} is at a level: a row excluded only at its own level is shown to a request at another. Leave `within claims` out to ask by the row",
-                        o.table
-                    ));
-                }
-                continue;
-            }
-            out.extend(cols.iter().filter(|c| c.nullable).map(|c| {
-                format!(
-                    "{asks} by {}.{}, which may be NULL: a row where it is counts as excluded, so nobody the exclusion judges is shown it. Say `within claims` if the request's own levels are the ones to ask, or make the column NOT NULL",
-                    o.table, c.name
-                )
-            }));
-        }
+    s.objects.iter().flat_map(|o| o.excluded.iter().flat_map(|u| scope_warnings_of(s, sc, o, u))).collect()
+}
+
+fn scope_warnings_of(s: &Spec, sc: &Schema, o: &Object, u: &ExcludedUse) -> Vec<String> {
+    let scoped = s.exclusions.iter().filter(|x| x.name == u.exclusion).flat_map(|x| &x.scoped);
+    let cols: Vec<&Column> = scoped.filter_map(|lvl| sc.column(&o.table, &s.scope_col(o, lvl))).collect();
+    let asks = format!("object {} asks exclusion {}", quote(&o.name), quote(&u.exclusion));
+    if !u.within_claims {
+        let by_null = |c: &&Column| {
+            format!(
+                "{asks} by {}.{}, which may be NULL: a row where it is counts as excluded, so nobody the exclusion judges is shown it. Say `within claims` if the request's own levels are the ones to ask, or make the column NOT NULL",
+                o.table, c.name
+            )
+        };
+        return cols.iter().filter(|c| c.nullable).map(by_null).collect();
     }
-    out
+    if cols.is_empty() || cols.iter().any(|c| c.nullable) {
+        return Vec::new();
+    }
+    vec![format!(
+        "{asks} `within claims`, but every row of {} is at a level: a row excluded only at its own level is shown to a request at another. Leave `within claims` out to ask by the row",
+        o.table
+    )]
 }
