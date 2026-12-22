@@ -411,15 +411,22 @@ struct ObjectReach<'a> {
 }
 
 impl<'a> ObjectReach<'a> {
-    fn escape(&self, conjs: &[Conj]) -> Option<Escape> {
-        let within = |part: &[Conj]| conjs.iter().all(|c| part.iter().any(|e| self.imp.conj(c, e)));
-        if !within(&self.sel_permission) {
-            Some(Escape::Permission)
-        } else if !within(&self.sel_requirement) {
-            Some(Escape::Requirement)
-        } else {
-            None
+    fn escape(&self, conjs: &[Conj], op: &str) -> Result<Option<Escape>, TooLarge> {
+        for (part, escape) in [(&self.sel_permission, Escape::Permission), (&self.sel_requirement, Escape::Requirement)] {
+            if !self.within(conjs, self.requirement(op), part)? {
+                return Ok(Some(escape));
+            }
         }
+        Ok(None)
+    }
+
+    fn within(&self, conjs: &[Conj], requirement: &[Conj], part: &[Conj]) -> Result<bool, TooLarge> {
+        let shown = |c: &Conj| part.iter().any(|e| self.imp.conj(c, e));
+        if requirement.iter().all(shown) {
+            return Ok(true);
+        }
+        let not_alone: Vec<Conj> = conjs.iter().filter(|c| !shown(c)).cloned().collect();
+        Ok(with_requirement(&not_alone, requirement)?.iter().all(shown))
     }
 
     fn requirement(&self, op: &str) -> &[Conj] {
@@ -441,8 +448,8 @@ impl<'a> ObjectReach<'a> {
 
 struct WriteTerm<'a> {
     pm: &'a Perm,
+    op: &'static str,
     structural: BTreeSet<String>,
-    requirement: Vec<Conj>,
 }
 
 fn unchecked_object(o: &Object, what: &str, out: &mut WriteReach) {
@@ -541,7 +548,7 @@ impl Sql<'_> {
             let verb = write.map_or("admit", |(p, _)| p.verb.as_str());
             let blind = write.is_some_and(|(p, _)| p.blind);
             let what = "a subject's own reach on this object".to_string();
-            match dnf(&parse(&structural.join(" OR ")), false).and_then(|c| with_requirement(&c, r.requirement(op))).map(|c| r.escape(&c)) {
+            match dnf(&parse(&structural.join(" OR ")), false).and_then(|c| r.escape(&c, op)) {
                 Ok(Some(escape)) => out.report(&r.finding(line, verb, op, what, escape, blind)),
                 Ok(None) => {}
                 Err(TooLarge) => out.oversized(&r.oversized(line, verb, op, what, blind)),
@@ -551,7 +558,7 @@ impl Sql<'_> {
 
     fn check_write_terms(&self, r: &ObjectReach<'_>, virt: &Virtual, out: &mut WriteReach) {
         for &(pm, op) in &r.writes {
-            let w = WriteTerm { pm, structural: self.structural_atoms(r.obj, virt, op), requirement: r.requirement(op).to_vec() };
+            let w = WriteTerm { pm, op, structural: self.structural_atoms(r.obj, virt, op) };
             let found = spec_dnf(&pm.tree, false).and_then(|disjuncts| {
                 disjuncts.iter().filter(|d| d.iter().any(|(neg, _)| !neg)).map(|d| self.disjunct_escape(r, &w, d, virt)).collect::<Result<Vec<_>, _>>()
             });
@@ -587,7 +594,7 @@ impl Sql<'_> {
         let Ok(pred) = self.rls_predicate(r.obj, &part, self.s.owner_subject(leaf(r.obj)), virt) else { return Ok(None) };
         let own: Vec<Conj> =
             dnf(&parse(&pred), false)?.into_iter().filter(|c| !(c.len() == 1 && c.iter().all(|(n, a)| !n && w.structural.contains(a)))).collect();
-        Ok(r.escape(&with_requirement(&own, &w.requirement)?).map(|escape| (part.tree, escape)))
+        Ok(r.escape(&own, w.op)?.map(|escape| (part.tree, escape)))
     }
 
     fn check_admit_arms(&self, r: &ObjectReach<'_>, virt: &Virtual, out: &mut WriteReach) {
@@ -595,7 +602,7 @@ impl Sql<'_> {
         for &(a, op) in &r.admits {
             let Ok(pred) = self.admit_arm_predicate(r.obj, a, op, cust, virt) else { continue };
             let what = format!("its admit arm `{}`", PermNode::display(&a.tree));
-            match dnf(&parse(&pred), false).and_then(|c| with_requirement(&c, r.requirement(op))).map(|c| r.escape(&c)) {
+            match dnf(&parse(&pred), false).and_then(|c| r.escape(&c, op)) {
                 Ok(Some(escape)) => out.report(&r.finding(a.pos.line, "admit", op, what, escape, false)),
                 Ok(None) => {}
                 Err(TooLarge) => out.oversized(&r.oversized(a.pos.line, "admit", op, what, false)),

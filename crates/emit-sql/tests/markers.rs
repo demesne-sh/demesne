@@ -96,6 +96,25 @@ fn a_subject_that_reaches_the_object_from_the_top_still_meets_the_lent_permissio
     assert!(err.contains("admits a row by itself"), "{err}");
 }
 
+#[test]
+fn lent_markers_do_not_hide_an_arm_that_select_does_not_show() {
+    let note = |arm: &str| format!("{CLOSING}\n  relation keeper: member via keeper_id\n  lend markers for update to closing\n  admit update = {arm}");
+    let with = |arm: &str| {
+        let src = spec(MADE_BY, &note(arm)).replace(
+            "wildcard confers select\n  permission view = @scoped @rls maps select",
+            "\n  permission view = @scoped and @claim(\"act\", \"read\") + @scoped and @claim(\"act\", \"edit\") + @scoped and @claim(\"act\", \"close\") @rls maps select",
+        );
+        let src = src.replace(
+            "permission edit = @scoped @rls maps update\n  permission remove = @scoped @rls",
+            "permission edit = @scoped and @claim(\"act\", \"edit\") @rls maps update\n  permission remove = @scoped and @claim(\"act\", \"edit\") @rls",
+        );
+        compiled(&src).map(|_| ())
+    };
+    assert_eq!(with("@scoped and @claim(\"act\", \"close\")"), Ok(()));
+    let err = with("@scoped and @claim(\"act\", \"wave\")").expect_err("select shows nothing to that act");
+    assert!(err.contains("permission note.admit maps update") && err.contains("the select permission note.view does not reach"), "{err}");
+}
+
 const KEPT: &str = "  relation keeper: member via keeper_id\n  permission keeps = keeper @rls predicate";
 const BOUND: &str = "  relation space_writer: member via object space->keeps on space_id";
 const WRITING: &str = "  permission writing = space_writer and @claim(\"act\", \"close\") @rls predicate";

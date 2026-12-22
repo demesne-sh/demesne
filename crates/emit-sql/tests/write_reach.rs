@@ -475,15 +475,61 @@ fn an_admit_arm_past_the_limit_is_refused() {
     assert!(errs[0].contains(PAST_LIMIT), "{errs:#?}");
 }
 
+fn kinds(pairs: usize) -> String {
+    (0..pairs).map(|i| format!(r#"(@kind("a{i}") + @kind("b{i}"))"#)).collect::<Vec<_>>().join(" and ")
+}
+
 #[test]
-fn a_subjects_own_reach_past_the_limit_with_its_requirement_is_refused() {
-    let require = (0..9).map(|i| format!(r#"(@kind("a{i}") + @kind("b{i}"))"#)).collect::<Vec<_>>().join(" and ");
+fn a_subjects_own_reach_is_multiplied_by_its_requirement_only_where_select_needs_it() {
     let second = "subject auditor  { anchor platform; reach via grant support; identifies aud; roles none }\nsubject admin ";
-    let errs = errors(&supported(&format!("\n  require edit = {require}")).replacen("subject admin ", second, 1));
-    assert!(
-        errs.iter().any(|e| e.contains(&format!("permission project.edit maps update, but a subject's own reach on this object {PAST_LIMIT}"))),
-        "{errs:#?}"
+    let past = format!("permission project.edit maps update, but a subject's own reach on this object {PAST_LIMIT}");
+    let refused = |more: &str| {
+        errors(&supported(&format!("\n  require edit = {}{more}", kinds(9))).replacen("subject admin ", second, 1)).iter().any(|e| e.contains(&past))
+    };
+    assert!(!refused(""), "select shows it whatever the requirement says");
+    assert!(refused("\n  require view = @kind(\"a0\")"));
+}
+
+const TWO_WAYS: &str = r#"admit update = (owner and @row(s0, "a")) + (owner and @row(s0, "b"))"#;
+
+fn arm_errors(view: &str, rest: &str) -> Vec<String> {
+    let src = format!("  permission view = {view} @rls maps select\n  permission edit = owner and @kind(\"a0\") @rls maps update\n  {rest}");
+    errors(&note(&src)).into_iter().filter(|e| e.contains("permission note.admit maps update")).collect()
+}
+
+#[test]
+fn an_arm_select_shows_by_itself_is_taken_however_large_its_requirement() {
+    assert_eq!(arm_errors("owner", &format!("{TWO_WAYS}\n  require edit = {}", kinds(9))), [] as [String; 0]);
+}
+
+#[test]
+fn an_arm_select_shows_only_with_its_requirement_is_taken_up_to_the_limit_and_refused_past_it() {
+    let view = "owner and @kind(\"a0\")";
+    assert_eq!(arm_errors(view, &format!("{TWO_WAYS}\n  require edit = @kind(\"a0\")")), [] as [String; 0]);
+    assert_eq!(
+        arm_errors(
+            view,
+            &format!("admit update = (owner and @kind(\"a0\")) + owner\n  require edit = (@kind(\"a0\") and @kind(\"c\")) + (@kind(\"a0\") and @kind(\"d\"))")
+        ),
+        [] as [String; 0]
     );
+    let errs = arm_errors(view, &format!("{TWO_WAYS}\n  require edit = @kind(\"a0\") + ({})", kinds(9)));
+    assert!(errs.len() == 1 && errs[0].contains(PAST_LIMIT), "{errs:#?}");
+}
+
+#[test]
+fn an_arm_select_does_not_show_is_refused_beside_any_requirement() {
+    let arm = "admit update = owner + grantee:write";
+    for require in ["@kind(\"a0\")".to_string(), kinds(2), kinds(9)] {
+        let errs = arm_errors("owner", &format!("{arm}\n  require edit = {require}"));
+        assert!(errs.len() == 1 && errs[0].contains("admits callers the select permission note.view does not reach"), "{require}: {errs:#?}");
+    }
+}
+
+#[test]
+fn a_requirement_select_does_not_share_is_still_named() {
+    let errs = arm_errors("owner", "admit update = owner\n  require view = @kind(\"z\")\n  require edit = @kind(\"a0\")");
+    assert!(errs.len() == 1 && errs[0].contains("make `require admit` imply `require view`"), "{errs:#?}");
 }
 
 #[test]
