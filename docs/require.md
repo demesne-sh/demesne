@@ -222,7 +222,8 @@ whether the caller may change a row then says yes where the write is refused.
 the update, ask the part of the rule that the request settles, its `@claim` and
 `@kind` tests. Every other test counts as met there, plain or under a `not`, as
 the write may change what it reads. So the check says no only where no written
-row could pass, and may say yes to a write the policy then refuses.
+row could pass, and may say yes to a write the policy then refuses. It is asked
+beside what the check asked already, so a borrow never gains by it.
 
 An object with no `@rls` permission that maps `select` earns a warning: an update
 or a lock finds no row there, so the clause is never asked.

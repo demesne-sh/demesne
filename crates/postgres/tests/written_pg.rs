@@ -38,6 +38,20 @@ object message {
   relation editor: member via object device->edit on device_id
   permission view = editor @rls maps select
 }
+object draft {
+  table drafts
+  scoped estate
+  relation author: member via author_id
+  permission view = author @rls maps select
+  permission edit = author @rls maps update
+  require written update = not (@row(state, \"final\") and @claim(\"purpose\", \"lock\"))
+}
+object remark {
+  table remarks
+  scoped estate
+  relation editor: member via object draft->edit on draft_id
+  permission view = editor @rls maps select
+}
 ";
 
 static SCHEMA: Mutex<()> = Mutex::new(());
@@ -60,6 +74,8 @@ fn install(db: &mut Client) {
          CREATE TABLE replies (id text PRIMARY KEY, estate_id text, note_id text);
          CREATE TABLE devices (id text PRIMARY KEY, estate_id text, owner_id text, is_on boolean, session_id text);
          CREATE TABLE messages (id text PRIMARY KEY, estate_id text, device_id text);
+         CREATE TABLE drafts (id text PRIMARY KEY, estate_id text, author_id text, state text);
+         CREATE TABLE remarks (id text PRIMARY KEY, estate_id text, draft_id text);
          RESET search_path;"
     ))
     .expect("fresh schemas and tables");
@@ -72,6 +88,8 @@ fn install(db: &mut Client) {
          INSERT INTO replies VALUES ('r', 'e1', 'mine');
          INSERT INTO devices VALUES ('on', 'e1', 'ann', true, 's1'), ('off', 'e1', 'ann', false, 's1');
          INSERT INTO messages VALUES ('m', 'e1', 'on');
+         INSERT INTO drafts VALUES ('done', 'e1', 'ann', 'final'), ('theirs', 'e1', 'bob', 'final');
+         INSERT INTO remarks VALUES ('k', 'e1', 'done'), ('l', 'e1', 'theirs');
          RESET search_path;"
     ))
     .expect("grants and rows");
@@ -150,7 +168,13 @@ fn a_require_of_the_written_row_may_read_what_the_write_leaves() {
         ("a device is given away while registering", ANN_REGISTERING, "UPDATE devices SET owner_id = 'bob' WHERE id = 'on'", None),
         ("a borrow of the write says yes while the device is on", ANN, "SELECT id FROM messages", Some(1)),
     ];
-    for (what, who, statement, expected) in cases {
+    let negated = [
+        ("a borrow says yes to the author alone, though the stored row is final", ANN_LOCKING, "SELECT id FROM remarks", Some(1)),
+        ("a final draft is left final under the purpose", ANN_LOCKING, "UPDATE drafts SET state = 'final' WHERE id = 'done'", None),
+        ("a final draft is left open under the purpose", ANN_LOCKING, "UPDATE drafts SET state = 'open' WHERE id = 'done'", Some(1)),
+        ("a final draft is left final under none", ANN, "UPDATE drafts SET state = 'final' WHERE id = 'done'", Some(1)),
+    ];
+    for (what, who, statement, expected) in cases.into_iter().chain(negated) {
         assert_eq!(done(&mut db, who, statement), expected, "{what}");
     }
 }

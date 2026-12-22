@@ -4,8 +4,8 @@ use crate::conditional::in_some_brackets;
 use crate::error::{Error, refuse_any};
 use demesne_gocompat::quote;
 use demesne_syntax::{
-    Closure, ExcludedBy, ExcludedUse, Exclusion, ExternalArg, Finding, Grant, Level, Matching, Object, Perm, Projection, Relation, Repr, RoleStore, Spec,
-    Subject, Term, ViaConditions,
+    Closure, ExcludedBy, ExcludedUse, Exclusion, ExternalArg, Finding, Grant, Level, Matching, Object, Perm, Projection, Relation, Repr, Require, RoleStore,
+    Spec, Subject, Term, ViaConditions,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
