@@ -24,6 +24,8 @@ fn compile(rule: &str) -> Result<Spec, String> {
 #[test]
 fn a_borrow_of_a_right_that_asks_a_listing_is_taken_but_under_a_not() {
     compile("relation shown: member via object person->told on person_id\n  require view = @within(estate) and shown").expect("compiles");
+    compile("relation shown: member via object person->told on person_id\n  require view = @within(estate) and some r in tags (shown)")
+        .expect("compiles in brackets");
 }
 
 const ASKED: &str = "addresses.person_id IN (SELECT demesne_listed.id FROM auth.people_here() AS demesne_listed)";
@@ -62,7 +64,15 @@ fn a_listing_that_cannot_be_asked_once_is_refused() {
         ("projection addresses_here(id text) = @within(estate) and @listed(addresses_here, id)", "a listing may not ask another"),
         (
             "relation shown: member via object person->told on person_id\n  require view = @within(estate) and not shown",
-            "asks shown under a `not`, and a rule of the object it borrows asks a listing",
+            "asks shown under a `not` or in a `none`, and a rule of the object it borrows asks a listing",
+        ),
+        (
+            "relation shown: member via object person->told on person_id\n  require view = @within(estate) and not some r in tags (shown)",
+            "asks shown under a `not` or in a `none`",
+        ),
+        (
+            "relation shown: member via object person->told on person_id\n  require view = @within(estate) and some r in tags (none s in setting slots where role = \"except\" (@slot(kind, \"share\") and shown))",
+            "asks shown under a `not` or in a `none`",
         ),
     ] {
         let got = compile(rule).err().unwrap_or_else(|| panic!("{rule} compiles"));

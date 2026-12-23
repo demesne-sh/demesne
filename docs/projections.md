@@ -158,7 +158,7 @@ for each row.
 The projection must return its object's key and take no values, and its rule, or a rule
 it borrows, may not ask a listing. `@listed` is refused under a `not`, since a row may be
 missing from a list for more than one reason, and so is a relation that borrows from an
-object whose rules ask a listing.
+object whose rules ask a listing, there or in the brackets of a `none`.
 
 A generated function that asks a listing runs as its owner, so it answers also for a role
 that may not run the listed projection itself.

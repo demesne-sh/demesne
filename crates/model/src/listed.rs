@@ -1,6 +1,6 @@
 use crate::analysis::rels_of;
 use demesne_gocompat::quote;
-use demesne_syntax::{Finding, Object, PermNode, Projection, Repr, Spec, Term};
+use demesne_syntax::{Finding, Object, PermNode, Projection, Quantifier, Repr, Spec, Term};
 use std::collections::HashSet;
 
 /// Returns the projection of a name, and the object it reads.
@@ -23,7 +23,7 @@ pub(crate) fn validate_listed(s: &Spec) -> Vec<Finding> {
                 errs.push(Finding::at(
                     line,
                     format!(
-                        "object {} {whose} asks {} under a `not`, and a rule of the object it borrows asks a listing: a listing says which rows the caller is shown, and not why another is missing from it",
+                        "object {} {whose} asks {} under a `not` or in a `none`, and a rule of the object it borrows asks a listing: a listing says which rows the caller is shown, and not why another is missing from it",
                         quote(&o.name),
                         t.display()
                     ),
@@ -61,7 +61,11 @@ fn projections_of(o: &Object) -> impl Iterator<Item = (String, usize, &PermNode)
 
 fn under_a_not(n: &PermNode, negated: bool) -> Vec<&Term> {
     match n {
-        PermNode::Leaf(t) => negated.then_some(t).into_iter().collect(),
+        PermNode::Leaf(t) => {
+            let by_itself = t.declared_scope().is_some_and(|scope| scope.quantifier == Quantifier::None);
+            let inside = t.bracketed().into_iter().flat_map(|body| under_a_not(body, negated || by_itself));
+            negated.then_some(t).into_iter().chain(inside).collect()
+        }
         PermNode::Not(k) => under_a_not(k, true),
         PermNode::And(kids) | PermNode::Or(kids) => kids.iter().flat_map(|k| under_a_not(k, negated)).collect(),
     }
