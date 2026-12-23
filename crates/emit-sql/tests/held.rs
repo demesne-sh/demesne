@@ -36,14 +36,14 @@ fn a_held_verb_counts_where_an_assignment_at_the_sessions_place_would() {
     let using = |name: &str| &policies.iter().find(|(n, _)| n == name).expect("the policy").1;
     assert!(
         using("docs_select").ends_with(
-            "AND ((auth.staff_has_perm(<sub>, estate_id, space_id, 'docs:read') OR ((SELECT auth.staff_holds_by_claim('docs:read')) AND estate_id = <estate_id> AND (<space_id> IS NULL OR space_id = <space_id>)))))"
+            "AND (((estate_id = <estate_id> AND (<space_id> IS NULL OR space_id = <space_id>) AND (SELECT auth.staff_holds_by_claim('docs:read'))) OR auth.staff_has_perm(<sub>, estate_id, space_id, 'docs:read'))))"
         ),
         "{}",
         using("docs_select")
     );
     assert!(
         using("ledgers_select").ends_with(
-            "AND ((auth.staff_has_perm(<sub>, estate_id, NULL, 'docs:read') OR ((SELECT auth.staff_holds_by_claim('docs:read')) AND estate_id = <estate_id> AND <space_id> IS NULL))))"
+            "AND (((estate_id = <estate_id> AND <space_id> IS NULL AND (SELECT auth.staff_holds_by_claim('docs:read'))) OR (SELECT auth.staff_has_perm(<sub>, <estate_id>, NULL, 'docs:read')))))"
         ),
         "an object not scoped at a level holds only for a session that names nothing there:\n{}",
         using("ledgers_select")
@@ -154,7 +154,7 @@ fn rooted_policies(held: &str) -> Vec<(String, String)> {
 #[test]
 fn a_verb_held_at_a_virtual_plane_counts_only_for_a_session_whose_first_level_claim_is_absent_or_minted_empty() {
     let policies = rooted_policies(HELD);
-    let held_at_the_root = "((SELECT auth.platform_holds_by_claim('platform:manage')) AND NULLIF(<tenant_id>, '') IS NULL)";
+    let held_at_the_root = "(NULLIF(<tenant_id>, '') IS NULL AND (SELECT auth.platform_holds_by_claim('platform:manage')))";
     for name in ["registries_select", "documents_select"] {
         let using = &policies.iter().find(|(n, _)| n == name).expect("the policy").1;
         assert!(using.contains(held_at_the_root), "{name}: {using}");

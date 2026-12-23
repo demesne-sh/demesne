@@ -63,6 +63,49 @@ The compiler accepts the marker only where that holds, and refuses it:
 - inside a `require`, which is compiled outside the permission's containment.
   Borrow there without `pinned`.
 
+Without the marker a policy does the same by itself wherever the call stands
+beside `<column> = <claim>` in the same `and`: there the claim is the column. That holds
+where `=` means the same value, as it does for text, numbers and ids. For a type whose `=`
+takes two values as one, such as `citext`, the function is asked with the claim's spelling.
+
+## A borrow asked once for the row a request names
+
+A save of one document may write thirty rows of a child table, and each asks the
+same document's right. `asked once at claim` names a claim that says which row to
+ask about first:
+
+```demesne context=estate-spaces
+object doc {
+  table docs
+  scoped estate
+  permission view = @scoped @rls maps select
+  permission writing = @scoped and @row(status, "open") @rls predicate
+}
+
+object line {
+  table lines
+  scoped estate
+  relation doc: member via object doc->writing on doc_id asked once at claim written_doc
+  permission view = @scoped @rls maps select
+  permission add = @scoped and doc @rls maps insert
+}
+```
+
+The policy asks
+
+```sql
+CASE WHEN doc_id = (SELECT <written_doc>) THEN (SELECT auth.doc_can_writing((SELECT <written_doc>)))
+     ELSE auth.doc_can_writing(doc_id) END
+```
+
+and Postgres works the sub-select out once a statement. The claim opens nothing:
+every row is still compared, the right is asked in full, and a row of another
+document, a request without the claim and a claim that names somebody else's
+document are judged as without the words. Give the claim a name of its own, which
+no rule reads. A borrow asked so always calls the function, also where a policy
+would have read the borrowed rows. It is written in policies alone: a function, and
+a way in that `outline claim` keeps apart, runs once a row and would gain nothing.
+
 ## A policy borrows by the borrowed rows
 
 When the borrowed permission is the whole of the other table's read rule, a

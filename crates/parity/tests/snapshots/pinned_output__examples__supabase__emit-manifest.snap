@@ -68,7 +68,7 @@ exit: 0
   "digests": [
     {
       "object": "function demesne.note_acl_grants(text, text, text)",
-      "digest": "995c6d9e96d259e443ffc25f58037089cd94b7ac91eebe1bd545600b8bcff3cf"
+      "digest": "64e1fc43c446cd34ea99c32767d4c220c859aa2b74e71bddf5259182424b1a93"
     },
     {
       "object": "function demesne.notes_accessors_conditional(text)",

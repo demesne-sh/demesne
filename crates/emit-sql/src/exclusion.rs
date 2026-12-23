@@ -1,11 +1,12 @@
 use crate::Sql;
 use crate::genfn::{Execute, GenFn, Language, Param};
 use crate::rls::leaf;
+use crate::stops::Stops;
 use demesne_gocompat::quote;
 use demesne_model::SpecExt;
-use demesne_model::analysis::object_select_policy_perm;
+use demesne_model::analysis::{grant_relation, object_select_policy_perm};
 use demesne_runtime::quote_literal;
-use demesne_syntax::{ExcludedBy, ExcludedUse, Exclusion, Object, RoleStore, Term};
+use demesne_syntax::{ExcludedBy, ExcludedUse, Exclusion, Finding, Object, RoleStore, Term};
 use std::fmt::Write as _;
 
 type R<T> = Result<T, String>;
@@ -191,11 +192,17 @@ impl Judged<'_> {
             };
             people.extend(by.map(|by| format!("({of} AND {by})")));
         }
+        if people.is_empty() {
+            people.push("false".into());
+        }
         format!("({} AND ({}))", self.a_person(sql, spared), people.join(" OR "))
     }
 
     fn a_person(&self, sql: &Sql<'_>, spared: Option<&str>) -> String {
         let kinds: Vec<String> = self.person_kinds(sql).iter().map(|k| quote_literal(k)).collect();
+        if kinds.is_empty() {
+            return "false".into();
+        }
         let not_spared = spared.map(|col| format!(" AND {col} IS DISTINCT FROM a.principal_id")).unwrap_or_default();
         format!("a.principal_kind IN ({}){not_spared}", kinds.join(", "))
     }
@@ -253,6 +260,7 @@ impl Sql<'_> {
     }
 
     pub(crate) fn exclusion_definers(&self) -> R<Vec<GenFn>> {
+        let stops = Stops::new(self.s);
         let mut out = Vec::new();
         for x in &self.s.exclusions {
             let uses: Vec<Judged<'_>> = self.s.objects.iter().filter_map(|o| self.excluded_by(o, &x.name)).collect();
@@ -280,7 +288,7 @@ impl Sql<'_> {
             out.extend(of_anyone);
             for judged in uses {
                 out.push(self.exclusion_definer(&judged, &person));
-                out.extend(self.exclusion_listing(&judged)?);
+                out.extend(self.exclusion_listing(&stops, &judged)?);
             }
         }
         let mut kept: Vec<GenFn> = Vec::new();
@@ -378,13 +386,43 @@ impl Sql<'_> {
         out
     }
 
-    fn exclusion_listing(&self, judged: &Judged<'_>) -> R<Option<GenFn>> {
+    /// Each `held` kind with no rolestore whose exclusion a listed read asks: the listing cannot tell who holds it.
+    pub(crate) fn unlisted_holders(&self) -> Vec<Finding> {
+        let mut out = Vec::new();
+        for x in &self.s.exclusions {
+            let asks = |o: &&Object| grant_relation(o).is_some() && self.exclusions_of_the_read(o).iter().any(|(j, _)| j.exclusion.name == x.name);
+            let asking: Vec<&str> = self.s.objects.iter().filter(asks).map(|o| o.table.as_str()).collect();
+            let tables: Vec<&str> = asking.iter().enumerate().filter(|(i, table)| !asking[..*i].contains(table)).map(|(_, table)| *table).collect();
+            if tables.is_empty() {
+                continue;
+            }
+            let held = x.kinds.iter().filter_map(|k| match &k.by {
+                ExcludedBy::Held { claim, store: None } => Some((k, claim)),
+                _ => None,
+            });
+            for (k, claim) in held {
+                out.push(Finding::at(
+                    x.pos.line,
+                    format!(
+                        "exclusion {} kind {}: a listing of who may read {} keeps whom it names, though the policy refuses them, because only the claim {claim} says who holds one. Write `held {claim} by <rolestore>` if a rolestore says it too, or tell whoever reads the listing that it is not the last word",
+                        quote(&x.name),
+                        quote(&k.kind),
+                        tables.join(", ")
+                    ),
+                ));
+            }
+        }
+        out
+    }
+
+    fn exclusion_listing(&self, stops: &Stops<'_>, judged: &Judged<'_>) -> R<Option<GenFn>> {
         let obj = judged.object;
         let Some(read) = object_select_policy_perm(obj).filter(|_| obj.point_checkable()) else { return Ok(None) };
         let policy = Sql { definer_body: false, ..self.statement_asking() };
         let virt = policy.virtual_levels()?;
         let reads = policy.admission_with_require(obj, read, self.s.owner_subject(leaf(obj)), &virt)?;
         let Ok(edits) = policy.object_admission_for(obj, "update", &virt) else { return Ok(None) };
+        let (reads, edits) = (stops.before_calls(&policy, &reads), stops.before_calls(&policy, &edits));
         let (kind, id) = &judged.exclusion.principal_cols;
         let accesses: Vec<String> = judged.exclusion.access.iter().map(|(name, col)| format!("({}, x.{col})", quote_literal(name))).collect();
         let row = |col: &str| format!("r.{col}");

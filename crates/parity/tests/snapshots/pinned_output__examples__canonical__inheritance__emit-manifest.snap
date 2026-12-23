@@ -68,7 +68,7 @@ exit: 0
     },
     {
       "object": "function auth.folder_closure_reachable(text, text)",
-      "digest": "35aeb15a5393816a599cd006e9401725f3697720b64c231c1def2cacbe5dac40"
+      "digest": "ba61e20d1789d28a1487cb2fa53ae7fdd5ba2899ec1616ed0185f26a4f86f808"
     },
     {
       "object": "policy documents_select on public.documents",

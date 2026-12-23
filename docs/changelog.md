@@ -29,3 +29,17 @@ transaction, and that is how a row is matched to its change. The application's
 role needs INSERT on the table. Order within the transaction doesn't matter,
 since the check runs at commit. `examples/changelog.demesne` declares one over
 a tracked grant, an owner and a visibility.
+
+## A changelog that is only announced
+
+Where nothing reads the table, a spec can leave it out:
+
+```demesne from=docs/contexts/announced-docs.demesne
+changelog announced
+```
+
+The triggers send each change with `NOTIFY` as before and write no row, and the
+table is not generated. A listener that was away hears nothing of what it missed,
+so it has to take any access as changed when it comes back. A database that has
+the table keeps it until you drop it. `via grant ... async` keeps its index from
+the table's rows, so the two are refused together.

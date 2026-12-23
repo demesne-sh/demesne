@@ -1,11 +1,13 @@
 use crate::Error;
+use crate::ast::Outline;
 use crate::ast::{
-    Admit, ArgSrc, Beneath, Builtin, Changelog, ClaimsAccessor, Closure, ClosureBase, CompPath, Counted, Covered, DeclaredScope, DeclaredSource, ExcludedBy,
-    ExcludedKind, ExcludedUse, Exclusion, ExportParameter, Extension, External, ExternalArg, FieldRule, FieldScopeEntry, FieldScopes, Gate, GivenValue, Grant,
-    GrantAdmits, GrantAnyone, GrantRole, GrantScope, GrantUse, Guard, GuardOp, Implication, Level, Marker, MarkerClosure, MarkerLend, Matching, Membership,
-    Nearest, Object, Perm, PermNode, PermissionExport, PointCheck, Pos, Preset, Probe, ProbeAnswer, ProcEntry, Procedures, Projection, Quantifier, Relation,
-    RelationKind, Repr, Require, RoleForm, RoleStore, SessionRel, SomeScope, Spec, Subject, Template, Term, TermKind, Topology, TrackOwner, Unexcluded,
-    UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant, ViaGroup, ViaMemberIn, ViaObject, Vocabulary,
+    Admit, ArgSrc, Beneath, Builtin, Changelog, ClaimProof, ClaimsAccessor, Closure, ClosureBase, CompPath, Comparison, Counted, Covered, DeclaredScope,
+    DeclaredSource, ExcludedBy, ExcludedKind, ExcludedUse, Exclusion, ExportParameter, Extension, External, ExternalArg, FieldRule, FieldScopeEntry,
+    FieldScopes, Gate, GivenValue, Grant, GrantAdmits, GrantAnyone, GrantRole, GrantScope, GrantUse, Guard, GuardOp, Implication, Level, Marker, MarkerClosure,
+    MarkerLend, Matching, Membership, Nearest, Object, Perm, PermNode, PermissionExport, PointCheck, Pos, Preset, Probe, ProbeAnswer, ProcEntry, Procedures,
+    Projection, Quantifier, Relation, RelationKind, Repr, Require, RoleForm, RoleStore, SessionRel, SomeScope, Spec, Subject, Template, Term, TermKind,
+    TextLanguage, Topology, TrackOwner, Unexcluded, UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant, ViaGroup,
+    ViaMemberIn, ViaObject, Vocabulary,
 };
 use crate::lexer::{Tok, Token, is_plain_identifier, lex, lex_from};
 use demesne_gocompat::quote;
@@ -129,6 +131,8 @@ pub(crate) enum Kind {
     Exclusion,
     Changelog,
     Extension,
+    Proof,
+    Outline,
 }
 
 impl Kind {
@@ -153,6 +157,8 @@ impl Kind {
             "exclusion" => Kind::Exclusion,
             "changelog" => Kind::Changelog,
             "extension" => Kind::Extension,
+            "prove" => Kind::Proof,
+            "outline" => Kind::Outline,
             _ => return None,
         })
     }
@@ -178,11 +184,13 @@ impl Kind {
             Kind::Exclusion => "exclusion",
             Kind::Changelog => "changelog",
             Kind::Extension => "extension",
+            Kind::Proof => "prove",
+            Kind::Outline => "outline",
         }
     }
 
     pub(crate) fn single(self) -> bool {
-        matches!(self, Kind::Topology | Kind::Claims | Kind::Definers | Kind::Tables | Kind::Identifiers | Kind::Changelog)
+        matches!(self, Kind::Topology | Kind::Claims | Kind::Definers | Kind::Tables | Kind::Identifiers | Kind::Changelog | Kind::Outline)
     }
 
     fn declared(self, s: &Spec) -> usize {
@@ -200,7 +208,8 @@ impl Kind {
             Kind::Closure => s.closures.len(),
             Kind::Exclusion => s.exclusions.len(),
             Kind::Extension => s.extensions.len(),
-            Kind::Topology | Kind::Claims | Kind::Definers | Kind::Tables | Kind::Identifiers | Kind::Changelog => 0,
+            Kind::Proof => s.proofs.len(),
+            Kind::Topology | Kind::Claims | Kind::Definers | Kind::Tables | Kind::Identifiers | Kind::Changelog | Kind::Outline => 0,
         }
     }
 }
@@ -349,6 +358,14 @@ impl Parser {
             "external" => self.parse_external(s)?,
             "closure" => s.closures.push(self.parse_closure()?),
             "exclusion" => s.exclusions.push(self.parse_exclusion()?),
+            "prove" => s.proofs.push(self.parse_proof()?),
+            "outline" => {
+                let line = self.parse_outline()?;
+                if s.outline.is_some() {
+                    return Err(self.err("duplicate outline declaration"));
+                }
+                s.outline = Some(line);
+            }
             "extension" => {
                 self.advance();
                 let name = self.ident()?;
@@ -363,11 +380,16 @@ impl Parser {
             }
             "changelog" => {
                 self.advance();
-                self.expect_kw("checked")?;
+                let declared = if self.accept_kw("announced") {
+                    Changelog::Announced
+                } else {
+                    self.expect_kw("checked")?;
+                    Changelog::Checked
+                };
                 if s.changelog.is_some() {
                     return Err(self.err("duplicate changelog declaration"));
                 }
-                s.changelog = Some(Changelog::Checked);
+                s.changelog = Some(declared);
             }
             other => return Err(self.err(format!("unknown declaration {}", quote(other)))),
         }
@@ -437,6 +459,37 @@ impl Parser {
                 return Ok(c);
             }
         }
+    }
+
+    fn parse_proof(&mut self) -> PResult<ClaimProof> {
+        let pos = self.pos();
+        self.advance();
+        self.expect_kw("claim")?;
+        let claim = self.ident()?;
+        self.expect(Tok::Eq)?;
+        let value = self.string()?;
+        self.expect_kw("by")?;
+        let object = self.ident()?;
+        self.expect(Tok::Arrow)?;
+        let verb = self.ident()?;
+        self.expect_kw("at")?;
+        self.expect_kw("claim")?;
+        let at = self.ident()?;
+        Ok(ClaimProof { claim, value, object, verb, at, pos })
+    }
+
+    fn parse_outline(&mut self) -> PResult<Outline> {
+        let pos = self.pos();
+        self.advance();
+        self.expect_kw("claim")?;
+        let claim = self.ident()?;
+        self.expect_kw("except")?;
+        let mut except = vec![self.string()?];
+        while self.peek() == Tok::Comma {
+            self.advance();
+            except.push(self.string()?);
+        }
+        Ok(Outline { claim, except, pos })
     }
 
     fn parse_exclusion(&mut self) -> PResult<Exclusion> {
@@ -1227,11 +1280,17 @@ impl Parser {
         };
         self.expect_kw("on")?;
         let col = self.ident()?;
-        let mut v = ViaObject { object, verb, col, op: None, pinned: false, admits };
+        let mut v = ViaObject { object, verb, col, op: None, pinned: false, asked_at: None, admits };
         if self.accept_kw("for") {
             v.op = Some(self.ident()?);
         }
         v.pinned = self.accept_kw("pinned");
+        if self.accept_kw("asked") {
+            for word in ["once", "at", "claim"] {
+                self.expect_kw(word)?;
+            }
+            v.asked_at = Some(self.ident()?);
+        }
         Ok(Repr::Object(v))
     }
 
@@ -1619,13 +1678,9 @@ impl Parser {
                 self.expect(Tok::RParen)?;
                 Builtin::Claim { key, val }
             }
-            "clock" => {
-                self.expect(Tok::LParen)?;
-                let col = self.ident()?;
-                self.expect_kw("reached")?;
-                self.expect(Tok::RParen)?;
-                Builtin::Clock(col)
-            }
+            "clock" => self.parse_term_clock()?,
+            "kept" => self.parse_term_kept()?,
+            "listed" => self.parse_term_listed()?,
             "slot" => self.parse_term_slot()?,
             "holds_at" => self.parse_term_holds_at()?,
             "element" => {
@@ -1747,6 +1802,30 @@ impl Parser {
         Ok(Builtin::Holds(perm))
     }
 
+    fn parse_term_clock(&mut self) -> PResult<Builtin> {
+        self.expect(Tok::LParen)?;
+        let col = self.ident()?;
+        self.expect_kw("reached")?;
+        self.expect(Tok::RParen)?;
+        Ok(Builtin::Clock(col))
+    }
+
+    fn parse_term_kept(&mut self) -> PResult<Builtin> {
+        self.expect(Tok::LParen)?;
+        let cols = self.ident_list()?;
+        self.expect(Tok::RParen)?;
+        Ok(Builtin::Kept(cols))
+    }
+
+    fn parse_term_listed(&mut self) -> PResult<Builtin> {
+        self.expect(Tok::LParen)?;
+        let projection = self.ident()?;
+        self.expect(Tok::Comma)?;
+        let col = self.ident()?;
+        self.expect(Tok::RParen)?;
+        Ok(Builtin::Listed { projection, col })
+    }
+
     fn parse_term_row(&mut self) -> PResult<Builtin> {
         self.expect(Tok::LParen)?;
         let col = self.ident()?;
@@ -1755,6 +1834,12 @@ impl Parser {
             let claim = self.ident()?;
             self.expect(Tok::RParen)?;
             return Ok(Builtin::RowHolds { col, claim });
+        }
+        if self.accept_kw("contains") {
+            self.expect_kw("claim")?;
+            let claim = self.ident()?;
+            self.expect(Tok::RParen)?;
+            return Ok(Builtin::RowContains { col, claim });
         }
         self.expect(Tok::Comma)?;
         if self.accept_kw("null") {
@@ -2182,7 +2267,31 @@ impl Parser {
     }
 
     fn parse_matching(&mut self) -> PResult<Matching> {
+        if self.peek() != Tok::LParen {
+            return self.parse_match_test();
+        }
+        self.advance();
+        let mut tests = vec![self.parse_match_test()?];
+        self.expect_kw("or")?;
+        tests.push(self.parse_match_test()?);
+        while self.accept_kw("or") {
+            tests.push(self.parse_match_test()?);
+        }
+        self.expect(Tok::RParen)?;
+        Ok(Matching::Any(tests))
+    }
+
+    fn parse_match_test(&mut self) -> PResult<Matching> {
         let first = self.ident()?;
+        if self.accept_kw("starts") {
+            let value = self.ident()?;
+            self.expect_kw("in")?;
+            let language = if self.peek() == Tok::Str { TextLanguage::Named(self.string()?) } else { TextLanguage::Given(self.ident()?) };
+            return Ok(Matching::Starts { col: first, value, language });
+        }
+        if self.accept_kw("near") {
+            return Ok(Matching::Near { col: first, value: self.ident()? });
+        }
         if self.accept_kw("holds") {
             return Ok(Matching::Holds { col: first, value: self.ident()? });
         }
@@ -2192,8 +2301,18 @@ impl Parser {
             self.expect(Tok::RParen)?;
             return Ok(Matching::External { func: first, args });
         }
-        self.expect(Tok::Eq)?;
-        Ok(Matching::Equals { col: first, value: self.ident()? })
+        let by = match self.peek() {
+            Tok::Ge => Comparison::AtLeast,
+            Tok::Gt => Comparison::MoreThan,
+            Tok::Le => Comparison::AtMost,
+            Tok::Lt => Comparison::LessThan,
+            _ => {
+                self.expect(Tok::Eq)?;
+                return Ok(Matching::Equals { col: first, value: self.ident()? });
+            }
+        };
+        self.advance();
+        Ok(Matching::Compares { col: first, by, value: self.ident()? })
     }
 
     fn parse_point_check(&mut self, o: &mut Object) -> PResult<()> {

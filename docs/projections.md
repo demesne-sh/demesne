@@ -58,12 +58,53 @@ test joined with `and`:
 | Test | Compiles to |
 |---|---|
 | `<column> = <value>` | `column = p_value` |
+| `<column> >= <value>`, and `>`, `<=`, `<` | `column >= p_value`, which a B-tree index serves |
 | `<column> holds <value>` | `column @> ARRAY[p_value]`, which a GIN index serves |
 | `<predicate>(<column or value>, …)` | a declared `external predicate` |
+| `<column> starts <value> in <language>` | `column @@ to_tsquery(…)`, which a GIN index on the `tsvector` serves |
+| `<column> near <value>` | `column %> p_value`, which a trigram index serves |
+| `(<test> or <test> …)` | `(… OR …)` |
 
 A value only narrows. The rule after `=` still decides which rows the caller
 may have, and it never reads a value, so a caller can't widen what they see by
 what they pass. Every value taken must be read, and a NULL value matches nothing.
+
+Two bounds make a range, and over a partitioned table they leave out the
+partitions beyond it, which a filter on the function's answer can't:
+
+```demesne context=estate-spaces
+object visit {
+  table visits
+  scoped estate
+  permission view = @scoped @rls maps select
+  projection visits_between(seen_at timestamptz) given (lower timestamptz, upper timestamptz) where seen_at >= lower and seen_at < upper = @kind("member")
+}
+```
+
+`starts` finds the rows whose words begin with the value's. The language is a text
+search configuration: a value the projection takes, or a name in quotes. The value
+is quoted inside the query, so a sign of the query language in it is only a
+character. Several words match in their order, each by its beginning, and an empty
+value matches nothing. A value that names no text search configuration is an error
+from the database.
+
+`near` finds words close to the value, misspelt ones too. It reads the session's
+`pg_trgm.word_similarity_threshold`, and needs `extension pg_trgm` declared, with
+`schema "<name>"` where it isn't in `public`.
+
+```demesne context=estate-spaces
+extension pg_trgm
+
+object doc {
+  table docs
+  scoped estate
+  permission view = @scoped and @row(status, "open") @rls maps select
+  projection docs_found(id text) given (word text, lang text) where (words starts word in lang or title near word) = @kind("member")
+}
+```
+
+An `or` stands in brackets, between single tests. A NULL value fails its own test
+and leaves the others of an `or` to decide.
 
 An external predicate is your own SQL. Write it `LANGUAGE sql`, without
 `SECURITY DEFINER` or a `SET` clause, and Postgres puts its body in the query, so
@@ -78,6 +119,49 @@ the value, never a column, so give a value a name no column has.
 claim among its elements. It compiles to `column @> ARRAY[<claim>]`, and a
 request without the claim passes no row. Beside an `or` the index may not be
 used, so give such a rule a projection of its own where the table is large.
+
+## A text that contains the caller's claim
+
+`@row(<column> contains claim <key>)` is true of a row whose text or jsonb column has
+the claim's value anywhere in its text. It answers whether anything still names an id,
+without showing the row that does. It compiles to `strpos(column::text, <claim>) > 0`.
+A request without the claim, or with an empty one, passes no row. No index serves it,
+so every row that the rest of the rule admits is searched.
+
+## Asking whether another projection lists a row
+
+`@listed(<projection>, <column>)` is true of a row whose column holds the key of a
+row the projection answers. A row that belongs to another can be shown where the other
+is listed, without writing the other's rule again:
+
+```demesne context=estate-spaces
+object person {
+  table people
+  scoped estate
+  permission view = @scoped and @row(hidden, "no") @rls maps select
+  projection people_here(id text) = @kind("member") and @row(hidden, "no")
+}
+object address {
+  table addresses
+  scoped estate
+  permission view = @scoped @rls maps select
+  projection addresses_here(id text) = @kind("member") and @listed(people_here, person_id)
+}
+```
+
+It compiles to `person_id IN (SELECT id FROM auth.people_here())`, so the list is worked
+out once a statement and each row is looked up in it. That suits a read of many rows.
+A read of one row works out the whole list for it, so borrow the rule with
+`via object` there. Inside a function that `outline claim` makes, the list is worked out
+for each row.
+
+The projection must return its object's key and take no values, and its rule, or a rule
+it borrows, may not ask a listing. `@listed` is refused under a `not`, since a row may be
+missing from a list for more than one reason, and so is a relation that borrows from an
+object whose rules ask a listing, there or in the brackets of a `none`.
+
+A generated function that asks a listing runs as its owner, so it answers also for a role
+that may not run the listed projection itself.
 
 ## A table with an exclusion
 

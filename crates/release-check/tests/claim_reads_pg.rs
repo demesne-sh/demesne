@@ -583,6 +583,32 @@ fn terms_now_bind_a_reach(name: &str) -> bool {
     SPECS_WHERE_TERMS_NOW_BIND_A_GRANTS_REACH.contains(&name)
 }
 
+const SPECS_WHOSE_RULES_NOW_ASK_THEIR_CLAIMS_FIRST: [&str; 14] = [
+    "examples/reach.demesne",
+    "testdata/corpus/fixtures/2321d1d55ef94899.demesne",
+    "testdata/corpus/fixtures/2f4a4b27992963ac.demesne",
+    "testdata/corpus/fixtures/4c2822e405e27ca9.demesne",
+    "testdata/corpus/fixtures/4defb568343b553a.demesne",
+    "testdata/corpus/fixtures/4faddf656faa574d.demesne",
+    "testdata/corpus/fixtures/5694a9bf26f36803.demesne",
+    "testdata/corpus/fixtures/5966e3f5904f0e54.demesne",
+    "testdata/corpus/fixtures/9d92b124904847fd.demesne",
+    "testdata/corpus/fixtures/a1c736b0c0b31197.demesne",
+    "testdata/corpus/fixtures/aa53d054bb70c79f.demesne",
+    "testdata/corpus/fixtures/d3f046a02d4fbf38.demesne",
+    "testdata/corpus/fixtures/ecb283fd9aa3e340.demesne",
+    "testdata/corpus/fixtures/f75e81fcf7db0237.demesne",
+];
+
+type Pinned = [(&'static str, usize)];
+
+const SPECS_THAT_ASK_A_COLUMN_AT_A_CLAIM_OF_ANOTHER_NAME: [(&str, &Pinned, &Pinned); 2] = [
+    ("examples/agnostic.demesne", &[("space_pk", 2), ("tenant_ref", 6)], &[("spc", 2), ("tnt", 6)]),
+    ("examples/example.demesne", &[("id", 2)], &[("workspace_id", 2)]),
+];
+
+const WORDS_OF_A_CLAIM_ASKED_FIRST: [&str; 6] = ["'staff'", "=", "AND", "IS", "TRUE", "kind"];
+
 fn admits_no_row_more(before: &[Outcome], now: &[Outcome]) -> bool {
     before.len() == now.len()
         && before.iter().zip(now).all(|(b, n)| match (b, n) {
@@ -1033,6 +1059,111 @@ fn keeping_no_plan(now: &str) -> String {
     now.replace("\nSET plan_cache_mode = force_generic_plan\nAS $$", "\nAS $$")
 }
 
+fn with_yes_or_no_in_sql_as_v1_1_0(now: &str, before: &str) -> String {
+    const OPENS: &str = "AS $$\n#variable_conflict use_column\nBEGIN\n  RETURN ";
+    const ENDS: &str = ";\nEND\n$$";
+    let functions = |sql: &str| -> Vec<(String, String)> {
+        let objects = demesne_emit_sql::objects(sql).expect("the SQL splits into its objects");
+        objects
+            .into_iter()
+            .filter_map(|(object, stmt)| match object {
+                demesne_emit_sql::Object::Function(sig) => Some((sig.split('(').next().unwrap_or_default().to_string(), stmt)),
+                _ => None,
+            })
+            .collect()
+    };
+    let in_sql: BTreeSet<String> = functions(before).into_iter().filter(|(_, stmt)| stmt.contains("\nLANGUAGE sql\n")).map(|(name, _)| name).collect();
+    let mut out = now.to_string();
+    for (_, stmt) in functions(now).into_iter().filter(|(name, stmt)| in_sql.contains(name) && stmt.contains("\nRETURNS boolean\nLANGUAGE plpgsql\n")) {
+        let Some((head, answer)) = stmt.split_once(OPENS).and_then(|(head, rest)| Some((head, rest.strip_suffix(ENDS)?))) else { continue };
+        if answer.contains(";\n") {
+            continue;
+        }
+        let as_sql = format!("{}AS $$\n  SELECT {answer};\n$$", head.replacen("\nLANGUAGE plpgsql\n", "\nLANGUAGE sql\n", 1));
+        out = out.replacen(&stmt, &as_sql, 1);
+    }
+    out
+}
+
+type Words = BTreeMap<String, usize>;
+
+#[derive(Debug)]
+struct Statement {
+    words: Words,
+    claims_read: Words,
+    compared_with_itself: usize,
+}
+
+fn statements(sql: &str) -> Vec<Statement> {
+    const CLAIM: char = '@';
+    const READS: [&str; 3] =
+        ["(current_setting('request.jwt.claims', true)::json ->> '", "(NULLIF(current_setting('request.jwt.claims', true), '')::jsonb ->> '", "(CLAIM ->> '"];
+    let mut read = sql.to_string();
+    for opens in READS {
+        while let Some(at) = read.find(opens) {
+            let key = at + opens.len();
+            let end = key + read[key..].find("')").expect("a claim's name is closed");
+            let named = format!("{CLAIM}{}", &read[key..end]);
+            read.replace_range(at..end + "')".len(), &named);
+        }
+    }
+    let statement = |stmt: &str| {
+        let bare = stmt.replace(['(', ')', ','], " ");
+        let words: Vec<&str> = bare.split_whitespace().collect();
+        let (mut counted, mut claims_read) = (Words::new(), Words::new());
+        for word in &words {
+            *counted.entry(word.trim_start_matches(CLAIM).to_string()).or_default() += 1;
+            if let Some(claim) = word.strip_prefix(CLAIM) {
+                *claims_read.entry(claim.to_string()).or_default() += 1;
+            }
+        }
+        Statement { words: counted, claims_read, compared_with_itself: words.windows(3).filter(|w| w[1] == "=" && w[0] == w[2]).count() }
+    };
+    read.split(";\n").map(statement).collect()
+}
+
+fn words_gone_and_new(name: &str, before: &str, now: &str) -> (Words, Words) {
+    let (before, now) = (statements(before), statements(now));
+    assert_eq!(before.len(), now.len(), "{name}: a statement is gone or new");
+    let (mut gone, mut new) = (Words::new(), Words::new());
+    for (was, is) in before.iter().zip(&now) {
+        let read_as_often = was.claims_read.iter().all(|(claim, times)| is.claims_read.get(claim) >= Some(times));
+        assert!(read_as_often, "{name}: a statement reads a claim less often: {was:#?}, now {is:#?}");
+        assert!(is.compared_with_itself <= was.compared_with_itself, "{name}: a statement compares a value with itself: {was:#?}, now {is:#?}");
+        for word in was.words.keys().chain(is.words.keys()).collect::<BTreeSet<_>>() {
+            let (had, has) = (was.words.get(word).copied().unwrap_or_default(), is.words.get(word).copied().unwrap_or_default());
+            if had > has {
+                *gone.entry(word.clone()).or_default() += had - has;
+            } else if has > had {
+                *new.entry(word.clone()).or_default() += has - had;
+            }
+        }
+    }
+    (gone, new)
+}
+
+fn words_changed(name: &str, before: &str, now: &str) -> Option<(Words, Words)> {
+    if now == before {
+        return None;
+    }
+    let (gone, new) = words_gone_and_new(name, before, now);
+    (!gone.is_empty() || !new.is_empty()).then_some((gone, new))
+}
+
+#[test]
+fn the_words_of_a_statement_tell_a_claim_from_a_column_of_its_name() {
+    let claim = |key: &str| format!("(NULLIF(current_setting('request.jwt.claims', true), '')::jsonb ->> '{key}')");
+    let before = format!("USING ((org_id = {}) AND kept);\nUSING (open)", claim("org_id"));
+    let compare = |now: String| std::panic::catch_unwind(|| words_gone_and_new("planted", &before, &now));
+    let words = |of: &[&str]| of.iter().map(|word| ((*word).to_string(), 1)).collect::<Words>();
+    assert_eq!(compare(format!("USING (kept AND org_id = {});\nUSING (open)", claim("org_id"))).expect("the same words"), (Words::new(), Words::new()));
+    assert!(compare("USING ((org_id = org_id) AND kept);\nUSING (open)".into()).is_err(), "a claim's test that always holds");
+    assert!(compare("USING ((org_id = pages.org_id) AND kept);\nUSING (open)".into()).is_err(), "a claim's test on another column");
+    assert!(compare(format!("USING ((org_id = {}) AND kept)", claim("org_id"))).is_err(), "a statement gone");
+    let moved = compare(format!("USING (org_id = {});\nUSING (open AND kept)", claim("org_id"))).expect("the claims are read as often");
+    assert_eq!(moved, (words(&["AND", "kept"]), words(&["AND", "kept"])), "a condition moved to another statement");
+}
+
 fn with_compositions_as_v1_1_0(now: &str, before: &str) -> (String, String) {
     let name = |sig: &str| sig.split('(').next().unwrap_or_default().to_string();
     let objects = |sql: &str| demesne_emit_sql::objects(sql).expect("the SQL splits into its objects");
@@ -1387,11 +1518,12 @@ fn answering_any_caller(sql: &str, before: &str) -> String {
 #[test]
 fn the_sql_differs_from_v1_1_0_only_in_the_ways_this_release_states() {
     let (mut compared, mut refused, mut reads, mut bound) = (0, 0, 0, 0);
+    let mut changed: BTreeMap<String, (Words, Words)> = BTreeMap::new();
     for (name, src) in specs() {
         match (ddl_now(&src), ddl_before(&src)) {
             (Some((s, now)), Some(before)) => {
                 let now = without_the_listings_shown_to_a_caller(&now, &s);
-                let (now, before) = with_compositions_as_v1_1_0(&keeping_no_plan(&now), &before);
+                let (now, before) = with_compositions_as_v1_1_0(&with_yes_or_no_in_sql_as_v1_1_0(&keeping_no_plan(&now), &before), &before);
                 let before = with_triggers_searching_the_tables_schema(&before, s.table_schema());
                 let dropped: BTreeSet<String> =
                     demesne_emit_sql::Sql::new(&s).unused_definers().unwrap_or_else(|e| panic!("{name}: {e}")).into_iter().collect();
@@ -1405,11 +1537,8 @@ fn the_sql_differs_from_v1_1_0_only_in_the_ways_this_release_states() {
                 if terms_now_bind_a_reach(&name) {
                     assert_ne!(now_read, before_read, "{name}: no term binds a grant's reach here any more");
                     bound += 1;
-                } else {
-                    assert_eq!(
-                        now_read, before_read,
-                        "{name}: the SQL changed beyond its claim reads, the callers its sets answer, pg_temp last, the triggers' tables schema, the functions since pruned, the listings shown to a caller, the parameters declared and named as ids retyped to the spec's ids, the store copy's renamed parameter, the claims a definer reads from its call, the compositions that judge each ancestor once a statement, and the generic plans a PL/pgSQL function keeps"
-                    );
+                } else if let Some(words) = words_changed(&name, &before_read, &now_read) {
+                    changed.insert(name, words);
                 }
                 compared += 1;
                 reads += now.matches("(SELECT current_setting(").count() + now.matches("(SELECT NULLIF(current_setting(").count();
@@ -1417,6 +1546,19 @@ fn the_sql_differs_from_v1_1_0_only_in_the_ways_this_release_states() {
             (None, None) => refused += 1,
             (now, before) => panic!("{name}: emitted now {}, by v1.1.0 {}", now.is_some(), before.is_some()),
         }
+    }
+    for (name, gone, new) in SPECS_THAT_ASK_A_COLUMN_AT_A_CLAIM_OF_ANOTHER_NAME {
+        let pinned = |words: &Pinned| words.iter().map(|(word, times)| ((*word).to_string(), *times)).collect::<Words>();
+        assert_eq!(changed.remove(name), Some((pinned(gone), pinned(new))), "{name}: the columns asked at a claim of another name");
+    }
+    assert_eq!(
+        changed.keys().map(String::as_str).collect::<Vec<_>>(),
+        SPECS_WHOSE_RULES_NOW_ASK_THEIR_CLAIMS_FIRST,
+        "the SQL changed beyond its claim reads, the callers its sets answer, pg_temp last, the triggers' tables schema, the functions since pruned, the listings shown to a caller, the parameters declared and named as ids retyped to the spec's ids, the store copy's renamed parameter, the claims a definer reads from its call, the compositions that judge each ancestor once a statement, the generic plans a PL/pgSQL function keeps, the yes and no of a function in PL/pgSQL, the order and brackets of conditions, a column asked at the claim it is held to, and the specs listed as asking a rule's claims first or a column at a claim of another name:\n{changed:#?}"
+    );
+    for (name, (gone, new)) in &changed {
+        assert!(gone.is_empty(), "{name}: a condition is gone: {gone:?}");
+        assert!(new.keys().all(|word| WORDS_OF_A_CLAIM_ASKED_FIRST.contains(&word.as_str())), "{name}: more than a claim's test is new: {new:?}");
     }
     assert_eq!((compared, refused), (158, 187), "the specs both releases emit, and those both refuse");
     assert_eq!(bound, SPECS_WHERE_TERMS_NOW_BIND_A_GRANTS_REACH.len(), "every spec listed as changed is in the corpus");

@@ -193,7 +193,7 @@ pub(crate) fn command(args: &[String]) -> R {
     for stream in listener.incoming() {
         let mut stream = stream.map_err(|e| e.to_string())?;
         let response = match http::read(&mut stream, &host) {
-            Err(error) => http::send(&mut stream, "400 Bad Request", "application/json", json::marshal(&object([("error", Value::str(error))])).as_bytes()),
+            Err(error) => http::refuse(&mut stream, json::marshal(&object([("error", Value::str(error))])).as_bytes()),
             Ok(request) if request.path.starts_with("/api/") => {
                 let (status, value) = match workspace.api(&request) {
                     Ok(value) => ("200 OK", value),

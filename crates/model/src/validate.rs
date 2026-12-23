@@ -11,15 +11,16 @@ use crate::topology;
 use crate::vocab::to_runtime;
 use demesne_gocompat::{fmt_slice, quote};
 use demesne_syntax::{
-    Admit, ArgSrc, DeclaredSource, ExcludedBy, Exclusion, Finding, Grant, GrantUse, Level, Marker, MarkerClosure, Matching, Object, Perm, PermNode,
-    PermissionExport, PointCheck, ProbeAnswer, Projection, Quantifier, Relation, Repr, Require, Spec, Subject, Term, TrackOwner, ViaClosure, ViaComposition,
-    ViaGrant, ViaMemberIn, ViaObject, Vocabulary,
+    Admit, ArgSrc, Changelog, DeclaredSource, ExcludedBy, Exclusion, Finding, Grant, GrantUse, Level, Marker, MarkerClosure, Matching, Object, Perm, PermNode,
+    PermissionExport, PointCheck, ProbeAnswer, Projection, Quantifier, Relation, Repr, Require, Spec, Subject, Term, TextLanguage, TrackOwner, ViaClosure,
+    ViaComposition, ViaGrant, ViaMemberIn, ViaObject, Vocabulary,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const KNOWN_LAYERS: [&str; 4] = ["rls", "pdp", "kernel", "check"];
-const KNOWN_BUILTINS: [&str; 25] = [
+const KNOWN_BUILTINS: [&str; 28] = [
     "row_holds",
+    "row_contains",
     "unexcluded",
     "excluded",
     "nearest",
@@ -37,6 +38,8 @@ const KNOWN_BUILTINS: [&str; 25] = [
     "holds_every",
     "claim",
     "row",
+    "kept",
+    "listed",
     "some",
     "element",
     "element_held",
@@ -91,10 +94,13 @@ pub fn validate_structure(s: &Spec) -> Structure {
     errs.extend(validate_probes(s));
     errs.extend(validate_nearests(s));
     errs.extend(validate_projections(s));
+    errs.extend(crate::listed::validate_listed(s));
     errs.extend(validate_point_checks(s));
     errs.extend(validate_markers(s));
     errs.extend(validate_marker_lends(s));
     errs.extend(validate_exclusions(s));
+    errs.extend(validate_proofs(s));
+    errs.extend(validate_outline(s));
     errs.extend(validate_reads_of_excluded_tables(s));
     errs.extend(validate_beneath(s));
     errs.extend(validate_chains(s));
@@ -416,7 +422,7 @@ fn check_emit_sites(s: &Spec, vocabs: &HashSet<String>) -> Vec<Finding> {
 }
 
 fn validate_predicate_only_referenced(s: &Spec) -> Vec<Finding> {
-    let mut referenced = HashSet::new();
+    let mut referenced: HashSet<String> = s.proofs.iter().map(|p| format!("{}.{}", p.object, p.verb)).collect();
     for obj in &s.objects {
         for r in &obj.relations {
             if let Repr::Object(vo) = &r.repr {
@@ -610,6 +616,7 @@ fn check_object_relations<'a>(s: &Spec, o: &'a Object) -> (Rels<'a>, Vec<Finding
             Repr::Object(vo) => {
                 errs.extend(validate_borrow_operation(s, r, vo));
                 errs.extend(validate_admission_borrow(s, r, vo));
+                errs.extend(validate_asked_once(o, r, vo));
             }
             Repr::Role => errs.extend(check_via_role(s, o, r)),
             _ => {}
@@ -626,11 +633,18 @@ fn check_object_relations<'a>(s: &Spec, o: &'a Object) -> (Rels<'a>, Vec<Finding
         {
             errs.push(Finding::at(r.pos.line, format!("object {} relation {} is `via grant ... async` without `tracked` — the async affordance index is maintained off the changelog, which requires `tracked`", quote(&o.name), quote(&r.name))));
         }
+        if let Repr::Grant(g) = &r.repr
+            && g.is_async
+            && s.changelog == Some(Changelog::Announced)
+        {
+            errs.push(Finding::at(r.pos.line, format!("object {} relation {} is `via grant ... async`, whose index is kept from the changelog's rows, and `changelog announced` keeps none: drop one of the two", quote(&o.name), quote(&r.name))));
+        }
         if let Repr::Grant(g) = &r.repr {
             errs.extend(check_grant_admits(o, r, g));
             errs.extend(check_grant_principals(o, r, g));
         }
         errs.extend(check_transient_relation(s, o, r));
+        errs.extend(check_one_claim(s, o, r));
     }
     (rels, errs)
 }
@@ -827,6 +841,26 @@ fn check_closures(s: &Spec) -> Vec<Finding> {
         }
     }
     errs
+}
+
+fn check_one_claim(s: &Spec, o: &Object, r: &Relation) -> Option<Finding> {
+    let compares_one = matches!(&r.repr, Repr::Column(_)) || matches!(&r.repr, Repr::Edge(e) if e.key.is_some());
+    let claim = |t: &String| s.subject_by_name(t).map(Subject::identifies);
+    let first = r.types.first()?;
+    let other = r.types.iter().find(|t| claim(t) != claim(first)).filter(|_| compares_one)?;
+    Some(Finding::at(
+        r.pos.line,
+        format!(
+            "object {} relation {} names {} beside {}, which another claim identifies: the row is compared with {}'s claim alone, so no {} is ever admitted by it. Give {} a relation of its own",
+            quote(&o.name),
+            quote(&r.name),
+            quote(other),
+            quote(first),
+            quote(first),
+            quote(other),
+            quote(other)
+        ),
+    ))
 }
 
 fn check_transient_relation(s: &Spec, o: &Object, r: &Relation) -> Vec<Finding> {
@@ -1494,6 +1528,10 @@ fn require_only(t: &Term) -> Option<String> {
             "uses {} — it says why an alternative asks no exclusion, so it may appear only in a `require` clause or a projection's rule",
             t.display()
         )),
+        "kept" => Some(format!(
+            "uses {} — only the row an update writes can be held to the stored one, so it may appear only in a `require written update`",
+            t.display()
+        )),
         "nearest" => Some(format!("uses {} — a comparison with a nearest value names nobody, so it may appear only in a `require` clause", t.display())),
         _ => None,
     }
@@ -1552,9 +1590,9 @@ fn check_builtin_term(s: &Spec, o: &Object, pm: &Perm, t: &Term, rels: &Rels, ha
             }
         }
         "claim" => errs.extend(claim_term_faults(t, has_rls).iter().map(|e| at(e))),
-        "row_holds" => {
+        "row_holds" | "row_contains" | "listed" => {
             if !has_rls {
-                errs.push(at(&format!("uses {} but is not @rls — it reads an array column of the row", t.display())));
+                errs.push(at(&format!("uses {} but is not @rls — it reads a column of the row", t.display())));
             }
         }
         "self" => {
@@ -1725,8 +1763,112 @@ pub fn unshown_written_requires(s: &Spec) -> Vec<Finding> {
         .collect()
 }
 
+fn asked_empty<'a>(n: &'a PermNode, out: &mut Vec<&'a Term>) {
+    match n {
+        PermNode::Leaf(t) => match t.some_scope() {
+            Some(scope) => asked_empty(&scope.body, out),
+            None if t.row_null() || t.claim_absent() => out.push(t),
+            None => {}
+        },
+        PermNode::And(kids) | PermNode::Or(kids) => kids.iter().for_each(|k| asked_empty(k, out)),
+        PermNode::Not(_) => {}
+    }
+}
+
+fn pins_every_row(s: &Spec, o: &Object, l: &Level) -> bool {
+    let own_level = o.is_level_entity() && o.level() == l.name;
+    let opened = l.is_virtual || own_level || o.scope_is_wildcard(&l.name) || s.grants.iter().any(|g| g.level == l.name);
+    !opened
+}
+
+fn shut_by(s: &Spec, o: &Object, l: &Level, t: &Term) -> bool {
+    if t.row_null() {
+        return t.row_col() == s.scope_col(o, &l.name);
+    }
+    t.claim_key() == l.claim_key()
+}
+
+fn shut_terms(s: &Spec, o: &Object, levels: &[&Level], rule: &str, tree: &PermNode) -> Vec<Finding> {
+    let mut empty = Vec::new();
+    asked_empty(tree, &mut empty);
+    let shut = empty.into_iter().filter_map(|t| levels.iter().find(|l| shut_by(s, o, l, t)).map(|l| (t, *l)));
+    shut.map(|(t, l)| {
+        let (object, term, scoped) = (quote(&o.name), t.display(), o.scoped.join(" > "));
+        let (level, column, claim) = (&l.name, s.scope_col(o, &l.name), l.claim_key());
+        let what = format!(
+            "object {object} {rule}: {term} never holds: `scoped {scoped}` compares {column} with the claim {claim} before every rule of the object, so a row or a request without a {level} is refused first. Leave {level} out of `scoped` and ask @within({level}) where a rule needs it, make the level `wildcard` or `exact`, or take the term out"
+        );
+        Finding::at(t.pos.line, what)
+    })
+    .collect()
+}
+
+/// Returns a warning for each `@row(<column>, null)` and `@claim("<key>", null)` that the object's own scope keeps from ever holding.
+///
+/// A level of `scoped` that is neither `wildcard` nor `exact`, and that no grant widens, compares its column with the
+/// caller's claim before every rule of the object, an `@rls predicate` another object borrows included. Neither a row
+/// without the column nor a caller without the claim gets past it.
+///
+/// A `require` is not read: it is asked of an `admit` arm that drops the level with `at` too, where such a term can hold.
+/// A level that is `wildcard` for some operations alone is taken as open for all of them.
+#[must_use]
+pub fn never_open(s: &Spec) -> Vec<Finding> {
+    s.objects.iter().flat_map(|o| never_open_on(s, o)).collect()
+}
+
+fn never_open_on(s: &Spec, o: &Object) -> Vec<Finding> {
+    let levels: Vec<&Level> = o.scoped.iter().filter_map(|name| s.level_by_name(name)).filter(|l| pins_every_row(s, o, l)).collect();
+    let mut out = Vec::new();
+    for pm in o.perms.iter().filter(|pm| pm.has_layer("rls")) {
+        out.extend(shut_terms(s, o, &levels, &format!("permission {}", pm.verb), &pm.tree));
+    }
+    for a in &o.admits {
+        let dropped = a.at.as_deref().map_or(&[][..], |at| o.scope_from(at));
+        let kept: Vec<&Level> = levels.iter().copied().filter(|l| !dropped.contains(&l.name)).collect();
+        out.extend(shut_terms(s, o, &kept, &format!("admit {}", a.ops.join(", ")), &a.tree));
+    }
+    for p in &o.projections {
+        out.extend(shut_terms(s, o, &levels, &format!("projection {}", p.name), &p.tree));
+    }
+    out
+}
+
 fn names_nobody(n: &PermNode) -> bool {
-    n.leaves_deep().into_iter().all(|t| matches!(t.builtin(), "kind" | "claim") || is_row_leaf(&PermNode::Leaf(t.clone())))
+    n.leaves_deep().into_iter().all(|t| matches!(t.builtin(), "kind" | "claim" | "kept") || is_row_leaf(&PermNode::Leaf(t.clone())))
+}
+
+fn check_kept(o: &Object, rq: &Require) -> Vec<String> {
+    let mut errs = Vec::new();
+    let (outside, all) = (rq.tree.leaves(), rq.tree.leaves_deep());
+    let negated = kept_under_a_not(&rq.tree, false);
+    for t in all.iter().filter(|t| t.builtin() == "kept") {
+        let mut refuse = |why: &str| errs.push(format!("uses {}, {why}", t.display()));
+        if !rq.written {
+            refuse("which holds the written row to the stored one: write it in a `require written update`, the one clause asked of the written row alone");
+        }
+        if !outside.contains(t) {
+            refuse("inside the brackets of a `some`, an `every` or a `none`, which are about an element or a declared row: write it outside them");
+        }
+        let cols = t.kept_cols();
+        if (1..cols.len()).any(|i| cols[..i].contains(&cols[i])) {
+            refuse("which names a column twice");
+        }
+        if cols.iter().any(|c| c == o.pk()) {
+            refuse("which names the object's key: the stored row is found by its key, so a changed key is refused already");
+        }
+    }
+    errs.extend(negated.map(|t| {
+        format!("uses {} under a `not`, which would demand that a column changes: name the callers who may change it beside it instead", t.display())
+    }));
+    errs
+}
+
+fn kept_under_a_not(n: &PermNode, negated: bool) -> Option<&Term> {
+    match n {
+        PermNode::Leaf(t) => (negated && t.builtin() == "kept").then_some(t),
+        PermNode::Not(k) => kept_under_a_not(k, true),
+        PermNode::And(kids) | PermNode::Or(kids) => kids.iter().find_map(|k| kept_under_a_not(k, negated)),
+    }
 }
 
 fn check_require_terms(s: &Spec, o: &Object, rq: &Require, rels: &Rels) -> Vec<Finding> {
@@ -1739,6 +1881,7 @@ fn check_require_terms(s: &Spec, o: &Object, rq: &Require, rels: &Rels) -> Vec<F
     }
     errs.extend(check_some_scopes(&rq.tree, rels).into_iter().map(&at));
     errs.extend(excluded_faults(s, o, &rq.tree, false, false).into_iter().map(&at));
+    errs.extend(check_kept(o, rq).into_iter().map(&at));
     if reasons_alone(&rq.tree) {
         errs.push(at("has an `@unexcluded` that stands alone: it says why the alternative it is in asks no exclusion, so write it inside an `and`, beside that alternative's own terms".into()));
     }
@@ -1967,12 +2110,21 @@ fn borrowed_nameless(s: &Spec, vo: &ViaObject, depth: usize, bound: Option<&Boun
     asked.into_iter().find_map(|tree| unbound_branch_held(tree, &[], &|t: &Term, held: &[&str]| names_the_caller(s, &theirs, t, held, depth, bound)))
 }
 
+fn listed_nameless(s: &Spec, name: &str, depth: usize) -> Option<String> {
+    let Some((obj, p)) = crate::listed::projection(s, name) else { return Some(name.to_owned()) };
+    let rels = crate::analysis::rels_of(obj);
+    unbound_branch_held(&p.tree, &[], &|t: &Term, held: &[&str]| names_the_caller(s, &rels, t, held, depth, None))
+}
+
 fn names_the_caller(s: &Spec, rels: &Rels, t: &Term, held: &[&str], depth: usize, bound: Option<&BoundLevel>) -> bool {
     if matches!(t.builtin(), "self" | "holds" | "holds_every") || !t.grant_ref().is_empty() || grant_selector(t.ident(), rels).is_some() {
         return true;
     }
     if !t.walk_verb().is_empty() {
         return false;
+    }
+    if let Some((name, _)) = t.listed() {
+        return depth < MAX_BORROW_DEPTH && listed_nameless(s, name, depth + 1).is_none();
     }
     rels.get(t.ident()).is_some_and(|r| match &r.repr {
         Repr::Closure(c) => (c.claim.is_none() && c.from_column.is_none()) || bound.is_some_and(|b| b.bound_by(s, c, held)),
@@ -2081,7 +2233,7 @@ fn check_externals(s: &Spec) -> Vec<Finding> {
             used.insert(t.external_fn().to_string());
         }
     }
-    for m in s.objects.iter().flat_map(|o| &o.projections).flat_map(|p| &p.matching) {
+    for m in s.objects.iter().flat_map(|o| &o.projections).flat_map(|p| &p.matching).flat_map(Matching::tests) {
         if let Matching::External { func, .. } = m {
             used.insert(func.clone());
         }
@@ -2233,6 +2385,56 @@ fn validate_cross_object_acyclic(s: &Spec) -> Vec<Finding> {
         }
     }
     Vec::new()
+}
+
+fn validate_proofs(s: &Spec) -> Vec<Finding> {
+    let mut errs = Vec::new();
+    let contract = s.claims_contract().unwrap_or_default();
+    for (i, p) in s.proofs.iter().enumerate() {
+        let mut refuse = |why: String| errs.push(Finding::at(p.pos.line, format!("prove {}: {why}", p.display())));
+        if p.value.is_empty() {
+            refuse("it names no value".into());
+        }
+        if s.proofs[..i].iter().any(|earlier| earlier.claim == p.claim && earlier.value == p.value) {
+            refuse("it is proved twice; say in one permission what proves it".into());
+        }
+        if p.claim == "kind" || contract.contains(&p.claim) {
+            refuse(format!(
+                "claim {} says who or where the caller is, which rules read without `@claim`, so a proof of it would not be asked there",
+                quote(&p.claim)
+            ));
+        }
+        if !contract.contains(&p.at) {
+            refuse(format!("claim {} is neither a level's nor a subject's, so it names no row to ask the proof of", quote(&p.at)));
+        }
+        let Some(obj) = s.object_by_name(&p.object) else {
+            refuse(format!("there is no object {}", quote(&p.object)));
+            continue;
+        };
+        match obj.perms.iter().find(|pm| pm.verb == p.verb) {
+            None => refuse(format!("object {} has no permission {}", quote(&p.object), quote(&p.verb))),
+            Some(pm) if !pm.predicate_only || !pm.has_layer("rls") => {
+                refuse(format!("permission {}.{} is not an `@rls predicate`, and a proof is lent, never a command's own rule", p.object, p.verb));
+            }
+            Some(_) => {}
+        }
+    }
+    errs
+}
+
+fn validate_outline(s: &Spec) -> Vec<Finding> {
+    let Some(line) = &s.outline else { return Vec::new() };
+    let refuse = |why: String| Finding::at(line.pos.line, format!("outline claim {}: {why}", line.claim));
+    let mut errs = Vec::new();
+    if line.claim == "kind" || s.claims_contract().unwrap_or_default().contains(&line.claim) {
+        errs.push(refuse("it says who or where the caller is, so every caller carries it and no way in is set apart by it".into()));
+    }
+    for (i, value) in line.except.iter().enumerate() {
+        if value.is_empty() || line.except[..i].contains(value) {
+            errs.push(refuse(format!("{} is {}", quote(value), if value.is_empty() { "no value" } else { "named twice" })));
+        }
+    }
+    errs
 }
 
 fn validate_grant_reach(s: &Spec) -> Vec<Finding> {
@@ -2432,6 +2634,26 @@ fn validate_borrow_operation(s: &Spec, r: &Relation, vo: &ViaObject) -> Vec<Find
     Vec::new()
 }
 
+fn validate_asked_once(o: &Object, r: &Relation, vo: &ViaObject) -> Option<Finding> {
+    let key = vo.asked_at.as_ref()?;
+    if vo.pinned {
+        let why = "`pinned` asks it at a claim already, the one its level is held to, so drop one of the two";
+        return Some(Finding::at(r.pos.line, format!("relation {} is `pinned` and `asked once at claim {key}`: {why}", quote(&r.name))));
+    }
+    let (earlier, other) = o.relations.iter().take_while(|e| e.name != r.name).find_map(|e| match &e.repr {
+        Repr::Object(b) if b.function_name() == vo.function_name() && b.col == vo.col => b.asked_at.as_ref().filter(|k| *k != key).map(|k| (e, k)),
+        _ => None,
+    })?;
+    Some(Finding::at(
+        r.pos.line,
+        format!(
+            "relation {} is `asked once at claim {key}`, and relation {} asks the same borrow on the same column once at claim {other}: a borrow is asked at one claim, so name the same one",
+            quote(&r.name),
+            quote(&earlier.name)
+        ),
+    ))
+}
+
 fn validate_admission_borrow(s: &Spec, r: &Relation, vo: &ViaObject) -> Vec<Finding> {
     let Some(op) = &vo.admits else { return Vec::new() };
     let refuse = |why: String| vec![Finding::at(r.pos.line, format!("relation {} borrows {}: {why}", quote(&r.name), vo.borrowed()))];
@@ -2544,9 +2766,17 @@ fn projection_value_faults(s: &Spec, p: &Projection) -> Vec<String> {
         }
     }
     let mut used: HashSet<&str> = HashSet::new();
-    for m in &p.matching {
+    for m in p.matching.iter().flat_map(Matching::tests) {
+        text_match_faults(s, p, m, &mut faults);
         match m {
-            Matching::Equals { col, value } | Matching::Holds { col, value } => {
+            Matching::Equals { col, value }
+            | Matching::Compares { col, value, .. }
+            | Matching::Holds { col, value }
+            | Matching::Starts { col, value, .. }
+            | Matching::Near { col, value } => {
+                if let Matching::Starts { language: TextLanguage::Given(language), .. } = m {
+                    used.insert(language);
+                }
                 if given.contains(value.as_str()) {
                     used.insert(value);
                 } else {
@@ -2577,6 +2807,32 @@ fn projection_value_faults(s: &Spec, p: &Projection) -> Vec<String> {
     }
     faults.extend(p.given.iter().filter(|g| !used.contains(g.name.as_str())).map(|g| format!("takes {}, which its `where` never reads", quote(&g.name))));
     faults
+}
+
+fn text_match_faults(s: &Spec, p: &Projection, m: &Matching, faults: &mut Vec<String>) {
+    let mut wants_text = |name: &str, what: &str| {
+        if let Some(g) = p.given.iter().find(|g| g.name == name && g.ty != "text") {
+            faults.push(format!("takes {} of type {}, and {what} is text", quote(name), quote(&g.ty)));
+        }
+    };
+    match m {
+        Matching::Starts { value, language, .. } => {
+            wants_text(value, "the value of a `starts` test");
+            if let TextLanguage::Given(language) = language {
+                wants_text(language, "the language of a `starts` test");
+                if !p.given.iter().any(|g| &g.name == language) {
+                    faults.push(format!("reads its words in {}, which it does not take: name it in `given`, or quote a configuration's name", quote(language)));
+                }
+            }
+        }
+        Matching::Near { value, .. } => {
+            wants_text(value, "the value of a `near` test");
+            if !s.extensions.iter().any(|e| e.name == "pg_trgm") {
+                faults.push("has a `near` test, which needs the trigram extension: declare `extension pg_trgm`".to_string());
+            }
+        }
+        _ => {}
+    }
 }
 
 fn validate_point_checks(s: &Spec) -> Vec<Finding> {

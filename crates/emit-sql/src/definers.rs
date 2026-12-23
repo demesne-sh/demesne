@@ -5,6 +5,7 @@ use crate::rls::{
     Virtual, along_fn, declared_fn, held_fn, keyed_edge_fn, membership_fn, nearest_own_fn, owner_col_present_pub, platform_role_fn, scopes_its_level,
 };
 use crate::rules_beside::RulesBeside;
+use crate::stops::Stops;
 use demesne_gocompat::quote;
 use demesne_model::analysis::{
     Rels, access_for, contains, go_type_name, grant_relation, grant_role_or_anyone_definer_name, grant_selector, mapped_perm, object_grant_edge,
@@ -20,8 +21,8 @@ use demesne_model::{ClaimMatch, ClaimValue, ConditionalAdmission, ConditionalExt
 use demesne_model::{ListedBorrow, SomeListing, SpecExt};
 use demesne_runtime::quote_literal;
 use demesne_syntax::{
-    ArgSrc, Closure, DeclaredScope, Grant, MarkerClosure, Matching, Nearest, Object, Perm, PermNode, ProbeAnswer, Relation, Repr, RoleStore, Subject, Term,
-    ViaClosure, ViaColumn, ViaComposition, ViaGrant, ViaGroup, ViaObject, Vocabulary,
+    ArgSrc, ClaimProof, Closure, DeclaredScope, Grant, MarkerClosure, Matching, Nearest, Object, Perm, PermNode, ProbeAnswer, Relation, Repr, RoleStore,
+    Subject, Term, TextLanguage, ViaClosure, ViaColumn, ViaComposition, ViaGrant, ViaGroup, ViaObject, Vocabulary,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -178,6 +179,25 @@ fn accessor_repr_covered(r: &Repr) -> bool {
         Repr::Column(_) | Repr::Grant(_) | Repr::Role | Repr::Group(_) | Repr::Composition(_) => true,
         _ => false,
     }
+}
+
+/// The functions that hold a written row's columns to the stored row's, for the object's `@kept` terms.
+///
+/// They are `VOLATILE`: an update that waited for another's write of the row is judged again, and must then be held to
+/// what that write left and not to what the statement first saw.
+fn kept_definers(obj: &Object) -> Vec<GenFn> {
+    let (table, pk) = (&obj.table, obj.pk());
+    let definer = |cols: &[String]| {
+        let stored: Vec<String> = cols.iter().map(|c| format!("{table}.{c}")).collect();
+        GenFn {
+            name: crate::rls::kept_fn(obj, cols),
+            params: vec![Param::id("demesne_key".to_string()), Param::typed("demesne_kept", "record")],
+            body: format!("EXISTS (SELECT 1 FROM {table} WHERE {table}.{pk} = demesne_key AND ROW({}) *= demesne_kept)", stored.join(", ")),
+            volatile: true,
+            ..Default::default()
+        }
+    };
+    crate::rls::kept_lists(obj).into_iter().map(definer).collect()
 }
 
 fn accessor_gen_fn_named(name: String, id_t: &str, branches: &[String]) -> GenFn {
@@ -468,8 +488,13 @@ impl Sql<'_> {
         self.def_emit_nearests(&mut out)?;
         self.def_emit_markers(&mut out)?;
         self.def_emit_projections(&mut out, &virt)?;
+        out.extend(self.s.objects.iter().flat_map(kept_definers));
         self.def_emit_point_checks(&mut out, &virt)?;
+        if self.s.outline.is_some() {
+            out.extend(Sql { definer_body: false, ..*self }.outlined_policies()?.1);
+        }
         self.bind_callers(&mut out);
+        self.tell_of_proofs(&mut out);
         for f in &mut out {
             f.schema = self.s.definer_schema().to_string();
             f.table_schema = self.s.table_schema().to_string();
@@ -509,7 +534,10 @@ impl Sql<'_> {
 
     fn with_askers<T>(&self, then: impl FnOnce(&[(String, &str)], &BTreeSet<String>) -> R<T>) -> R<T> {
         let caller = Sql { definer_body: false, ..*self };
-        let policies = caller.emit_rls().map_err(|e| e.to_string())?;
+        let mut policies = caller.whole_policies()?;
+        if self.s.outline.is_some() {
+            policies.policies.extend(caller.outlined_policies()?.0.policies);
+        }
         let surface = caller.app_surface().unwrap_or_default();
         let mut asked: Vec<(String, &str)> = Vec::new();
         for p in &policies.policies {
@@ -1053,6 +1081,7 @@ impl Sql<'_> {
     }
 
     fn def_emit_accessors(&self, defs: &mut Definers) -> R<()> {
+        let stops = Stops::new(self.s);
         for obj in &self.s.objects {
             if grant_relation(obj).is_none() {
                 continue;
@@ -1074,17 +1103,17 @@ impl Sql<'_> {
             }
             defs.named.insert(name);
             defs.fns.extend(self.accessor_definers(obj, !cond.is_empty()));
-            defs.add_each_once(self.admits_definer(obj)?);
-            defs.add_each_once(self.shown_accessors_definer(obj, !cond.is_empty())?);
+            defs.add_each_once(self.admits_definer(&stops, obj)?);
+            defs.add_each_once(self.shown_accessors_definer(&stops, obj, !cond.is_empty())?);
         }
         Ok(())
     }
 
-    fn shown_accessors_definer(&self, obj: &Object, conditional: bool) -> R<Option<GenFn>> {
+    fn shown_accessors_definer(&self, stops: &Stops<'_>, obj: &Object, conditional: bool) -> R<Option<GenFn>> {
         let Some(read) = object_select_policy_perm(obj) else { return Ok(None) };
         let policy = Sql { definer_body: false, ..self.statement_asking() };
         let virt = policy.virtual_levels()?;
-        let row = |pred: &str| format!("EXISTS (SELECT 1 FROM {} WHERE {} = p_id AND ({pred}))", obj.table, obj.pk());
+        let row = |pred: &str| format!("EXISTS (SELECT 1 FROM {} WHERE {} = p_id AND ({}))", obj.table, obj.pk(), stops.before_calls(&policy, pred));
         let reads = row(&policy.admission_with_require(obj, read, self.s.owner_subject(leaf(obj)), &virt)?);
         let edits = policy.object_admission_for(obj, "update", &virt).map_or_else(|_| "false".to_string(), |pred| row(&pred));
         let named: Vec<String> = self
@@ -1116,11 +1145,11 @@ impl Sql<'_> {
         }))
     }
 
-    fn admits_definer(&self, obj: &Object) -> R<Option<GenFn>> {
+    fn admits_definer(&self, stops: &Stops<'_>, obj: &Object) -> R<Option<GenFn>> {
         let Some(sel) = object_select_policy_perm(obj) else { return Ok(None) };
         let policy = Sql { definer_body: false, ..self.statement_asking() };
         let virt = policy.virtual_levels()?;
-        let pred = policy.admission_with_require(obj, sel, self.s.owner_subject(leaf(obj)), &virt)?;
+        let pred = stops.before_calls(&policy, &policy.admission_with_require(obj, sel, self.s.owner_subject(leaf(obj)), &virt)?);
         let setting = quote_literal(self.claims_setting().0);
         Ok(Some(GenFn {
             name: format!("{}_admits", obj.table),
@@ -1230,6 +1259,7 @@ impl Sql<'_> {
     }
 
     fn def_emit_structural_accessors(&self, defs: &mut Definers) -> R<()> {
+        let stops = Stops::new(self.s);
         for obj in self.s.objects.iter().filter(|o| scopes_its_level(o)) {
             let name = format!("{}_accessors", obj.table);
             if defs.named.contains(&name) {
@@ -1248,8 +1278,8 @@ impl Sql<'_> {
             }
             defs.named.insert(name);
             defs.fns.push(d);
-            defs.add_each_once(self.admits_definer(obj)?);
-            defs.add_each_once(self.shown_accessors_definer(obj, false)?);
+            defs.add_each_once(self.admits_definer(&stops, obj)?);
+            defs.add_each_once(self.shown_accessors_definer(&stops, obj, false)?);
         }
         Ok(())
     }
@@ -1455,14 +1485,19 @@ impl Sql<'_> {
     }
 
     fn def_emit_cross_object(&self, defs: &mut Definers, virt: &Virtual) -> R<()> {
-        for (_, r) in self.s.relations() {
-            let Repr::Object(vo) = &r.repr else { continue };
+        let stops = Stops::new(self.s);
+        let proofs: Vec<ViaObject> = self.s.proofs.iter().map(ClaimProof::borrow).collect();
+        let related = self.s.relations().filter_map(|(_, r)| match &r.repr {
+            Repr::Object(vo) => Some(vo),
+            _ => None,
+        });
+        for vo in related.chain(&proofs) {
             let name = vo.function_name();
             if !defs.claim(&name) {
                 continue;
             }
             let Some(other) = self.s.object_by_name(&vo.object) else {
-                return Err(format!("relation {} references unknown object {}", quote(&r.name), quote(&vo.object)));
+                return Err(format!("{} is borrowed of an unknown object {}", quote(&vo.verb), quote(&vo.object)));
             };
             let call = self.per_call();
             let params = vec![Param::id(format!("p_{}_id", vo.object))];
@@ -1470,13 +1505,13 @@ impl Sql<'_> {
             let key = format!("{}.{} = p_{}_id", other.table, other.pk(), vo.object);
             let strict = binds_every(&sig, &[std::slice::from_ref(&key)]);
             if let Some(op) = &vo.admits {
-                let pred = call.object_admission_for(other, op, virt)?;
+                let pred = stops.before_calls(&call, &call.object_admission_for(other, op, virt)?);
                 let body = call.call_body(&grant_edge_exists(&other.table, &[key, format!("({pred})")]), None);
                 defs.fns.push(GenFn { name, params, body, strict, ..Default::default() });
-            } else if let Some(body) = self.dispatched_borrow(&call, other, &vo.verb, vo.op.as_deref(), &key, virt)? {
+            } else if let Some(body) = self.dispatched_borrow((&stops, &call), other, (&vo.verb, vo.op.as_deref()), &key, virt)? {
                 defs.fns.push(GenFn { name, params, body, strict, language: Language::Plpgsql, raw_body: true, ..Default::default() });
             } else {
-                let pred = call.object_verb_predicate_for(other, &vo.verb, vo.op.as_deref().unwrap_or(""), virt)?;
+                let pred = stops.before_calls(&call, &call.object_verb_predicate_for(other, &vo.verb, vo.op.as_deref().unwrap_or(""), virt)?);
                 let body = call.call_body(&grant_edge_exists(&other.table, &[key, format!("({pred})")]), None);
                 defs.fns.push(GenFn { name, params, body, strict, ..Default::default() });
             }
@@ -1484,7 +1519,14 @@ impl Sql<'_> {
         Ok(())
     }
 
-    fn dispatched_borrow(&self, call: &Sql, other: &Object, verb: &str, op: Option<&str>, key: &str, virt: &Virtual) -> R<Option<String>> {
+    fn dispatched_borrow(
+        &self,
+        (stops, call): (&Stops<'_>, &Sql<'_>),
+        other: &Object,
+        (verb, op): (&str, Option<&str>),
+        key: &str,
+        virt: &Virtual,
+    ) -> R<Option<String>> {
         let Some(pm) = other.perms.iter().find(|pm| pm.verb == verb && pm.has_layer("rls")) else {
             return Err(format!("object {} has no @rls permission {} for a cross-object reference", quote(&other.name), quote(verb)));
         };
@@ -1499,7 +1541,7 @@ impl Sql<'_> {
             if let Some(op) = op.filter(|op| !op.is_empty()) {
                 borrowed.maps = Some(op.to_owned());
             }
-            let pred = call.perm_predicate(other, &borrowed, self.s.owner_subject(leaf(other)), virt)?;
+            let pred = stops.before_calls(call, &call.perm_predicate(other, &borrowed, self.s.owner_subject(leaf(other)), virt)?);
             Ok(format!("(SELECT {})", call.call_body(&grant_edge_exists(&other.table, &[key.to_owned(), format!("({pred})")]), None)))
         };
         let queries = crate::dispatch::Queries {
@@ -2384,20 +2426,38 @@ impl Sql<'_> {
     }
 
     fn matched_by_the_values(&self, obj: &Object, p: &demesne_syntax::Projection) -> Vec<String> {
+        p.matching.iter().filter_map(|m| self.matched_by(obj, p, m)).collect()
+    }
+
+    fn matched_by(&self, obj: &Object, p: &demesne_syntax::Projection, m: &Matching) -> Option<String> {
         let table = &obj.table;
         let value = |name: &str| p.given.iter().find(|g| g.name == name).map(demesne_syntax::GivenValue::parameter);
-        p.matching
-            .iter()
-            .filter_map(|m| match m {
-                Matching::Equals { col, value: v } => value(v).map(|v| format!("{table}.{col} = {v}")),
-                Matching::Holds { col, value: v } => value(v).map(|v| format!("{table}.{col} @> ARRAY[{v}]")),
-                Matching::External { func, args } => {
-                    let args: Vec<String> = args.iter().map(|a| value(a).unwrap_or_else(|| format!("{table}.{a}"))).collect();
-                    Some(format!("{}.{func}({})", self.s.definer_schema(), args.join(", ")))
-                }
-                _ => None,
-            })
-            .collect()
+        match m {
+            Matching::Equals { col, value: v } => value(v).map(|v| format!("{table}.{col} = {v}")),
+            Matching::Compares { col, by, value: v } => value(v).map(|v| format!("{table}.{col} {} {v}", by.sign())),
+            Matching::Holds { col, value: v } => value(v).map(|v| format!("{table}.{col} @> ARRAY[{v}]")),
+            Matching::External { func, args } => {
+                let args: Vec<String> = args.iter().map(|a| value(a).unwrap_or_else(|| format!("{table}.{a}"))).collect();
+                Some(format!("{}.{func}({})", self.s.definer_schema(), args.join(", ")))
+            }
+            Matching::Starts { col, value: v, language } => {
+                let language = match language {
+                    TextLanguage::Given(name) => value(name)?,
+                    TextLanguage::Named(name) => quote_literal(name),
+                    _ => return None,
+                };
+                Some(format!("{table}.{col} @@ to_tsquery({language}::regconfig, {})", words_beginning(&value(v)?)))
+            }
+            Matching::Near { col, value: v } => {
+                let trigrams = self.s.extensions.iter().find(|e| e.name == "pg_trgm")?.schema();
+                Some(format!("{table}.{col} OPERATOR({trigrams}.%>) {}", value(v)?))
+            }
+            Matching::Any(tests) => {
+                let tests: Vec<String> = tests.iter().filter_map(|t| self.matched_by(obj, p, t)).collect();
+                Some(format!("({})", tests.join(" OR ")))
+            }
+            _ => None,
+        }
     }
 
     fn def_emit_point_checks(&self, out: &mut Vec<GenFn>, virt: &Virtual) -> R<()> {
@@ -2711,6 +2771,10 @@ fn who_may_run(fns: &mut [GenFn], asked: &[(String, &str)], callable: &BTreeSet<
         };
     }
     Ok(())
+}
+
+fn words_beginning(value: &str) -> String {
+    format!(r"'''' || replace(replace(NULLIF({value}, ''), E'\\', E'\\\\'), '''', '''''') || ''':*'")
 }
 
 #[cfg(test)]

@@ -6,12 +6,16 @@ exit: 0
 --- stdout ---
 CREATE OR REPLACE FUNCTION auth.admin_has_perm(user_id text, check_tenant_id text, check_project_id text, p_perm text)
 RETURNS boolean
-LANGUAGE sql
+LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
 SET search_path = public, pg_temp
+SET plan_cache_mode = force_generic_plan
 AS $$
-  SELECT user_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'sub') AND (EXISTS (SELECT 1 FROM role_assignments ra JOIN roles r ON r.id = ra.role_id WHERE ra.principal_kind = 'admin' AND ra.principal_id = user_id AND (ra.tenant_id IS NULL OR ra.tenant_id = check_tenant_id) AND (ra.project_id IS NULL OR ra.project_id = check_project_id) AND ra.revoked_at IS NULL AND p_perm = ANY(r.permissions)));
+#variable_conflict use_column
+BEGIN
+  RETURN user_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'sub') AND (EXISTS (SELECT 1 FROM role_assignments ra JOIN roles r ON r.id = ra.role_id WHERE ra.principal_kind = 'admin' AND ra.principal_id = user_id AND (ra.tenant_id IS NULL OR ra.tenant_id = check_tenant_id) AND (ra.project_id IS NULL OR ra.project_id = check_project_id) AND ra.revoked_at IS NULL AND p_perm = ANY(r.permissions)));
+END
 $$;
 GRANT EXECUTE ON FUNCTION auth.admin_has_perm(text, text, text, text) TO PUBLIC;
 
@@ -21,7 +25,7 @@ ALTER TABLE public.invitations FORCE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS invitations_insert ON public.invitations;
 CREATE POLICY invitations_insert ON public.invitations FOR INSERT TO authenticated
-    WITH CHECK ((tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') AND (auth.admin_has_perm((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'), tenant_id, NULL, 'invitations:write'))));
+    WITH CHECK ((tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') AND ((SELECT auth.admin_has_perm((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'), (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id'), NULL, 'invitations:write')))));
 
 DROP POLICY IF EXISTS invitations_insert_require ON public.invitations;
 CREATE POLICY invitations_insert_require ON public.invitations AS RESTRICTIVE FOR INSERT TO authenticated
@@ -29,12 +33,12 @@ CREATE POLICY invitations_insert_require ON public.invitations AS RESTRICTIVE FO
 
 DROP POLICY IF EXISTS invitations_select ON public.invitations;
 CREATE POLICY invitations_select ON public.invitations FOR SELECT TO authenticated
-    USING ((tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') AND (auth.admin_has_perm((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'), tenant_id, NULL, 'invitations:write') OR invited_by = (SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'))));
+    USING ((tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') AND (invited_by = (SELECT current_setting('request.jwt.claims', true)::json ->> 'sub') OR (SELECT auth.admin_has_perm((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'), (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id'), NULL, 'invitations:write')))));
 
 DROP POLICY IF EXISTS invitations_update ON public.invitations;
 CREATE POLICY invitations_update ON public.invitations FOR UPDATE TO authenticated
-    USING ((tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') AND (auth.admin_has_perm((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'), tenant_id, NULL, 'invitations:write') OR invited_by = (SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'))))
-    WITH CHECK ((tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') AND (auth.admin_has_perm((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'), tenant_id, NULL, 'invitations:write') OR invited_by = (SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'))));
+    USING ((tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') AND (invited_by = (SELECT current_setting('request.jwt.claims', true)::json ->> 'sub') OR (SELECT auth.admin_has_perm((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'), (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id'), NULL, 'invitations:write')))))
+    WITH CHECK ((tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') AND (invited_by = (SELECT current_setting('request.jwt.claims', true)::json ->> 'sub') OR (SELECT auth.admin_has_perm((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'), (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id'), NULL, 'invitations:write')))));
 
 DROP POLICY IF EXISTS invitations_update_require ON public.invitations;
 CREATE POLICY invitations_update_require ON public.invitations AS RESTRICTIVE FOR UPDATE TO authenticated

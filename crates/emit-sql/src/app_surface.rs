@@ -1,5 +1,6 @@
 use crate::Sql;
 use crate::error::Error;
+use crate::stops::Stops;
 use demesne_model::SpecExt;
 use demesne_model::analysis::relation_is_async;
 use demesne_model::conditional::accessor_tree_op;
@@ -7,10 +8,10 @@ use demesne_runtime::{AppCheck, AppCheckSurface, AppObjectSurface, owned, quote_
 use demesne_syntax::{Object, Repr};
 
 impl Sql<'_> {
-    fn app_checks(&self, o: &Object) -> Result<Vec<AppCheck>, String> {
+    fn app_checks(&self, stops: &Stops<'_>, o: &Object) -> Result<Vec<AppCheck>, String> {
         let mut checks = Vec::new();
         for pm in o.perms.iter().filter(|pm| pm.has_layer("check")) {
-            let sql = self.perm_point_check_sql(o, pm).map_err(|e| format!("EmitAppSurface: {}.{} @check point-check: {e}", o.name, pm.verb))?;
+            let sql = self.perm_point_check_sql(stops, o, pm).map_err(|e| format!("EmitAppSurface: {}.{} @check point-check: {e}", o.name, pm.verb))?;
             if !sql.is_empty() {
                 checks.push(AppCheck { verb: owned(pm.verb.clone()), check_sql: owned(sql) });
             }
@@ -31,13 +32,14 @@ impl Sql<'_> {
         if self.s.objects.is_empty() {
             return Err("EmitAppSurface: the spec declares no objects".into());
         }
+        let stops = Stops::new(self.s);
         let mut objects: Vec<AppObjectSurface> = Vec::new();
         for o in &self.s.objects {
             if !o.point_checkable() {
                 continue;
             }
-            let edit_sql = self.edit_point_check_sql(o).map_err(|e| format!("EmitAppSurface: {} edit point-check: {e}", o.name))?;
-            let checks = self.app_checks(o)?;
+            let edit_sql = self.edit_point_check_sql(&stops, o).map_err(|e| format!("EmitAppSurface: {} edit point-check: {e}", o.name))?;
+            let checks = self.app_checks(&stops, o)?;
             objects.push(AppObjectSurface {
                 object: owned(o.name.clone()),
                 table: owned(o.table.clone()),

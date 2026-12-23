@@ -68,7 +68,7 @@ exit: 0
   "digests": [
     {
       "object": "function auth.note_acl_grants(text, text, text)",
-      "digest": "71b069ffddc8b22219e43195110fc0ad7dff11a038824b17dbd10de1604deec5"
+      "digest": "ed442c88c4d90dfa1f6b0684845170972541620060ee05eb6e81ed9ddec423aa"
     },
     {
       "object": "function auth.notes_accessors_conditional(text)",

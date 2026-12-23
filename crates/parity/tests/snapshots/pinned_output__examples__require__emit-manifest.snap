@@ -67,11 +67,11 @@ exit: 0
   "digests": [
     {
       "object": "function auth.admin_has_perm(text, text, text, text)",
-      "digest": "ae8e7f2ab1a019f6100e118c94b622d3076ab4f3645cc1adee871eb09a261f63"
+      "digest": "886f77541c5bb4f8367292d4cf085dc5d683010e1358f7cca009c69240071dcc"
     },
     {
       "object": "policy invitations_insert on public.invitations",
-      "digest": "32ddc4416df794989056184343be36289ef9e39443c66ddf8f6f396392656e4c"
+      "digest": "76854cf9aa426550eaf35563d6067a519d0606ca6f6c21f0d6e3821dcb9cc8f9"
     },
     {
       "object": "policy invitations_insert_require on public.invitations",
@@ -79,11 +79,11 @@ exit: 0
     },
     {
       "object": "policy invitations_select on public.invitations",
-      "digest": "41f9df19cee0607b1e43f2557c0e4e44d2965a1e8cc15a07381f9196f0802063"
+      "digest": "31fa898f0b7f81997a96569fccc7be2cdc25148005c1a6a65f18e8182967f427"
     },
     {
       "object": "policy invitations_update on public.invitations",
-      "digest": "aae3cdef16abefa3fd57b3a222a0f2c61f098559012de9d5e926dea0085f2346"
+      "digest": "ef25b16399d6f185359ac456980e81198ce9bb6470637e011bb5e23158e0a7cd"
     },
     {
       "object": "policy invitations_update_require on public.invitations",

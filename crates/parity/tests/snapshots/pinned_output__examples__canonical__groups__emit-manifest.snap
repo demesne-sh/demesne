@@ -56,7 +56,7 @@ exit: 0
   "digests": [
     {
       "object": "function auth.group_closure_member(text, text)",
-      "digest": "7fa564d5e898caf7a46a9b0159c046359567d8f3ff331a5545592f291f46ca13"
+      "digest": "4ab4823d2ac165d7dcebfd49db0e69efb93a1a8b4c001815003c9ceb9f99a6a5"
     },
     {
       "object": "function auth.group_closure_rebuild()",

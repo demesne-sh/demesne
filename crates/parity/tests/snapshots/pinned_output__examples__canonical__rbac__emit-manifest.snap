@@ -81,23 +81,23 @@ exit: 0
   "digests": [
     {
       "object": "function auth.is_tenant_staff(text, text)",
-      "digest": "bc08631e2e555930401366607a399baec2ab82c2043b5d4e889400b50187d874"
+      "digest": "3e9bf2924f69a78631ef27e4e164a6350d361b68a07e5d660417f8bc7df9307c"
     },
     {
       "object": "function auth.staff_has_perm(text, text, text, text)",
-      "digest": "2b071d28e14db072ef936614e28654f0ededbdff192ea82f2a8ec59757238f34"
+      "digest": "3f41d749565603845882c25cf78b30fa7055942c1d6e67c96c3b2f2a7c3a9f08"
     },
     {
       "object": "function auth.staff_has_resource_role(text, text, text)",
-      "digest": "d622c013b7053e4de79a10ac039140f5490c53e6c5108f6a642b100ce36c6c5a"
+      "digest": "95fcb3f0ff6fc10ce95313dc9efef3396968dae7829fba97fb0892b002bc75ad"
     },
     {
       "object": "policy resources_select on public.resources",
-      "digest": "adfe6bafeafb9c8738ac92126731c282c6508b1d067e8e48c42217e72bfcc776"
+      "digest": "cc2439ee4cca99a51554fd2474fed7e9f808c36f66fa6882a7962bc22b1fe44c"
     },
     {
       "object": "policy resources_update on public.resources",
-      "digest": "3eed932e3516d17678bc1dda01de37e4450a914ea15dd36f9983b589f9da76e0"
+      "digest": "9d67868ab749addfd310307d36efa36c3a11d58d1f295c6e51796765e34d3e11"
     },
     {
       "object": "rls public.resources",

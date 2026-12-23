@@ -304,11 +304,11 @@ exit: 0
   "digests": [
     {
       "object": "function auth.approvals_reach_in_folder(text, text, text, text)",
-      "digest": "ef2ea561f715daa3feef14fd3b6124616c412a9e4e25772c8ca468b4b725795b"
+      "digest": "c06cb86ecfe88af91e7b0461434046b5b25fb607167d52b05c7aca6178170083"
     },
     {
       "object": "function auth.approvals_reach_in_space(text, text, text)",
-      "digest": "492eb4fcb94ae24c6040bc75104830c89e755789bcad9c661af113ab78c1ea2f"
+      "digest": "8ec6455f0de6b8878eff1c061eab4c79e42395ea2dcb8172fac5e81a0fbc5097"
     },
     {
       "object": "function auth.approvals_reach_set(text)",
@@ -320,15 +320,15 @@ exit: 0
     },
     {
       "object": "function auth.catalog_can_bound(text)",
-      "digest": "0364f70043585823071b32edac5ec20d31073c951bffafd3d4bb94c7b5ded0e3"
+      "digest": "a511c46109ae61873f7c467558c587b6eeca3e39bafd7e5e55a8651a9806ef32"
     },
     {
       "object": "function auth.catalog_can_bound_for_select(text)",
-      "digest": "fe4e32c450f99579f03b07702edfa82464adfb35bf69dc7f4da65fcb80496f25"
+      "digest": "e519f7e2616806ec6c808fd9860c7cbfe8f9e80ffe6dd22991b38879d8fd2e72"
     },
     {
       "object": "function auth.folder_write_allowed(text, text, text)",
-      "digest": "c1f931704d8192332fa95ad97d25bffba9f675c3936481deffe4db7d4e295e9a"
+      "digest": "55e8bcdcc4419c1a8d66cdcd5ac8ae5577a8af749bfa5952e2fa85d8e6f30815"
     },
     {
       "object": "function auth.paths_reach_set(text)",
@@ -336,7 +336,7 @@ exit: 0
     },
     {
       "object": "function auth.paths_reachable(text, text)",
-      "digest": "0b0c1494e567fe666335e84e9f4b698a937fd9b094ec25599ddda984deb350f1"
+      "digest": "e5b05f75d7efc5ea651afac512acdc07ba29dda429ed68e20882bb8c982b6db4"
     },
     {
       "object": "function auth.paths_up_reach_set(text)",
@@ -344,75 +344,75 @@ exit: 0
     },
     {
       "object": "policy allowances_delete on public.allowances",
-      "digest": "77ea3c016b927823b4c8f3720e0a3deffcb909f745b26d4b53a086d8782240f0"
+      "digest": "91ada97df6127f22a0e4342712d0e2a1aaee9c8c0fc9bf568c27747de9e8d70e"
     },
     {
       "object": "policy allowances_insert on public.allowances",
-      "digest": "11f876dd7ec1c1ec4eeeb3adec61748c6077d820017164d36cae68c73c6c8feb"
+      "digest": "ff34ffebdaf23f47f7fd166d6d0db320e90af322474852f63a8c2f7537e37dfb"
     },
     {
       "object": "policy allowances_select on public.allowances",
-      "digest": "9b47d4a6c3409d72a3c06bec19e9782f9a2eb48a87ebc94d9da3094ee9a90a5b"
+      "digest": "43f85f93b5aeb81b3a326ec39ac579886fe2e8965fb14c181fa4f5ae8b9bec45"
     },
     {
       "object": "policy allowances_update on public.allowances",
-      "digest": "527fc8e52d96bbecb5b22d53d05444029f542e0bd2822593e31bf82d2ffaa3df"
+      "digest": "ca514c6eaa1c84a7bbdf14319703ae7b505eaf44f0b009f601e78e3cf080e0c8"
     },
     {
       "object": "policy assets_insert on public.assets",
-      "digest": "b693eaaba45cf71f470e76e360d8819f0c4ea205099602020feca1e7404934e6"
+      "digest": "c0a126103520dc584c56fec13f957478a6e7b67e763f39b194afe6f39c2850a6"
     },
     {
       "object": "policy assets_select on public.assets",
-      "digest": "60022341844675df8d0f50823f29544452beab223e7cbf25a5731cc5359d3737"
+      "digest": "cea3800e2556c9ede5c489936ba6aac7fa90a2237971c4c3e855b9045d8c3c8b"
     },
     {
       "object": "policy assets_update on public.assets",
-      "digest": "376cc4fed1d77d65be0c62ed9990ea9fd33da0ca4cead294325c80be6bd5716d"
+      "digest": "65c3ce9e98f03f4e95784b826a6381df2f882b03a1dc82335d521fcdf82cded2"
     },
     {
       "object": "policy blueprints_select on public.blueprints",
-      "digest": "1a31aad26ad91a48569d8af9818a4142a3b1276464941759f9040fa19310573a"
+      "digest": "0e44771e6bcf28517ada4d91c4401dd13b6a69c9626e3ce85289cae5402190e8"
     },
     {
       "object": "policy blueprints_update on public.blueprints",
-      "digest": "30bdfa4aa411773fdbab9ba36e4d41eb72f0f7e2da63e76db38453f051b79c1a"
+      "digest": "b94c53078443db463e6cd063f1a044fc45cc1560e53159f354fc704a083a93f7"
     },
     {
       "object": "policy entries_select on public.entries",
-      "digest": "79426cccc09144959401a12e7f3437c68256e522615f00588e6fac1964c4b4a5"
+      "digest": "41d182051fdf1d2ec915cca45d6b79dbb57a6a86f014d2cdde38db2bb39139e2"
     },
     {
       "object": "policy entries_update on public.entries",
-      "digest": "500bc361f00882a603f8fa91f09f5119bac2570ef6f5e29a4d9b00f5a67c57f9"
+      "digest": "bd755c408304643d8537632c70c7596e512500e1fcc4d3bdb86fb0ca24ff3022"
     },
     {
       "object": "policy folders_delete on public.folders",
-      "digest": "e819b8d57b50c937f9d6ffedcb60af43a51efe5a009395b73c428b6695ade516"
+      "digest": "a2232b8fc8be69646be519b1ad479743e7dafea88be351217714f428a5d5514a"
     },
     {
       "object": "policy folders_insert on public.folders",
-      "digest": "b157257a84808c296c5c500a8a70cd9916b5cdf226259feba70aa894038d58c5"
+      "digest": "e9265618830bfa3bdc1987aec5778a56573979a2bf10403915e5ca28b10dd491"
     },
     {
       "object": "policy folders_select on public.folders",
-      "digest": "bec7d5f255ae59a0a69cc2b162b1835d47f68f605010726d8fd85f547c680940"
+      "digest": "9bfb7e691eaad4148a9ed8cfac6963202bc004b6944e7f194b5ff0e1404519bd"
     },
     {
       "object": "policy folders_update on public.folders",
-      "digest": "b571bb011d32d3863e494617c21a38ef47c3460a093225671ef22f6bf335c547"
+      "digest": "83d4faa6d5d567664e3ee5a462965c7d6cb354a6133f128bb52d605ce5db37d2"
     },
     {
       "object": "policy ledgers_select on public.ledgers",
-      "digest": "c1e058605fe764219aef82771ea5ab71979a628a2d5ee17d5f41a10421a7fdff"
+      "digest": "2eb4948eae1a103ae610a021105cad8175b2a691d623acf88451012c2f18d422"
     },
     {
       "object": "policy spaces_select on public.spaces",
-      "digest": "887a13a9616321591f10ffd2fcce166efe800a1440af0ef8134426ef1ab4e1b0"
+      "digest": "fcc6ffdec1027b1947b5ce192339c116a61134f22606cab1457b3d9c5453843b"
     },
     {
       "object": "policy spaces_update on public.spaces",
-      "digest": "b31cea8d7608d983ca919457934c240bd163a8afb9db320f6cecb2463ed5eb23"
+      "digest": "5d9904e13944c7cf83ac21e94a2195faabec112d34ef32d48590990f9699fa41"
     },
     {
       "object": "rls public.allowances",

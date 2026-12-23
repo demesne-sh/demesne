@@ -295,7 +295,7 @@ fn only_the_functions_something_calls_are_emitted_and_those_a_chain_calls_keep_t
         ["doc_composition_lent", "doc_composition_under"],
         "a spec with no path and no nesting emits what it did"
     );
-    assert_eq!([named(&defs, "doc_shared_keyed").language, named(&defs, "rule_slots_declared_by_rule").language], [Language::Sql, Language::Sql]);
+    assert_eq!([named(&defs, "doc_shared_keyed").language, named(&defs, "rule_slots_declared_by_rule").language], [Language::Plpgsql, Language::Sql]);
 }
 
 #[test]

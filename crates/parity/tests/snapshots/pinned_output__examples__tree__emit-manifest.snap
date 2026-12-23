@@ -382,7 +382,7 @@ exit: 0
     },
     {
       "object": "function auth.space_can_view(text)",
-      "digest": "6a5edac371d741822272349c11c8d06aff25c9f2059ede53771bafd19b9c0838"
+      "digest": "015e05f8bcd4e71569c6d4fa493ad9aafb2399d7f703e9ee07f54efd0b6b1b1c"
     },
     {
       "object": "function auth.space_cards()",
@@ -390,7 +390,7 @@ exit: 0
     },
     {
       "object": "function auth.space_named(text)",
-      "digest": "33e02239e6c2b82eaf86b2ac553116d5b4c016de5879980f2c53378cb4f85269"
+      "digest": "ee5f866bc77be1b2665ccfa7c15c05f8ff622048d69713e03bae4012ad3cae23"
     },
     {
       "object": "function auth.spaces_in_estate()",
@@ -498,7 +498,7 @@ exit: 0
     },
     {
       "object": "policy templates_select_require on public.templates",
-      "digest": "f63c39c2133a6cf43802ea854a798d0627441ec7e43db5fe06fe30079d3a51d9"
+      "digest": "e463eb2554694f107e56acaf56e205b7e72df695aa2f6a2c75c294568226b27b"
     },
     {
       "object": "policy templates_update on public.templates",

@@ -1,5 +1,148 @@
 # Changelog
 
+## v18.0.0
+
+### Security: a level with two parents skipped the rule
+
+Where a level is declared with more than one parent (`level room parents crew,
+club`), the generated SQL wrote the row's containment as one path `OR` the other
+with no bracket around the two, and joined the rule on with `AND`. So the rule was
+asked on the last path alone. A caller contained by an earlier path could read or
+change every row there, whatever the rule says. The paths now stand in one bracket.
+
+The same text was in the policies and in the functions that ask an object's rule:
+projections, permission exports, admission checks, the listings of who may read a
+row, and the functions of a composition. Where a composition follows a route through
+other rows (`nested`), a caller contained by the last path was let past too: the
+question about one row was answered yes if any other row passed. A `require` still
+held, as a policy of its own.
+
+Every earlier version that takes `parents` can be affected. A spec whose levels
+each have at most one parent is not. If yours has a level with two, generate
+everything again with this version and apply all of it, the functions as well as
+the policies.
+
+### A refused row costs less
+
+Postgres stops an `AND` at false and not at NULL, and a test of a claim the
+request doesn't carry gives NULL. So a rule went on to call a borrowed rule for
+every row it was about to refuse. A policy, and the function of a borrowed rule,
+now ask the claims first and as `IS TRUE`, and ask before a call for the claims
+that every way through the rule it calls needs. Who is admitted doesn't change.
+A policy that calls no generated function compiles to the same SQL.
+
+The ways in of an `or` and the conditions of an `and` are now asked cheapest first:
+tests of the row and the claims, then ways in that one value of a claim opens, then
+calls asked once a statement, then calls asked of each row. A call on a column that
+the same `and` holds equal to a claim is asked at the claim, once a statement. Every
+function that answers yes or no is written in PL/pgSQL, so that Postgres keeps its
+plan for the session where it planned a function in SQL again at each call. The
+policies' SQL changes and their answers don't. In the emit crate `GenFn` has the
+field `volatile`.
+
+### A borrow asked once for the row a request names
+
+`via object <object>-><verb> on <column> asked once at claim <claim>` asks the borrow
+once a statement for the rows whose column holds the claim, and of each other row as
+before. See `docs/borrowing.md`. In the syntax crate `ViaObject` has the field
+`asked_at`.
+
+### `@listed`: a row another projection lists
+
+`@listed(<projection>, <column>)` is true of a row whose column holds the key of a row
+the projection answers, and the list is worked out once a statement. See
+`docs/projections.md`. In the syntax crate `Builtin` has the variant `Listed`.
+
+### `@row(<column> contains claim <key>)`
+
+True of a row whose text or jsonb column has the claim's value somewhere in it. See
+`docs/projections.md`. In the syntax crate `Builtin` has the variant `RowContains`.
+
+### `@kept`: a column an update leaves as it was
+
+`require written update = @kept(<column>, …)` holds the written row's columns to the
+stored row's, also where the update waited for another's write. See
+`docs/require.md`. In the syntax crate `Builtin` has the variant `Kept`.
+
+### A claim can be declared with its proof
+
+`prove claim <claim> = "<value>" by <object>-><permission> at claim <claim>`
+makes the database ask a permission wherever a rule reads that value of the
+claim, instead of believing whoever minted it. The value may not be read under a
+`not`, and the proof may not read the claim it proves. See `docs/claims.md`. A
+spec that declares no proof compiles to the same SQL. In the syntax crate `Spec`
+has the field `proofs`.
+
+### `outline claim`: ways in that few callers use leave the policies
+
+`outline claim <claim> except "<value>", ...` keeps the ways in that only other
+values of the claim open in functions, which a policy calls for a caller who
+carries one of them. A statement by anybody else no longer carries their text or
+sets up their claims. What such a way in asks of the claims alone stays in the
+policy, where Postgres asks it once a statement. Who is admitted doesn't change. See
+`docs/claims.md`. A spec without the line compiles to the same SQL. In the syntax crate
+`Spec` has the field `outline`.
+
+### `changelog announced`: access changes are sent and not kept
+
+The triggers of `tracked`, `track owner` and `track visibility` send each change
+with `NOTIFY` and write no row, and `_authz_changelog` is not generated. Refused
+beside `via grant ... async`, which reads the table. See `docs/changelog.md`. In
+the emit crate `ChangelogTrigger` and `ObjectChangelogTrigger` have the field
+`declared` in place of `checked`.
+
+### A warning for a term the scope keeps from ever holding
+
+`scoped a > b` compares each level's column with the caller's claim before every
+rule of the object, an `@rls predicate` included. `@row(<column>, null)` and
+`@claim("<key>", null)` for such a level can then never hold, and validate warns of
+each. A level that is `wildcard` or `exact`, one a grant widens and one an `admit`
+arm drops with `at` are left out, a level `wildcard` for some operations alone
+counts as open for all, and a `require` is not read.
+
+### Fixed: the listing of an exclusion that only claims answer
+
+Where every kind of an exclusion is `held <claim>` with no rolestore, `v17.0.0`
+and earlier wrote `AND ()` into the listing of an object it covers, which
+Postgres refuses to load. It names nobody there now: whom only a claim excludes
+stays listed, as `docs/exclusions.md` says, and the policy refuses them.
+
+The same listing wrote `principal_kind IN ()` where the exclusion's person is a
+`transient` subject and no kind is `named`; that is mended too. `validate` now
+warns of a `held <claim>` kind with no rolestore on an exclusion that a listed
+read asks, since the listing keeps somebody the policy refuses.
+
+### Breaking: a relation names subjects of one claim
+
+`relation x: a | b via <column>` compared the column with the claim of `a` alone,
+and said nothing of `b`: no `b` was ever admitted by it. Where another claim
+identifies `b` this is now refused, for `via <column>` and for a keyed
+`via edge`. Drop the second subject, which changes no SQL, or give it a relation
+of its own.
+
+### Text tests in a projection's `where`
+
+`<column> starts <value> in <language>` finds the rows whose words begin with the
+value's, and `<column> near <value>` those with words close to it, each by the
+operator a GIN index serves. `(<test> or <test>)` asks for either. A search no
+longer needs an `external predicate` of its own. `near` needs `extension pg_trgm`
+declared. See `docs/projections.md`.
+
+A spec without these tests compiles to the same SQL. In the syntax crate
+`Matching` has the variants `Starts`, `Near` and `Any`.
+
+### Bounds in a projection's `where`
+
+`<column> >= <value>`, and `>`, `<=` and `<`, test a column against a value the
+projection takes, so a caller asks for a range and the database reads no more:
+an index serves the bound, and the partitions beyond it are left out. In the
+syntax crate `Matching` gains `Compares`. See `docs/projections.md`.
+
+### The local editor answers a request it refuses
+
+`demesne visualise` closed the connection on a refused request before reading it
+to its end, so a client still sending could see a reset in place of the reason.
+
 ## v17.0.0
 
 ### A rule for the row an update leaves: `require written update`

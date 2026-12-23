@@ -67,8 +67,8 @@ fn markers_lent_to_a_permission_are_passed_by_it_for_the_named_operation_alone()
     let pols = policies(&src);
     let cond = format!("(space_id IS NULL OR auth.spaces_made_by_marker_admits(space_id, {}))", claim(&src, "job_id"));
     let insert = &named(&pols, "notes_insert_require").check;
-    let head = format!("(locked_at IS NULL) AND (({cond}) OR (");
-    let lent = insert.strip_prefix(head.as_str()).unwrap_or_else(|| panic!("the object's own require stands outside what is lent: {insert}"));
+    let lent = insert.strip_prefix("(locked_at IS NULL) AND (").and_then(|rest| rest.strip_suffix(&format!(" OR ({cond}))")));
+    let lent = lent.unwrap_or_else(|| panic!("the object's own require stands outside what is lent: {insert}"));
     for part in [claim(&src, "estate_id"), claim(&src, "space_id"), claim(&src, "act")] {
         assert!(lent.contains(&part), "the permission is asked with its own containment, {part}: {lent}");
     }
@@ -88,8 +88,11 @@ fn a_subject_that_reaches_the_object_from_the_top_still_meets_the_lent_permissio
     let src = topped(CLOSING);
     let insert = named(&policies(&src), "notes_insert_require").check.clone();
     let reach = insert.find("is_ops").or_else(|| insert.find("ops_users")).unwrap_or_else(|| panic!("the subject reaches the lent permission: {insert}"));
-    let terms = format!(") AND (({} = 'close'))", claim(&src, "act"));
-    assert!(insert.rfind(&terms).is_some_and(|at| at > reach), "the terms stand outside the reach, {terms}: {insert}");
+    let terms = format!("(((({} = 'close')) IS TRUE AND (", claim(&src, "act"));
+    let lent = insert.split_once(&terms).unwrap_or_else(|| panic!("the terms, {terms}: {insert}")).1;
+    let at = reach - (insert.len() - lent.len());
+    let depth = lent[..at].chars().fold(1_i32, |depth, c| depth + i32::from(c == '(') - i32::from(c == ')'));
+    assert!(depth > 0, "the reach stands inside what the terms are asked of: {insert}");
     let err = compiled(&topped("  permission closing = @scoped and @claim(\"act\", \"close\") or @self(keeper_id) @rls predicate"))
         .map(|(p, _)| p.len())
         .expect_err("a lone term is lent");
@@ -130,15 +133,19 @@ fn markers_lent_at_a_level_drop_that_levels_containment_and_no_other() {
     let writing = format!("{BOUND}\n{WRITING}\n  lend markers for insert to writing at space");
     let closing = format!("{CLOSING}\n  lend markers for insert, update to closing");
     let at_space = insert(&writing);
-    let lent = at_space.strip_prefix(&format!("(({marked}) OR (")).unwrap_or_else(|| panic!("the markers or the permission: {at_space}"));
+    let lent = at_space
+        .strip_prefix("((")
+        .and_then(|rest| rest.strip_suffix(&format!(" OR ({marked}))")))
+        .unwrap_or_else(|| panic!("the markers or the permission: {at_space}"));
     assert!(lent.starts_with(&format!("estate_id = {} AND (", claim(&src, "estate_id"))), "the estate still holds the row: {lent}");
     assert!(!lent.contains(&claim(&src, "space_id")), "the caller's own space does not: {lent}");
     assert!(lent.contains("space_can_keeps(space_id)") && lent.contains(&claim(&src, "act")), "{lent}");
 
     let plain = insert(&closing);
     let both = insert(&format!("{writing}\n{closing}"));
-    let lent_plainly = plain.strip_prefix(&format!("(({marked}) OR ")).and_then(|rest| rest.strip_suffix(')')).expect("the plain lending");
-    assert_eq!(both, format!("{} OR {lent_plainly})", at_space.strip_suffix(')').expect("a bracket")), "either lending passes the markers");
+    let within =
+        |text: &str| text.strip_prefix('(').and_then(|rest| rest.strip_suffix(&format!(" OR ({marked}))"))).expect("one lending beside the markers").to_owned();
+    assert_eq!(both, format!("({} OR {} OR ({marked}))", within(&plain), within(&at_space)), "either lending passes the markers");
 }
 
 #[test]

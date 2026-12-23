@@ -112,3 +112,60 @@ fn a_borrow_is_pinned_only_where_containment_holds_its_column_to_the_claim() {
     let edit = &res.policies.iter().find(|p| p.name == "pages_update").expect("an update policy").using;
     assert!(edit.contains(&format!("(SELECT auth.shelf_can_view({}))", sql.claim("folder_id"))), "{edit}");
 }
+
+const KEEPS: &str = "object shelf {\n  table shelves\n  scoped estate\n  permission view = @scoped @rls maps select\n  permission keeping = @scoped and @row(state, \"kept\") @rls predicate\n}\n";
+
+fn on_a_shelf(word: &str) -> String {
+    format!(
+        "{HEAD}{KEEPS}object page {{\n  table pages\n  scoped estate\n  relation shelf: member via object shelf->keeping on shelf_id{word}\n  permission view = @scoped and shelf @rls maps select\n}}\n"
+    )
+}
+
+#[test]
+fn a_borrow_asked_once_at_a_claim_compares_every_row_and_asks_any_other_row_as_before() {
+    let s = compile(&on_a_shelf(" asked once at claim shelf_written")).expect("compiles");
+    let claim = Sql::new(&s).claim("shelf_written");
+    let asked = select_policy(&on_a_shelf(" asked once at claim shelf_written"));
+    let case = format!("(CASE WHEN shelf_id = {claim} THEN (SELECT auth.shelf_can_keeping({claim})) ELSE auth.shelf_can_keeping(shelf_id) END)");
+    assert_eq!(
+        asked.replace(&case, "auth.shelf_can_keeping(shelf_id)"),
+        select_policy(&on_a_shelf("")),
+        "the word changes how the borrow is asked and nothing else"
+    );
+    assert!(asked.contains(&case), "{asked}");
+}
+
+#[test]
+fn a_borrow_asked_once_calls_the_function_where_it_would_have_read_the_rows() {
+    let asked = select_policy(&page("", "estate", "space_id asked once at claim space_written", VIEW));
+    assert!(asked.contains("ELSE auth.space_can_view(space_id) END") && !asked.contains("demesne_borrowed"), "{asked}");
+}
+
+#[test]
+fn a_borrow_is_pinned_or_asked_once_and_not_both() {
+    let e = compile(&page("", "estate > space", "space_id pinned asked once at claim space_written", VIEW)).expect_err("refused");
+    assert!(e.contains("`pinned` asks it at a claim already"), "{e}");
+}
+
+#[test]
+fn a_borrow_asked_once_at_two_claims_is_refused() {
+    let two = |second: &str| {
+        format!(
+            "{HEAD}{KEEPS}object page {{\n  table pages\n  scoped estate\n  relation shelf: member via object shelf->keeping on shelf_id asked once at claim shelf_written\n  relation rack: member via object shelf->keeping on shelf_id asked once at claim {second}\n  permission view = @scoped and shelf and rack @rls maps select\n}}\n"
+        )
+    };
+    let e = compile(&two("rack_written")).expect_err("refused");
+    assert!(e.contains("a borrow is asked at one claim"), "{e}");
+    compile(&two("shelf_written")).expect("the same claim twice compiles");
+}
+
+#[test]
+fn a_borrow_asked_once_that_no_policy_asks_is_warned_of() {
+    let warned = |src: &str| {
+        let s = compile(src).expect("compiles");
+        demesne_emit_sql::validate_warnings(&s).iter().any(|w| w.to_string().contains("so the words change nothing"))
+    };
+    let used = on_a_shelf(" asked once at claim shelf_written");
+    assert!(!warned(&used), "a policy asks it");
+    assert!(warned(&used.replace("@scoped and shelf @rls", "@scoped @rls")), "no policy asks it");
+}

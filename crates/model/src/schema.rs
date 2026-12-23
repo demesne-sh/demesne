@@ -158,7 +158,7 @@ pub(crate) fn check_object_refs(s: &Spec, b: &mut Binder, o: &Object) {
         for c in &p.columns {
             b.req_col(&o.table, &c.column, &format!("{oc} projection {}", p.name));
         }
-        for col in p.matching.iter().flat_map(|m| matched_columns(p, m)) {
+        for col in p.matching.iter().flat_map(Matching::tests).flat_map(|m| matched_columns(p, m)) {
             b.req_col(&o.table, col, &format!("{oc} projection {}", p.name));
         }
     }
@@ -181,7 +181,7 @@ pub(crate) fn check_object_refs(s: &Spec, b: &mut Binder, o: &Object) {
             b.req_col(&o.table, sc, &format!("{oc} selfcheck"));
         }
         for t in pm.tree.leaves().into_iter().chain(in_some_brackets(&pm.tree)) {
-            if let Some((col, _)) = t.row_holds() {
+            if let Some((col, _)) = t.row_holds().or_else(|| t.row_contains()) {
                 b.req_col(&o.table, col, &format!("{oc} @row term"));
             }
             if let Some(m) = t.mode_col() {
@@ -192,6 +192,12 @@ pub(crate) fn check_object_refs(s: &Spec, b: &mut Binder, o: &Object) {
             }
             if !t.row_col().is_empty() {
                 b.req_col(&o.table, t.row_col(), &format!("{oc} @row term"));
+            }
+            if let Some((_, col)) = t.listed() {
+                b.req_col(&o.table, col, &format!("{oc} @listed term"));
+            }
+            for col in t.kept_cols() {
+                b.req_col(&o.table, col, &format!("{oc} @kept term"));
             }
             if t.builtin() == "within" && !t.within_level().is_empty() {
                 b.req_col(&o.table, &s.scope_col(o, t.within_level()), &format!("{oc} @within term"));
@@ -420,7 +426,11 @@ pub fn validate_against(s: &Spec, sc: &Schema) -> Result<(), Error> {
 
 fn matched_columns<'a>(p: &'a Projection, m: &'a Matching) -> Vec<&'a String> {
     match m {
-        Matching::Equals { col, .. } | Matching::Holds { col, .. } => vec![col],
+        Matching::Equals { col, .. }
+        | Matching::Compares { col, .. }
+        | Matching::Holds { col, .. }
+        | Matching::Starts { col, .. }
+        | Matching::Near { col, .. } => vec![col],
         Matching::External { args, .. } => args.iter().filter(|a| !p.given.iter().any(|g| &g.name == *a)).collect(),
         _ => Vec::new(),
     }
@@ -576,6 +586,9 @@ fn requirement_columns(s: &Spec, row: &Object, t: &Term) -> Vec<String> {
     if !t.within_level().is_empty() {
         cols.push(s.scope_col(row, t.within_level()));
     }
+    cols.extend(t.row_contains().map(|(col, _)| col.to_owned()));
+    cols.extend(t.listed().map(|(_, col)| col.to_owned()));
+    cols.extend(t.kept_cols().iter().cloned());
     cols.extend(t.external_args().iter().map(ExternalArg::col).filter(|c| !c.is_empty()).map(str::to_string));
     cols
 }

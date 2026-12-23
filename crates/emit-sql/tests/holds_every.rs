@@ -31,12 +31,12 @@ fn the_term_displays_as_written_and_is_its_own_builtin() {
 fn the_policy_passes_the_array_where_the_level_goes_and_the_definer_checks_every_value() {
     let s = compile(&invite("estate", TERM)).expect("compiles");
     let sql = Sql::new(&s);
-    let sub = sql.claim("sub");
+    let (sub, estate) = (sql.claim("sub"), sql.claim("estate_id"));
     let res = sql.emit_rls().expect("the policies compile");
     let insert = &res.policies.iter().find(|p| p.name == "invites_insert").expect("an insert policy").check;
     assert!(
         insert.ends_with(&format!(
-            "AND (auth.staff_has_perm({sub}, estate_id, NULL, 'invites:write') OR auth.staff_has_perm_every_space({sub}, estate_id, space_ids, 'invites:write')))"
+            "AND ((SELECT auth.staff_has_perm({sub}, {estate}, NULL, 'invites:write')) OR auth.staff_has_perm_every_space({sub}, estate_id, space_ids, 'invites:write')))"
         )),
         "{insert}"
     );

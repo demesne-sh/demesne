@@ -133,3 +133,17 @@ runtime's `resolve` (Rust, and TypeScript through WebAssembly) expands a held pe
 SQL definer tests the role's array against a generated
 `<admin>_perm_implied_by(p_perm)` reverse closure with an array overlap. A NULL
 `permissions` column fails closed.
+
+## A term the scope never lets hold
+
+A level that is neither `wildcard` nor `exact` compares its column with the
+caller's claim before every rule of the object, an `@rls predicate` that another
+object borrows included. A rule that asks for `@row(<column>, null)` or
+`@claim("<key>", null)` at such a level can never hold there, and `validate`
+warns of it. Leave the level out of `scoped` and ask `@within(<level>)` where a
+rule needs it, make the level `wildcard` or `exact`, or take the term out.
+
+The warning leaves out a level that a grant widens, and one that an `admit` arm
+drops with `at`. A level that is `wildcard` for some operations alone counts as
+open for all of them. A `require` is not read, since it is asked of the arms that
+drop the level too.

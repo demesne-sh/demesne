@@ -1,0 +1,143 @@
+use demesne_emit_sql::{Sql, definers_sql};
+use demesne_syntax::{Spec, parse, parse_files};
+
+const PROVE: &str = "prove claim span = \"estate\" by estates->spans at claim estate_id\n";
+const HEAD: &str = r#"topology { level estate }
+subject member { anchor estate; reach self; identifies sub; roles none }
+subject surveyor { anchor estate; reach self; identifies surveyor_id; roles none }
+object estates {
+  table estates
+  scoped estate
+  permission view = @scoped @rls maps select
+  permission spans = @claim("office", "head") and @row(state, "open") @rls predicate
+}
+object shelf {
+  table shelves
+  scoped estate
+  permission view = @scoped @rls maps select
+  permission across = @claim("span", "estate") and @row(state, "open") @rls predicate
+}
+"#;
+
+fn spec(prove: &str, book: &str) -> Spec {
+    let src =
+        format!("{HEAD}{prove}object book {{\n  table books\n  scoped estate\n  relation shelf: shelf via object shelf->across on shelf_id\n  {book}\n}}\n");
+    parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"))
+}
+
+fn refusals(s: &Spec) -> String {
+    demesne_emit_sql::validate(s).err().map(|e| e.to_string()).unwrap_or_default()
+}
+
+fn whole(s: &Spec) -> String {
+    let sql = Sql::new(s);
+    let rls = sql.emit_rls().expect("the policies compile");
+    let policies: Vec<String> = rls.policies.into_iter().flat_map(|p| [p.using, p.check]).collect();
+    format!("{}\n{}", policies.join("\n"), definers_sql(&sql.emit_definers().expect("the functions compile")))
+}
+
+const READS: &str = "permission view = shelf + (@claim(\"span\", \"estate\") and @scoped) + (@claim(\"span\", \"beneath\") and @scoped) @rls maps select";
+
+#[test]
+fn every_reading_of_a_proven_value_asks_its_proof_and_no_other_value_does() {
+    let s = spec(PROVE, READS);
+    assert_eq!(refusals(&s), "");
+    let sql = whole(&s);
+    let read: Vec<&str> = sql.split("'span') = ").skip(1).collect();
+    assert!(read.len() >= 3, "{sql}");
+    for rest in read {
+        let shown = &rest[..110.min(rest.len())];
+        let asked = shown.contains("(SELECT auth.estates_can_spans(") || shown.starts_with("'estate') IS TRUE AND auth.shelf_can_across");
+        assert_eq!(rest.starts_with("'estate'"), asked, "{shown}");
+    }
+    assert!(sql.contains("FUNCTION auth.estates_can_spans("), "{sql}");
+}
+
+#[test]
+fn a_grant_by_a_proven_claim_asks_its_proof() {
+    let src = format!(
+        "{}{PROVE}grant wide at floor via claim span = \"estate\" confers select\nobject book {{\n  table books\n  scoped estate > floor\n  relation shelf: shelf via object shelf->across on shelf_id\n  permission view = @scoped @rls maps select\n  permission edit = @scoped and shelf @rls maps update\n}}\n",
+        HEAD.replace("topology { level estate }", "topology { level estate level floor parent estate }")
+    );
+    let s = parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    assert_eq!(refusals(&s), "");
+    let rls = Sql::new(&s).emit_rls().expect("the policies compile");
+    let book = rls.policies.iter().find(|p| p.name == "books_select").expect("the select policy");
+    assert!(book.using.contains("= 'estate') IS TRUE AND (SELECT auth.estates_can_spans("), "{}", book.using);
+}
+
+#[test]
+fn without_a_proof_a_claim_is_read_as_it_was() {
+    let sql = whole(&spec("", READS).without_the_lent_proof());
+    assert!(sql.contains("->> 'span') = 'estate'") && !sql.contains("estates_can_spans"), "{sql}");
+}
+
+trait WithoutTheLentProof {
+    fn without_the_lent_proof(self) -> Self;
+}
+
+impl WithoutTheLentProof for Spec {
+    fn without_the_lent_proof(mut self) -> Self {
+        for o in &mut self.objects {
+            o.perms.retain(|pm| pm.verb != "spans");
+        }
+        self
+    }
+}
+
+#[test]
+fn a_proven_value_is_refused_under_a_not_at_any_depth() {
+    for (what, rule) in [
+        ("directly", "@scoped and shelf and not @claim(\"span\", \"estate\")"),
+        ("inside a group", "@scoped and shelf and not (@row(state, \"shut\") and @claim(\"span\", \"estate\"))"),
+        ("through a borrow", "@scoped and not shelf"),
+    ] {
+        let said = refusals(&spec(PROVE, &format!("permission view = {rule} @rls maps select")));
+        assert!(said.contains("reads it under a `not`"), "{what}: {said}");
+    }
+    let said = refusals(&spec(PROVE, "permission view = @scoped and not shelf @rls maps select"));
+    assert!(said.contains("through auth.shelf_can_across"), "{said}");
+}
+
+#[test]
+fn a_proof_that_reads_its_own_claim_is_refused_with_the_way_there() {
+    for (what, spans, extra) in [
+        ("itself", "@claim(\"span\", \"estate\") and @row(state, \"open\")", ""),
+        ("by a borrow", "main", "  relation main: shelf via object shelf->across on shelf_id\n"),
+    ] {
+        let src = format!("{HEAD}{PROVE}")
+            .replace("@claim(\"office\", \"head\") and @row(state, \"open\")", spans)
+            .replace("  table estates\n  scoped estate\n", &format!("  table estates\n  scoped estate\n{extra}"));
+        let src = format!(
+            "{src}object book {{\n  table books\n  scoped estate\n  relation shelf: shelf via object shelf->across on shelf_id\n  permission view = @scoped and shelf @rls maps select\n}}\n"
+        );
+        let s = parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        let said = refusals(&s);
+        assert!(said.contains("the proof reads the claim it proves, through auth.estates_can_spans"), "{what}: {said}");
+    }
+}
+
+#[test]
+fn a_proof_that_could_not_hold_what_it_says_is_refused() {
+    for (prove, want) in [
+        ("prove claim span = \"estat\" by estates->spans at claim estate_id\n", "no rule reads the claim for that value"),
+        ("prove claim span = \"\" by estates->spans at claim estate_id\n", "it names no value"),
+        ("prove claim sub = \"a\" by estates->spans at claim estate_id\n", "says who or where the caller is"),
+        ("prove claim kind = \"staff\" by estates->spans at claim estate_id\n", "says who or where the caller is"),
+        ("prove claim span = \"estate\" by estates->spans at claim street\n", "names no row to ask the proof of"),
+        ("prove claim span = \"estate\" by manors->spans at claim estate_id\n", "there is no object"),
+        ("prove claim span = \"estate\" by estates->spanning at claim estate_id\n", "has no permission"),
+        ("prove claim span = \"estate\" by estates->view at claim estate_id\n", "is not an `@rls predicate`"),
+    ] {
+        let said = refusals(&spec(prove, READS));
+        assert!(said.contains(want), "{prove}{said}");
+    }
+    assert!(refusals(&spec(&PROVE.repeat(2), READS)).contains("it is proved twice"));
+}
+
+#[test]
+fn a_later_file_cannot_replace_a_proof() {
+    let later = format!("replace {PROVE}");
+    let said = parse_files([("a.demesne", PROVE.as_bytes()), ("b.demesne", later.as_bytes())]).err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(said.contains("a `prove` is not replaced"), "{said}");
+}

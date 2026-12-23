@@ -32,6 +32,10 @@ pub struct Spec {
     pub changelog: Option<Changelog>,
     /// Extensions the spec says its database has.
     pub extensions: Vec<Extension>,
+    /// Claims believed only of a caller for whom a permission holds.
+    pub proofs: Vec<ClaimProof>,
+    /// The claim whose values open ways in that the policies keep in functions of their own.
+    pub outline: Option<Outline>,
 }
 
 impl Spec {
@@ -100,11 +104,50 @@ impl Extension {
     }
 }
 
-/// Who writes the rows of the access changelog.
+/// `prove claim <claim> = "<value>" by <object>-><permission> at claim <at>`: wherever a rule reads that value of the
+/// claim, the permission must hold too, on the row of the object that the claim `at` names.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClaimProof {
+    pub claim: String,
+    pub value: String,
+    pub object: String,
+    pub verb: String,
+    /// The claim that holds the key of the row the permission is asked of.
+    pub at: String,
+    pub pos: Pos,
+}
+
+impl ClaimProof {
+    /// Returns the borrow the proof makes of its permission.
+    #[must_use]
+    pub fn borrow(&self) -> ViaObject {
+        ViaObject { object: self.object.clone(), verb: self.verb.clone(), col: self.at.clone(), ..Default::default() }
+    }
+
+    /// Renders the test the proof stands behind as a spec writes it.
+    #[must_use]
+    pub fn display(&self) -> String {
+        format!("@claim({}, {})", quote(&self.claim), quote(&self.value))
+    }
+}
+
+/// `outline claim <claim> except "<value>", ...`: a policy keeps the ways in that only other values of the claim open
+/// in a function, which it calls for a caller who carries one of them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Outline {
+    pub claim: String,
+    /// The values whose ways in stay in the policy.
+    pub except: Vec<String>,
+    pub pos: Pos,
+}
+
+/// What becomes of the access changelog when the generated triggers don't keep it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Changelog {
     /// `changelog checked`: the application writes each row, and a commit that changes a tracked source without its row is refused.
     Checked,
+    /// `changelog announced`: the triggers send each change with `NOTIFY` and no table keeps it.
+    Announced,
 }
 
 /// Which relation `track owner` records a row's owner through.
@@ -929,6 +972,8 @@ pub struct ViaObject {
     pub op: Option<String>,
     /// `pinned`: the object's containment holds `col` equal to the caller's claim, so the borrow is asked once, at the claim.
     pub pinned: bool,
+    /// `asked once at claim <key>`: a policy asks the borrow once a statement for the rows whose `col` holds the claim's value.
+    pub asked_at: Option<String>,
     /// `admits <op>`: the borrow asks whether the object's policies for the operation admit the row, its admit arms and its `require` included.
     pub admits: Option<String>,
 }
@@ -1350,6 +1395,13 @@ pub enum Builtin {
     },
     /// `@row(<column>, null)`: true of a row whose column is NULL.
     RowNull(String),
+    /// `@kept(<column>, …)`: true of a written row whose columns hold what the stored row holds.
+    Kept(Vec<String>),
+    /// `@listed(<projection>, <column>)`: true of a row whose column holds the key of a row the projection answers.
+    Listed {
+        projection: String,
+        col: String,
+    },
     /// `@claim("<key>", null)`: true of a request that carries no value for the claim.
     ClaimAbsent(String),
     /// `@within(<level> exact)`: true when the row's column at the level is not distinct from the request's claim.
@@ -1362,6 +1414,11 @@ pub enum Builtin {
     },
     /// `@row(<column> holds claim <key>)`: the row's array column has the claim among its elements.
     RowHolds {
+        col: String,
+        claim: String,
+    },
+    /// `@row(<column> contains claim <key>)`: the row's text or jsonb column has the claim's value somewhere in its text.
+    RowContains {
         col: String,
         claim: String,
     },
@@ -1435,7 +1492,10 @@ impl Builtin {
             Builtin::External { func, .. } => format!("@external({func})"),
             Builtin::Row { col, val } => format!("@row({col}, {})", quote(val)),
             Builtin::RowNull(col) => format!("@row({col}, null)"),
+            Builtin::Kept(cols) => format!("@kept({})", cols.join(", ")),
+            Builtin::Listed { projection, col } => format!("@listed({projection}, {col})"),
             Builtin::RowHolds { col, claim } => format!("@row({col} holds claim {claim})"),
+            Builtin::RowContains { col, claim } => format!("@row({col} contains claim {claim})"),
             Builtin::ClaimAbsent(key) => format!("@claim({}, null)", quote(key)),
             Builtin::WithinExact(level) => format!("@within({level} exact)"),
             Builtin::Nearest { lookup, col, claim } => format!("@nearest({lookup}, {col} from claim {claim})"),
@@ -1466,10 +1526,13 @@ impl Builtin {
             Builtin::HoldsAt { .. } | Builtin::HoldsAtGiven { .. } => "holds_at",
             Builtin::HoldsEvery { .. } => "holds_every",
             Builtin::Row { .. } | Builtin::RowNull(_) => "row",
+            Builtin::Kept(_) => "kept",
+            Builtin::Listed { .. } => "listed",
             Builtin::Nearest { .. } => "nearest",
             Builtin::Excluded { .. } => "excluded",
             Builtin::Unexcluded { .. } => "unexcluded",
             Builtin::RowHolds { .. } => "row_holds",
+            Builtin::RowContains { .. } => "row_contains",
             Builtin::Other(name) => name,
         }
     }
@@ -1508,6 +1571,24 @@ impl Term {
         match self.builtin_ref() {
             Some(Builtin::Session(Some(r))) => &r.rel,
             _ => "",
+        }
+    }
+
+    /// Returns the columns a `@kept` term holds to the stored row's, empty for any other term.
+    #[must_use]
+    pub fn kept_cols(&self) -> &[String] {
+        match self.builtin_ref() {
+            Some(Builtin::Kept(cols)) => cols,
+            _ => &[],
+        }
+    }
+
+    /// Returns the projection a `@listed` term asks and the column it looks for, `None` for any other term.
+    #[must_use]
+    pub fn listed(&self) -> Option<(&str, &str)> {
+        match self.builtin_ref() {
+            Some(Builtin::Listed { projection, col }) => Some((projection, col)),
+            _ => None,
         }
     }
 
@@ -1761,6 +1842,15 @@ impl Term {
         }
     }
 
+    /// Returns the column and the claim key of `@row(<column> contains claim <key>)`.
+    #[must_use]
+    pub fn row_contains(&self) -> Option<(&str, &str)> {
+        match self.builtin_ref() {
+            Some(Builtin::RowContains { col, claim }) => Some((col, claim)),
+            _ => None,
+        }
+    }
+
     /// Returns the exclusion and the reason of an `@unexcluded` term.
     #[must_use]
     pub fn unexcluded(&self) -> Option<(&str, &str)> {
@@ -1930,10 +2020,65 @@ impl GivenValue {
 pub enum Matching {
     /// `<column> = <value>`.
     Equals { col: String, value: String },
+    /// `<column> >= <value>`, and `>`, `<=` and `<`: the column stands on that side of the value.
+    Compares { col: String, by: Comparison, value: String },
     /// `<column> holds <value>`: the array column has the value among its elements.
     Holds { col: String, value: String },
     /// `<predicate>(<column or value>, …)`: a declared `external predicate` of the row's columns and the values.
     External { func: String, args: Vec<String> },
+    /// `<column> starts <value> in <language>`: the `tsvector` column has words that begin with the value's.
+    Starts { col: String, value: String, language: TextLanguage },
+    /// `<column> near <value>`: the text column has words close to the value, by the trigrams they share.
+    Near { col: String, value: String },
+    /// `(<test> or <test> …)`: at least one of the tests holds.
+    Any(Vec<Matching>),
+}
+
+impl Matching {
+    /// Returns the single tests this one is made of: those of an `or`, or itself.
+    #[must_use]
+    pub fn tests(&self) -> &[Self] {
+        match self {
+            Self::Any(tests) => tests,
+            _ => std::slice::from_ref(self),
+        }
+    }
+}
+
+/// The side of a value that a column must stand on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Comparison {
+    /// `>=`.
+    AtLeast,
+    /// `>`.
+    MoreThan,
+    /// `<=`.
+    AtMost,
+    /// `<`.
+    LessThan,
+}
+
+impl Comparison {
+    /// Returns the sign, the same in a spec and in SQL.
+    #[must_use]
+    pub const fn sign(self) -> &'static str {
+        match self {
+            Self::AtLeast => ">=",
+            Self::MoreThan => ">",
+            Self::AtMost => "<=",
+            Self::LessThan => "<",
+        }
+    }
+}
+
+/// The text search configuration a `starts` test reads the value in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TextLanguage {
+    /// A value the projection takes.
+    Given(String),
+    /// A configuration the spec names.
+    Named(String),
 }
 
 /// A `projection`: named columns of the rows an expression admits, read without the object's own permission.

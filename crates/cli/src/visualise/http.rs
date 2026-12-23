@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::net::{Shutdown, TcpStream};
 use std::time::Duration;
 
 const MAX_HEADERS: usize = 16 * 1024;
@@ -57,6 +57,13 @@ pub(super) fn read(stream: &mut TcpStream, host: &str) -> Result<Request, String
     let mut body = vec![0; length];
     reader.read_exact(&mut body).map_err(|e| e.to_string())?;
     Ok(Request { method: (*method).into(), path: (*path).into(), body: String::from_utf8(body).map_err(|e| e.to_string())? })
+}
+
+pub(super) fn refuse(stream: &mut TcpStream, body: &[u8]) -> std::io::Result<()> {
+    send(stream, "400 Bad Request", "application/json", body)?;
+    stream.shutdown(Shutdown::Write)?;
+    std::io::copy(&mut stream.take((MAX_HEADERS + MAX_BODY) as u64), &mut std::io::sink())?;
+    Ok(())
 }
 
 pub(super) fn send(stream: &mut TcpStream, status: &str, kind: &str, body: &[u8]) -> std::io::Result<()> {

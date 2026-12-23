@@ -39,7 +39,7 @@ fn depths(s: &[u8]) -> Vec<Option<i32>> {
         .collect()
 }
 
-fn wraps_whole(s: &str) -> bool {
+pub(crate) fn wraps_whole(s: &str) -> bool {
     let b = s.as_bytes();
     if b.first() != Some(&b'(') {
         return false;
@@ -48,7 +48,7 @@ fn wraps_whole(s: &str) -> bool {
     (1..b.len()).find(|&i| b[i] == b')' && d[i] == Some(1)) == Some(b.len() - 1)
 }
 
-fn split_top<'a>(s: &'a str, kw: &str) -> Vec<&'a str> {
+pub(crate) fn split_top<'a>(s: &'a str, kw: &str) -> Vec<&'a str> {
     let b = s.as_bytes();
     let d = depths(b);
     let mut parts = Vec::new();

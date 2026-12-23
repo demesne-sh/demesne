@@ -17,10 +17,13 @@ mod files;
 mod genfn;
 mod hoist;
 mod manifest;
+mod outline;
+mod proofs;
 mod remembered;
 mod rls;
 mod rules_beside;
 mod shown;
+mod stops;
 mod supabase;
 mod tail;
 mod undecided;
@@ -93,6 +96,7 @@ const LONGEST_RULE_BESIDE_A_QUERY: usize = 6000;
 
 pub(crate) const CALL: &str = "demesne_call";
 pub(crate) const BORROWED: &str = "demesne_borrowed";
+pub(crate) const LISTED: &str = "demesne_listed";
 
 impl<'a> Sql<'a> {
     #[must_use]
@@ -179,6 +183,10 @@ pub fn validate(s: &Spec) -> Result<(), Error> {
     errs.extend(validate_async_floor_asymmetry(s).into_iter().map(Finding::unplaced));
     errs.extend(validate_shared_table_names(s).into_iter().map(Finding::unplaced));
     if errs.is_empty() {
+        errs.extend(Sql::new(s).unsound_proofs());
+        errs.extend(Sql::new(s).idle_outline());
+    }
+    if errs.is_empty() {
         errs.extend(Sql::new(s).write_reach().errors);
     }
     refuse_any(errs)
@@ -197,13 +205,18 @@ pub fn validate_warnings(s: &Spec) -> Vec<Finding> {
 /// A `blind` write term that the select permission cannot reach. A transient relation or `@claim` test that a request
 /// carrying no such claim leaves undecided: where an undecided term counts as holding, which refuses the request, and
 /// under a `not` that widens the rule, which reads it as false and admits the request. A term whose claim is in
-/// `carried` is never undecided, so neither is named for it.
+/// `carried` is never undecided, so neither is named for it. A term the object's own scope keeps from ever holding. An `outline` function whose
+/// name Postgres would cut short. A borrow `asked once at claim` that no policy asks by its column.
 #[must_use]
 pub fn validate_warnings_carrying(s: &Spec, carried: &BTreeSet<String>) -> Vec<Finding> {
     let sql = Sql::new(s);
     let mut out = sql.write_reach().warnings;
     out.extend(sql.undecided(carried));
     out.extend(demesne_model::unshown_written_requires(s));
+    out.extend(demesne_model::never_open(s));
+    out.extend(sql.unlisted_holders());
+    out.extend(sql.unnamed_outlines());
+    out.extend(sql.idle_asked_once());
     out
 }
 

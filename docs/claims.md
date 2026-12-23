@@ -23,6 +23,109 @@ A `@claim` is legal only in an `@rls` permission. A claim is read at the row
 layer; a permission that compiles to no policy has no row layer to read it in,
 so the term would be quietly ignored. That is a refusal, not a warning.
 
+## A claim that has to be proven
+
+A claim is believed: whoever mints it decides who passes. Where a value opens
+much, a spec can make the database look for itself:
+
+```demesne spec
+topology { level estate }
+subject person { anchor estate; reach self; identifies sub; roles none }
+prove claim span = "estate" by estates->spans at claim estate_id
+
+object estates {
+  table estates
+  scoped estate
+  relation keeper: person via keeper_id
+  permission view = @scoped @rls maps select
+  permission spans = keeper and @row(state, "open") @rls predicate
+}
+
+object entry {
+  table entries
+  scoped estate
+  permission view = @within(estate) and @row(state, "shown") and @claim("span", "estate") @rls maps select
+}
+```
+
+Wherever a rule reads `span` for `"estate"`, in an `@claim` or in a
+`grant ... via claim`, the permission `spans` must hold too, asked of the row of
+`estates` whose key is the caller's `estate_id`. With no such row the claim is
+not proven. Other values of the claim are read as before.
+
+`spans` is an ordinary `@rls predicate`, so it can ask for a role, a membership
+or a row, with every term a permission takes. It is asked once for each place in
+a statement that reads the value, and only of a caller who carries it.
+
+Four things are refused, each with the way it is reached:
+
+- the value read under a `not`, itself or through a borrow, since whoever failed
+  the proof would be let in there;
+- a proof that reads the claim it proves;
+- a value no rule reads, which is most often one spelt otherwise;
+- a proof of a claim that names a level, a subject or the caller's kind.
+
+A later file cannot `replace` a proof. `<table>_accessors_conditional` still
+lists the claim a caller must carry and does not ask the proof: take the answer
+from `<table>_admits`.
+
+## Ways in that few callers use
+
+Some claims open a way in for one job at a time: an import, a sweep, a send. An
+ordinary request carries none of them, and still pays for each. Postgres copies a
+policy into every statement on its table, sets up the claims it reads each time
+the statement runs, and keeps all of it with the prepared statement. `outline`
+takes those ways in out of the policies:
+
+```demesne spec
+topology { level estate }
+subject person { anchor estate; reach self; identifies sub; roles none }
+outline claim job except "none"
+
+object entry {
+  table entries
+  scoped estate
+  relation writer: person via writer_id
+  permission view = @scoped and (writer + (@claim("job", "none") and @row(state, "shown")) + (@claim("job", "import") and @claim("batch", "open") and @row(state, "draft")) + (@claim("job", "send") and @claim("batch", "open") and @row(state, "ready")) + (@claim("job", "sweep") and @claim("batch", "open") and @row(state, "gone"))) @rls maps select
+}
+```
+
+`writer` and the way in for `"none"` stay in the policy. The other three go to
+the function `auth.entries_select_apart_1(entries)`, and the policy keeps one test
+before its call: that the claim holds `import`, `send` or `sweep`. Each way in
+keeps its own test inside the function. Who is admitted doesn't change.
+
+A call that a way in asks of the claims alone stays in the policy too, beside that
+test, where Postgres asks it once a statement and not once a row.
+
+A way in is taken out only where every path through it needs a value that
+`except` doesn't name, through the rules it borrows too. One that any other
+caller could take stays, as does one that calls an `external predicate`, whose
+volatility the compiler doesn't know, one under a `not`, and a group that reads
+fewer than five claims. The function runs with the caller's rights, as the policy
+does, and is `STABLE`, so it sees the rows the policy sees.
+
+Postgres reads such a function's text as the caller when it is first called, so
+the role the policies are for needs `USAGE` on the definers' schema:
+`GRANT USAGE ON SCHEMA auth TO authenticated;`. A policy alone doesn't need it.
+Without it the callers who carry one of the values get `permission denied for
+schema`, and nobody is admitted by it.
+
+It has a price for a caller who does carry such a value: a call for each row, and
+the row handed over whole. In one measurement that was 1 microsecond a row for
+small rows and 35 for a row with a 41 KB value stored outside it. Name the value
+of a job that reads many large rows after `except` too, and its ways in stay in
+the policy.
+
+The function takes the row as a `record`, so it doesn't stand in the way of a
+migration that drops the table or changes its columns. Called with a row of any
+other table, it raises an error. A column a policy names
+Postgres refuses to drop; one that only such a function names it doesn't, and the
+next call fails. A function a later spec no longer needs stays until you drop it.
+
+Refused: a claim that names a level, a subject or the caller's kind; an empty
+value or one named twice; and a line that takes nothing out.
+
 ## Which side it lands on is the whole story
 
 On a **conjunct** a claim narrows. Beside a relational term, the listing names

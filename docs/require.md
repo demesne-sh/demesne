@@ -218,6 +218,36 @@ Under the purpose every update and every `INSERT … ON CONFLICT DO UPDATE` that
 reaches a row is refused, even one that changes nothing. A lock taken only to ask
 whether the caller may change a row then says yes where the write is refused.
 
+**A column that stays as it was.** `@kept(<column>, …)` is true of a written row whose
+columns hold what the stored row holds:
+
+```demesne context=estate-spaces
+object badge {
+  table badges
+  scoped estate
+  permission view = @scoped @rls maps select
+  permission edit = @scoped @rls maps update
+  require written update = @kept(pool, grade) + (@claim("act", "promote") and @kept(pool) and @row(grade, "gold"))
+}
+```
+
+Everybody leaves both columns alone, but for a promotion, which may set the grade to
+gold. To hold only some callers, name them: `not @claim("act", "sort") + @kept(grade)`.
+A new row is never asked, and an `INSERT … ON CONFLICT DO UPDATE` is asked where it
+updates. The key needs no naming, since the stored row is found by it.
+
+The term calls `<table>_kept_<n>(<key>, ROW(<columns>))`, which compares the values as
+they are stored, so a value that is equal and written otherwise, such as `1.0` over
+`1.00`, counts as a change. It is the only kind of generated function that is
+`VOLATILE`. An update that waits for another's write of the row is judged again
+afterwards, and must be held to what that write left: a `STABLE` function would
+refuse the update that leaves the column alone, and let through the one that puts
+the old value back. `@kept` is refused in any other clause and under a `not`.
+
+Whoever may run SQL as the role may call the function itself, and learn whether a row of
+a given key holds given values, a row they can't read included. Name no column whose value
+can be guessed and mustn't be confirmed.
+
 **The application's check sees only the stored row.** `canEdit`, and a borrow of
 the update, ask the part of the rule that the request settles, its `@claim` and
 `@kind` tests. Every other test counts as met there, plain or under a `not`, as
@@ -245,8 +275,7 @@ So the durable arrangement for an invariant you actually depend on is both:
   policies are not.
 
 A trigger also reaches two things a policy cannot. RLS `WITH CHECK` sees only the
-NEW row, so any rule about **OLD versus NEW** — "this column is immutable after
-insert" — has to be a trigger. And a trigger can be conditioned on `TG_OP`, so an
+NEW row, so a rule about **OLD versus NEW** other than `@kept` has to be a trigger. And a trigger can be conditioned on `TG_OP`, so an
 invariant can be enforced on INSERT without also being enforced on the UPDATE
 path that cleans up rows which predate it.
 

@@ -197,7 +197,7 @@ exit: 0
   "digests": [
     {
       "object": "function auth.doc_acl_grants(text, text, text)",
-      "digest": "168487488b383902fd597699bc0dcc6bd67c2e17b030837fbea05363ab6fe0ac"
+      "digest": "ef7b24709dfd94a260c8a34116db42012e767ecd2b2d26395b494add71a9b629"
     },
     {
       "object": "function auth.docs_accessors_conditional(text)",
@@ -205,27 +205,27 @@ exit: 0
     },
     {
       "object": "function auth.docs_accessors_conditional_shown(text)",
-      "digest": "4fdd5257025d6154301a9aabb68ce61db093a36698fba5bafb8f0686beaad17d"
+      "digest": "26aa2eadd7bbd6fc76eda04e3823bd8e9d37e5957373de957214e77ba7659cd2"
     },
     {
       "object": "function auth.docs_admits(text, jsonb)",
-      "digest": "e07040a336128a236862b19e242e2a3da94ed823e7ae375818c50e8859d6f8c2"
+      "digest": "98bb47b85e7089cac1aa8f222472abec261392b5a874888e90b5726402ee721e"
     },
     {
       "object": "function auth.is_root(text)",
-      "digest": "fec43e18f664c4cbe5ad90c73981cc106ae320a4fd1ad01f5accbdf86ec2ecf2"
+      "digest": "3d7a8d4f5993f263afdcdb3466a9c0b39954f3b3e7c97c469d85f3eb036d0a28"
     },
     {
       "object": "function auth.is_tenant_staff(text, text)",
-      "digest": "8a539dc72aa461a681feab07793db0e8221a4af7c18fd5666f22060cc0022611"
+      "digest": "cba5e85bb18592c1c54ec714c8d118b5094e5b0a308f0648c18f10e3ad2fd55d"
     },
     {
       "object": "function auth.member_can_access_doc(text, text, text)",
-      "digest": "42d3e14ce5e1abade886b1738aaf74d4ee7235ea123c7d766e386da04dc90406"
+      "digest": "ceae01922bf1c55e215b80da1fde719322ea56ad353a1e1a94f77413d36d003a"
     },
     {
       "object": "function auth.staff_has_workspace_role(text, text, text)",
-      "digest": "2565474b1c6d98b7d68fb185320f3e19787ba41ca37bb8c6b3bcdbcd2cac44e6"
+      "digest": "7a4229a36483b32b7f7e167db783acc1a3d160f8c03d426f2af2a6c311da64c5"
     },
     {
       "object": "function auth.workspaces_accessors(text)",
@@ -233,35 +233,35 @@ exit: 0
     },
     {
       "object": "function auth.workspaces_accessors_shown(text)",
-      "digest": "dcf9f24aba15d1b06eab8e143c8b7ed289cc5350c4cdd2437a8a4bb3e1c950c8"
+      "digest": "d404168a12cf68f631e816cc77f8ca02e50ebacceb9225f8ca93c2f26ed7cf78"
     },
     {
       "object": "function auth.workspaces_admits(text, jsonb)",
-      "digest": "43a77296ab46fa1fd65a0494f624d2b74d50355053096fe511303e78a27cf44e"
+      "digest": "d4d5e787e3e10cb4dcdbde410fc4ea98c76eb08fdd1c5fb6f07df3ad4b15f0a9"
     },
     {
       "object": "policy docs_delete on public.docs",
-      "digest": "1ad156b9f4fff60d9c06f98d6a92bb0495419af6adb1075dc4bda1206c02e5a1"
+      "digest": "101dda45c6266a93be547d687840e4e431a565e5bcda43a31ffc3c23f7f9c30e"
     },
     {
       "object": "policy docs_insert on public.docs",
-      "digest": "976bdbac745c27dd46684ff8d59b85ef6f83997bb454f003961c9d0fb58832c8"
+      "digest": "2a575608e15070b8ec673bdab38cdcfd74abea27eb47e47e03d2f6ca2c4c79fd"
     },
     {
       "object": "policy docs_select on public.docs",
-      "digest": "c749480e6541e87802c49867df6b8e0e4ad1d7c36f4042c39fd3213e18f3f79d"
+      "digest": "cc6c8ee53d0e40de177ba7b0ba1b8c33d243a4ec8a4e71a018117ab939ee1040"
     },
     {
       "object": "policy docs_update on public.docs",
-      "digest": "7ed4e927adb6e75cdd9bd3d2fea2fe7e0e50f95c1a7ef6d06a269b22bf8ce259"
+      "digest": "4493d3bb18c1ec3e196b15e6c7b9c34ab73c0412e362a17e8566cf9822ad80c2"
     },
     {
       "object": "policy workspaces_select on public.workspaces",
-      "digest": "82684e9e5e08c48b795077811e3e85849e056383fb656e6f6af47986c288a220"
+      "digest": "387382a7573d304c19e50dfce4ea3a397547cedc18508e0284205388c31de058"
     },
     {
       "object": "policy workspaces_update on public.workspaces",
-      "digest": "b9929d6cce4b2611be2d734e6d9330f33ccb9bd06f55c881fe9ec55e99d35f56"
+      "digest": "89541bf9f252aac3c508d14835e3ff5752e79547600e6c6214d8939a0ec3207a"
     },
     {
       "object": "rls public.docs",

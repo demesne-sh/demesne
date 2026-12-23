@@ -17,23 +17,31 @@ REVOKE EXECUTE ON FUNCTION auth.operator_perm_implied_by(text) FROM PUBLIC, auth
 
 CREATE OR REPLACE FUNCTION auth.operator_has_perm(user_id text, check_tenant_id text, check_project_id text, p_perm text)
 RETURNS boolean
-LANGUAGE sql
+LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
 SET search_path = public, pg_temp
+SET plan_cache_mode = force_generic_plan
 AS $$
-  SELECT user_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'sub') AND (EXISTS (SELECT 1 FROM role_assignments ra JOIN roles r ON r.id = ra.role_id WHERE ra.principal_kind = 'admin' AND ra.principal_id = user_id AND (ra.tenant_id IS NULL OR ra.tenant_id = check_tenant_id) AND (ra.project_id IS NULL OR ra.project_id = check_project_id) AND ra.revoked_at IS NULL AND r.permissions::text[] && auth.operator_perm_implied_by(p_perm)));
+#variable_conflict use_column
+BEGIN
+  RETURN user_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'sub') AND (EXISTS (SELECT 1 FROM role_assignments ra JOIN roles r ON r.id = ra.role_id WHERE ra.principal_kind = 'admin' AND ra.principal_id = user_id AND (ra.tenant_id IS NULL OR ra.tenant_id = check_tenant_id) AND (ra.project_id IS NULL OR ra.project_id = check_project_id) AND ra.revoked_at IS NULL AND r.permissions::text[] && auth.operator_perm_implied_by(p_perm)));
+END
 $$;
 GRANT EXECUTE ON FUNCTION auth.operator_has_perm(text, text, text, text) TO PUBLIC;
 
 CREATE OR REPLACE FUNCTION auth.platform_has_perm(user_id text, p_perm text)
 RETURNS boolean
-LANGUAGE sql
+LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
 SET search_path = public, pg_temp
+SET plan_cache_mode = force_generic_plan
 AS $$
-  SELECT user_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'sub') AND (EXISTS (SELECT 1 FROM role_assignments ra JOIN roles r ON r.id = ra.role_id WHERE ra.principal_kind = 'admin' AND ra.principal_id = user_id AND ra.tenant_id IS NULL AND ra.project_id IS NULL AND ra.revoked_at IS NULL AND p_perm = ANY(r.permissions)));
+#variable_conflict use_column
+BEGIN
+  RETURN user_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'sub') AND (EXISTS (SELECT 1 FROM role_assignments ra JOIN roles r ON r.id = ra.role_id WHERE ra.principal_kind = 'admin' AND ra.principal_id = user_id AND ra.tenant_id IS NULL AND ra.project_id IS NULL AND ra.revoked_at IS NULL AND p_perm = ANY(r.permissions)));
+END
 $$;
 GRANT EXECUTE ON FUNCTION auth.platform_has_perm(text, text) TO PUBLIC;
 
@@ -45,12 +53,12 @@ ALTER TABLE public.tenants FORCE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS documents_select ON public.documents;
 CREATE POLICY documents_select ON public.documents FOR SELECT TO authenticated
-    USING ((tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') AND project_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'project_id') AND (auth.operator_has_perm((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'), tenant_id, project_id, 'content:read') OR auth.operator_has_perm((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'), tenant_id, project_id, 'content:write'))));
+    USING ((tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') AND project_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'project_id') AND ((SELECT auth.operator_has_perm((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'), (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id'), (SELECT current_setting('request.jwt.claims', true)::json ->> 'project_id'), 'content:read')) OR (SELECT auth.operator_has_perm((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'), (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id'), (SELECT current_setting('request.jwt.claims', true)::json ->> 'project_id'), 'content:write')))));
 
 DROP POLICY IF EXISTS documents_update ON public.documents;
 CREATE POLICY documents_update ON public.documents FOR UPDATE TO authenticated
-    USING ((tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') AND project_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'project_id') AND (auth.operator_has_perm((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'), tenant_id, project_id, 'content:write'))))
-    WITH CHECK ((tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') AND project_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'project_id') AND (auth.operator_has_perm((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'), tenant_id, project_id, 'content:write'))));
+    USING ((tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') AND project_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'project_id') AND ((SELECT auth.operator_has_perm((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'), (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id'), (SELECT current_setting('request.jwt.claims', true)::json ->> 'project_id'), 'content:write')))))
+    WITH CHECK ((tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') AND project_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'project_id') AND ((SELECT auth.operator_has_perm((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'), (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id'), (SELECT current_setting('request.jwt.claims', true)::json ->> 'project_id'), 'content:write')))));
 
 DROP POLICY IF EXISTS tenants_delete ON public.tenants;
 CREATE POLICY tenants_delete ON public.tenants FOR DELETE TO authenticated

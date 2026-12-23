@@ -42,7 +42,7 @@ fn a_group_of_another_subject_is_refused_until_it_says_which_claim_matches_its_m
     }
     let said = bare.replace("on team_id;", "on team_id from claim sub;");
     let sql = emitted(&said).unwrap_or_else(|e| panic!("{e}"));
-    assert!(sql.contains(&format!("(auth.tc_member(team_id, {}) AND {} IS NULL)", claim("sub"), claim("customer_id"))), "{sql}");
+    assert!(sql.contains(&format!("({} IS NULL AND auth.tc_member(team_id, {}))", claim("customer_id"), claim("sub"))), "{sql}");
 }
 
 #[test]
@@ -60,7 +60,7 @@ fn a_group_of_two_subjects_shows_both_claims_and_matches_each_when_it_names_them
     assert!(e.contains(&format!("`relation team: customer | staff {TEAM} from claim customer_id | sub`")), "{e}");
     let sql = emitted(&bare.replace("on team_id;", "on team_id from claim customer_id | sub;")).unwrap_or_else(|e| panic!("{e}"));
     assert!(sql.contains(&format!("auth.tc_member(team_id, {}) OR", claim("customer_id"))), "{sql}");
-    assert!(sql.contains(&format!("(auth.tc_member(team_id, {}) AND {} IS NULL)", claim("sub"), claim("customer_id"))), "{sql}");
+    assert!(sql.contains(&format!("({} IS NULL AND auth.tc_member(team_id, {}))", claim("customer_id"), claim("sub"))), "{sql}");
     let owners = emitted(&bare.replace("on team_id;", "on team_id from claim customer_id;")).unwrap_or_else(|e| panic!("{e}"));
     assert!(!owners.contains(&claim("sub")), "naming the owner's claim alone matches the owner's members alone:\n{owners}");
 }

@@ -16,6 +16,8 @@ pub(crate) enum Tok {
     RParen,
     Gt,
     Ge,
+    Lt,
+    Le,
     Ne,
     Plus,
     Pipe,
@@ -42,6 +44,8 @@ impl fmt::Display for Tok {
             Tok::RParen => ")",
             Tok::Gt => ">",
             Tok::Ge => ">=",
+            Tok::Lt => "<",
+            Tok::Le => "<=",
             Tok::Ne => "<>",
             Tok::Plus => "+",
             Tok::Pipe => "|",
@@ -159,8 +163,10 @@ impl Lexer<'_> {
             b'<' => {
                 if self.peek_at(1) == b'>' {
                     self.tok(Tok::Ne, "<>", line, 2)
+                } else if self.peek_at(1) == b'=' {
+                    self.tok(Tok::Le, "<=", line, 2)
                 } else {
-                    return Err(Error::at(line, "unexpected '<' (expected '<>')"));
+                    self.tok(Tok::Lt, "<", line, 1)
                 }
             }
             b'"' => return self.lex_string(),

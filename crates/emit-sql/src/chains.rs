@@ -371,10 +371,21 @@ fn kept_plan(f: &mut GenFn) {
     f.language = Language::Plpgsql;
 }
 
-pub(crate) fn plans_kept(mut fns: Vec<GenFn>, chains: &[String]) -> Vec<GenFn> {
-    if chains.is_empty() {
-        return fns;
+/// Writes each yes-or-no function that another one calls in PL/pgSQL, whose plan the session keeps: Postgres plans an SQL
+/// function that isn't folded into its caller again at each such call.
+fn answers_plans_kept(fns: &mut [GenFn]) {
+    for f in fns.iter_mut().filter(|f| f.language == Language::Sql && f.returns.is_empty() && !f.raw_body && f.arms.is_empty()) {
+        f.language = Language::Plpgsql;
     }
+}
+
+pub(crate) fn plans_kept(fns: Vec<GenFn>, chains: &[String]) -> Vec<GenFn> {
+    let mut fns = if chains.is_empty() { fns } else { chain_plans_kept(fns, chains) };
+    answers_plans_kept(&mut fns);
+    fns
+}
+
+fn chain_plans_kept(mut fns: Vec<GenFn>, chains: &[String]) -> Vec<GenFn> {
     let texts: Vec<String> = fns.iter().map(GenFn::create_sql).collect();
     let calls: Vec<String> = fns.iter().map(|f| format!("{}.{}(", f.schema(), f.name)).collect();
     let mut inside: Vec<bool> = fns.iter().map(|f| chains.contains(&f.name)).collect();
@@ -439,6 +450,11 @@ fn asks_the_copy(f: &mut GenFn, call: &str, copy: &str, bound: &Bound) -> bool {
     asked
 }
 
+/// Whether the function runs with the rights of a caller who may run it directly, and so can't call a revoked copy.
+fn as_the_caller(f: &GenFn) -> bool {
+    f.security == Security::Invoker && f.execute == Execute::Public
+}
+
 fn called_inside(mut fns: Vec<GenFn>, inside: &[bool]) -> Vec<GenFn> {
     let mut copies = Vec::new();
     for i in 0..inside.len() {
@@ -449,8 +465,8 @@ fn called_inside(mut fns: Vec<GenFn>, inside: &[bool]) -> Vec<GenFn> {
         }
         let (call, copy) = (format!("{}.{}(", fns[i].schema(), fns[i].name), format!("{}.{name}(", fns[i].schema()));
         let mut asked = false;
-        for j in (0..inside.len()).filter(|&j| j != i) {
-            asked |= asks_the_copy(&mut fns[j], &call, &copy, &bound);
+        for (_, caller) in fns.iter_mut().enumerate().filter(|(j, f)| *j != i && *j < inside.len() && !as_the_caller(f)) {
+            asked |= asks_the_copy(caller, &call, &copy, &bound);
         }
         if asked {
             copies.push(GenFn {

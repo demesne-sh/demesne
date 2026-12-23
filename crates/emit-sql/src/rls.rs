@@ -1,7 +1,8 @@
 use crate::chains::HOP;
 use crate::error::Error;
-use crate::genfn::{Arg, definer_call};
-use crate::{Asks, BORROWED, Binds, Borrow, CALL, Reads, Sql};
+use crate::genfn::{Arg, GenFn, definer_call};
+use crate::stops::Stops;
+use crate::{Asks, BORROWED, Binds, Borrow, CALL, LISTED, Reads, Sql};
 use demesne_gocompat::{fmt_slice, quote};
 use demesne_model::SpecExt;
 use demesne_model::analysis::{
@@ -94,6 +95,22 @@ impl RlsResult {
         }
         b
     }
+}
+
+/// The columns each `@kept` term of the object holds to the stored row's, each list once.
+pub(crate) fn kept_lists(obj: &Object) -> Vec<&[String]> {
+    let mut lists: Vec<&[String]> = Vec::new();
+    for t in obj.written_require().into_iter().flat_map(|rq| rq.tree.leaves()) {
+        if !t.kept_cols().is_empty() && !lists.contains(&t.kept_cols()) {
+            lists.push(t.kept_cols());
+        }
+    }
+    lists
+}
+
+pub(crate) fn kept_fn(obj: &Object, cols: &[String]) -> String {
+    let at = kept_lists(obj).iter().position(|list| *list == cols).unwrap_or_default();
+    format!("{}_kept_{}", obj.table, at + 1)
 }
 
 fn op_policy(obj: &Object, op: &str, name: String, pred: &str, restrictive: bool) -> Policy {
@@ -352,12 +369,84 @@ impl Sql<'_> {
     ///
     /// The topology is invalid, or a permission cannot be compiled to a policy predicate.
     pub fn emit_rls(&self) -> Result<RlsResult, Error> {
-        self.rls_result().map_err(Error::unplaced)
+        self.outlined_policies().map(|(res, _)| res).map_err(Error::unplaced)
     }
 
-    fn rls_result(&self) -> R<RlsResult> {
-        let policy = Sql { borrow: Borrow::ByRows, asks: Asks::OncePerStatement, ..*self };
-        policy.rls_policies()
+    pub(crate) fn outlined_policies(&self) -> R<(RlsResult, Vec<GenFn>)> {
+        let policy = self.of_a_policy();
+        let mut res = policy.rls_policies()?;
+        let (fns, _) = policy.outlined(&mut res);
+        policy.claims_first(&mut res);
+        policy.borrows_asked_once(&mut res);
+        Ok((res, fns))
+    }
+
+    fn borrows_asked_once(&self, res: &mut RlsResult) {
+        for policy in &mut res.policies {
+            let relations = self.s.objects.iter().filter(|o| o.name == policy.object).flat_map(|o| &o.relations);
+            let calls: BTreeMap<String, String> = relations
+                .filter_map(|r| match &r.repr {
+                    Repr::Object(vo) => vo.asked_at.as_ref().map(|key| (vo, self.id_claim(key))),
+                    _ => None,
+                })
+                .map(|(vo, claim)| {
+                    let (f, col) = (format!("{}.{}", self.s.definer_schema(), vo.function_name()), &vo.col);
+                    let each = format!("{f}({col})");
+                    let asked = format!("(CASE WHEN {col} = {claim} THEN (SELECT {f}({claim})) ELSE {each} END)");
+                    (each, asked)
+                })
+                .collect();
+            for (each, asked) in &calls {
+                policy.using = policy.using.replace(each, asked);
+                policy.check = policy.check.replace(each, asked);
+            }
+        }
+    }
+
+    pub(crate) fn idle_asked_once(&self) -> Vec<demesne_syntax::Finding> {
+        let Ok(res) = self.of_a_policy().rls_policies() else { return Vec::new() };
+        let called = |o: &Object, call: &str| res.policies.iter().any(|p| p.object == o.name && (p.using.contains(call) || p.check.contains(call)));
+        let marked = self.s.objects.iter().flat_map(|o| o.relations.iter().map(move |r| (o, r)));
+        marked
+            .filter_map(|(o, r)| match &r.repr {
+                Repr::Object(vo) => vo.asked_at.as_ref().map(|key| (o, r, vo, key)),
+                _ => None,
+            })
+            .filter(|(o, _, vo, _)| !called(o, &format!("{}.{}({})", self.s.definer_schema(), vo.function_name(), vo.col)))
+            .map(|(o, r, _, key)| {
+                demesne_syntax::Finding::at(
+                    r.pos.line,
+                    format!(
+                        "relation {} of object {} is `asked once at claim {key}`, and no policy of the object asks it by its column, so the words change nothing: drop them",
+                        quote(&r.name),
+                        quote(&o.name)
+                    ),
+                )
+            })
+            .collect()
+    }
+
+    pub(crate) fn unoutlined_policies(&self) -> R<RlsResult> {
+        self.of_a_policy().rls_policies()
+    }
+
+    pub(crate) fn whole_policies(&self) -> R<RlsResult> {
+        let policy = self.of_a_policy();
+        let mut res = policy.rls_policies()?;
+        policy.claims_first(&mut res);
+        Ok(res)
+    }
+
+    pub(crate) fn of_a_policy(&self) -> Self {
+        Sql { borrow: Borrow::ByRows, asks: Asks::OncePerStatement, ..*self }
+    }
+
+    fn claims_first(&self, res: &mut RlsResult) {
+        let stops = Stops::new(self.s);
+        for policy in &mut res.policies {
+            policy.using = stops.before_calls(self, &policy.using);
+            policy.check = stops.before_calls(self, &policy.check);
+        }
     }
 
     fn rls_policies(&self) -> R<RlsResult> {
@@ -401,17 +490,17 @@ impl Sql<'_> {
         }
     }
 
-    pub(crate) fn edit_point_check_sql(&self, o: &Object) -> R<String> {
+    pub(crate) fn edit_point_check_sql(&self, stops: &Stops<'_>, o: &Object) -> R<String> {
         match o.perms.iter().find(|pm| pm.has_layer("rls") && pm.maps() == "update") {
-            Some(upd) => self.perm_point_check_sql(o, upd),
+            Some(upd) => self.perm_point_check_sql(stops, o, upd),
             None => Ok(String::new()),
         }
     }
 
-    pub(crate) fn perm_point_check_sql(&self, o: &Object, pm: &Perm) -> R<String> {
+    pub(crate) fn perm_point_check_sql(&self, stops: &Stops<'_>, o: &Object, pm: &Perm) -> R<String> {
         let virt = self.virtual_levels()?;
         let cust = self.s.owner_subject(leaf(o));
-        let pred = self.admission_with_require(o, pm, cust, &virt)?;
+        let pred = stops.before_calls(self, &self.admission_with_require(o, pm, cust, &virt)?);
         if pred.is_empty() {
             return Ok(String::new());
         }
@@ -653,7 +742,7 @@ impl Sql<'_> {
         {
             return Ok(only);
         }
-        Ok(path_preds.iter().map(|p| format!("({p})")).collect::<Vec<_>>().join(" OR "))
+        Ok(format!("({})", path_preds.iter().map(|p| format!("({p})")).collect::<Vec<_>>().join(" OR ")))
     }
 
     fn containment_col_pred(&self, obj: &Object, lvl: &Level, inject: &Inject, op: &str) -> String {
@@ -751,7 +840,7 @@ impl Sql<'_> {
     }
 
     fn claim_reach_predicate(&self, g: &Grant) -> String {
-        format!("{} = {}", self.claim(g.claim_key()), quote_literal(g.claim_value()))
+        self.claim_is(g.claim_key(), g.claim_value())
     }
 
     pub(crate) fn object_admission_for(&self, obj: &Object, op: &str, virt: &Virtual) -> R<String> {
@@ -951,6 +1040,13 @@ impl Sql<'_> {
         Ok(definer_call(&format!("{}.is_{}_{}", schema, level, self.s.admin_name()), &args))
     }
 
+    fn listed_sql(&self, obj: &Object, t: &Term) -> R<String> {
+        let (name, col) = t.listed().expect("a listed term carries its projection and column");
+        let (other, p) = demesne_model::listed::projection(self.s, name).ok_or_else(|| format!("{} names no projection", t.display()))?;
+        let key = demesne_model::listed::key_returned(other, p).ok_or_else(|| format!("{} asks a projection that returns no key", t.display()))?;
+        Ok(format!("{}.{col} IN (SELECT {LISTED}.{key} FROM {}.{name}() AS {LISTED})", obj.table, self.s.definer_schema()))
+    }
+
     fn rls_emit_builtin(&self, obj: &Object, pm: &Perm, t: &Term, rels: &Rels, cust_claim: &str) -> Option<R<Vec<String>>> {
         let b = t.builtin();
         Some(match b {
@@ -960,12 +1056,17 @@ impl Sql<'_> {
             "session" => self.rls_emit_session(obj, pm, t, rels, cust_claim),
             "kind" => Ok(vec![format!("{} = {}", self.claim("kind"), quote_literal(t.kind_val()))]),
             "claim" if t.claim_absent() => Ok(vec![format!("{} IS NULL", self.claim(t.claim_key()))]),
-            "claim" => Ok(vec![format!("{} = {}", self.claim(t.claim_key()), quote_literal(t.claim_val()))]),
+            "claim" => Ok(vec![self.claim_is(t.claim_key(), t.claim_val())]),
+            "listed" => self.listed_sql(obj, t).map(|sql| vec![sql]),
             "excluded" => self.excluded_sql(obj, t).map(|sql| vec![sql]),
             "unexcluded" => Ok(Vec::new()),
             "row_holds" => {
                 let (col, claim) = t.row_holds().expect("a row_holds term carries its column and claim");
                 Ok(vec![format!("{col} @> ARRAY[{}]", self.id_claim(claim))])
+            }
+            "row_contains" => {
+                let (col, claim) = t.row_contains().expect("a row_contains term carries its column and claim");
+                Ok(vec![format!("strpos({col}::text, NULLIF({}, '')) > 0", self.claim(claim))])
             }
             "row" | "element" | "slot" | "clock" => Ok(vec![row_term_sql(t)]),
             "slot_held" => {
@@ -1771,7 +1872,7 @@ impl Sql<'_> {
     }
 
     pub(crate) fn borrowed_by_its_rows(&self, vo: &ViaObject) -> Option<&Object> {
-        if !matches!(self.borrow, Borrow::ByRows) || self.definer_body || self.reads_per_call() || vo.admits.is_some() {
+        if !matches!(self.borrow, Borrow::ByRows) || self.definer_body || self.reads_per_call() || vo.admits.is_some() || vo.asked_at.is_some() {
             return None;
         }
         let other = self.s.object_by_name(&vo.object)?;
@@ -1901,6 +2002,10 @@ impl Sql<'_> {
         }
         if b == "unexcluded" {
             return Ok(Vec::new());
+        }
+        if b == "kept" {
+            let kept = kept_fn(obj, t.kept_cols());
+            return Ok(vec![format!("{}.{kept}({}, ROW({}))", self.s.definer_schema(), obj.pk(), t.kept_cols().join(", "))]);
         }
         if b == "excluded" {
             return Ok(vec![self.excluded_sql(obj, t)?]);

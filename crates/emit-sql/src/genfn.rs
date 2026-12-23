@@ -175,6 +175,8 @@ pub struct GenFn {
     /// Whose rights the function runs with.
     pub security: Security,
     pub bound: Option<Bound>,
+    /// Whether each call reads the tables as they stand at that moment and not as the statement found them.
+    pub volatile: bool,
     /// What a copy of the function in PL/pgSQL reads in place of the claims.
     pub kept: Option<KeptClaim>,
     /// The parameter the generator filled from a principal. A function PUBLIC may run answers only when it is one of the caller's own claims.
@@ -210,7 +212,10 @@ impl GenFn {
             Language::Sql => "sql",
             Language::Plpgsql => "plpgsql",
         };
-        let mut body = format!("  SELECT {};", self.body);
+        let mut body = match self.language {
+            Language::Sql => format!("  SELECT {};", self.body),
+            Language::Plpgsql => format!("#variable_conflict use_column\nBEGIN\n  RETURN {};\nEND", self.body),
+        };
         if self.raw_body {
             body.clone_from(&self.body);
         }
@@ -223,12 +228,13 @@ impl GenFn {
         let mut sql = self.before_sql();
         write!(
             sql,
-            "CREATE OR REPLACE FUNCTION {}.{}({})\nRETURNS {}\nLANGUAGE {}\nSTABLE\n{}SECURITY {}\nSET search_path = {}, pg_temp\n{}AS $$\n{}\n$$;",
+            "CREATE OR REPLACE FUNCTION {}.{}({})\nRETURNS {}\nLANGUAGE {}\n{}\n{}SECURITY {}\nSET search_path = {}, pg_temp\n{}AS $$\n{}\n$$;",
             self.schema(),
             self.name,
             self.sig(),
             returns,
             lang,
+            if self.volatile { "VOLATILE" } else { "STABLE" },
             strict,
             match self.security {
                 Security::Definer => "DEFINER",
