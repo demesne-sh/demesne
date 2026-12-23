@@ -177,7 +177,7 @@ fn a_row_of_another_table_raises_and_is_never_answered() {
     for (what, row) in [("another table's", format!("ROW({values})::{rows}.twin")), ("no table's", format!("ROW({values})"))] {
         for after in ["before a row of its own", "after one"] {
             let said = db.query_one(&format!("SELECT {auth}.shelves_select_apart_1({row})"), &[]).expect_err(what);
-            assert_eq!(said.code().map(|c| c.code()), Some("42846"), "{what}, {after}: {said:?}");
+            assert_eq!(said.code().map(postgres::error::SqlState::code), Some("42846"), "{what}, {after}: {said:?}");
             let of_its_own: Option<bool> = db.query_one(&format!("SELECT {auth}.shelves_select_apart_1({own})"), &[]).expect("its own row").get(0);
             assert_eq!(of_its_own, Some(true));
         }

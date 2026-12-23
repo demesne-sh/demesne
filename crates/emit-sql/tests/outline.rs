@@ -50,7 +50,7 @@ fn ways() -> String {
 #[test]
 fn the_ways_in_of_the_other_values_are_kept_in_a_function_called_for_those_values_alone() {
     let (using, made) = compiled(LINE, &format!("@scoped and (keeper + (@claim(\"act\", \"plain\") and {OPEN}) + {})", ways()));
-    let [f] = &made[..] else { panic!("one function: {made:?}") };
+    let [f] = &*made else { panic!("one function: {made:?}") };
     let call = format!("(({ACT} = ANY (ARRAY['move', 'sort', 'tidy'])) IS TRUE AND auth.shelves_select_apart_1(shelves.*))");
     assert!(using.contains(&call), "{using}");
     assert!(using.contains("= 'plain'") && using.contains("keeper_id") && !using.contains("'front'"), "the others stay: {using}");
