@@ -282,3 +282,15 @@ fn within_claims_asks_the_requests_levels_and_needs_none_of_the_rows() {
     assert_eq!(check.params.len(), 2, "the access and the id, and no level of the row");
     assert!(refusal(&declared(&person.replace(" within claims", ""))).is_some_and(|e| e.contains("which the object is not scoped at")));
 }
+
+#[test]
+fn a_listing_whose_exclusion_only_claims_answer_has_no_empty_group() {
+    let held = BARRED.replace("  kind \"member\" named\n", "  kind \"team\" held teams_held\n  kind \"crew\" held crews_held\n");
+    assert_ne!(held, BARRED);
+    let src = spec(&held, &format!("{COVERS}{READS}"));
+    let s = demesne_syntax::parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    demesne_emit_sql::validate(&s).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    let all = demesne_emit_sql::definers_sql(&Sql::new(&s).emit_definers().expect("the definers compile"));
+    assert!(all.contains("FROM bars x") || all.contains("JOIN bars x"), "the listing asks the exclusion:\n{all}");
+    assert!(all.contains("a.principal_kind IN ('member') AND (false))") && !all.contains("AND ())"), "{all}");
+}

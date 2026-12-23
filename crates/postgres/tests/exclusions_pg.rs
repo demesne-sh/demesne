@@ -125,9 +125,9 @@ impl Bar {
 const THE_DOC: (&str, &str) = ("doc", "d1");
 const NAMED: (&str, &str) = ("staff", "ann");
 
-fn install(db: &mut Client) {
+fn install(db: &mut Client, spec: &str) {
     db.batch_execute("SELECT pg_advisory_lock(55918)").expect("one test at a time");
-    let s = demesne_syntax::parse(&format!("definers schema \"{AUTH}\"\ntables schema \"{ROWS}\"\n{SPEC}")).expect("the spec parses");
+    let s = demesne_syntax::parse(&format!("definers schema \"{AUTH}\"\ntables schema \"{ROWS}\"\n{spec}")).expect("the spec parses");
     demesne_emit_sql::validate(&s).expect("the spec validates");
     let sql = demesne_emit_sql::Sql::new(&s);
     let (defs, rls) = (sql.emit_definers().expect("the definers compile"), sql.emit_rls().expect("the policies compile"));
@@ -219,9 +219,13 @@ fn pairs(want: &[(&str, &str)]) -> Vec<(String, Option<String>)> {
 }
 
 fn connect() -> Client {
+    connect_with(SPEC)
+}
+
+fn connect_with(spec: &str) -> Client {
     let url = std::env::var("DEMESNE_PG_URL").ok().filter(|v| !v.is_empty()).expect("set $DEMESNE_PG_URL to run the exclusion checks against a live Postgres");
     let mut db = Client::connect(&url, NoTls).expect("connect to $DEMESNE_PG_URL");
-    install(&mut db);
+    install(&mut db, spec);
     db
 }
 
@@ -459,4 +463,19 @@ fn the_listing_names_nobody_an_exclusion_would_judge_on_a_row_at_no_level() {
         found
     };
     assert_eq!(listed(&mut db), pairs(&[("staff", "bob"), ("team", "t1")]), "the spared owner and a team, and no other person");
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn the_listing_of_an_exclusion_only_claims_answer_loads_and_leaves_everybody_in() {
+    let kinds = SPEC.find("  kind \"staff\" named\n").expect("the first kind")..SPEC.find("}\nobject doc {").expect("the first object");
+    let held = format!("{}  kind \"team\" held teams_held\n  kind \"crew\" held crews_held\n{}", &SPEC[..kinds.start], &SPEC[kinds.end..]);
+    let mut db = connect_with(&held);
+    db.batch_execute(&format!("SET search_path = {ROWS}")).expect("the search path");
+    let all = pairs(&[("staff", "ann"), ("staff", "bob"), ("staff", "cat"), ("team", "t1")]);
+    for who in [("team", "t1"), ("crew", "c1")] {
+        assert_eq!(rows(&mut db, &[bar(THE_DOC, who)], BOB, "docs_accessors"), all, "{who:?}");
+        assert!(!reads(&mut db, &[bar(THE_DOC, who)], ANN, "d1"), "{who:?} is refused all the same");
+    }
+    assert!(reads(&mut db, &[], ANN, "d1"));
 }

@@ -192,6 +192,9 @@ impl Judged<'_> {
             };
             people.extend(by.map(|by| format!("({of} AND {by})")));
         }
+        if people.is_empty() {
+            people.push("false".into());
+        }
         format!("({} AND ({}))", self.a_person(sql, spared), people.join(" OR "))
     }
 
