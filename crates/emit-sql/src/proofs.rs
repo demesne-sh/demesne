@@ -73,12 +73,22 @@ fn compares_the_next(before: &str) -> bool {
     }
 }
 
+/// Whether a `NOT` stands ahead of what an `IN` or an `= ANY` looks for in the next bracket: `NOT x IN (…)`.
+fn turned_before_its_operand(before: &str, parts: &[Part]) -> bool {
+    let looked_for = before.strip_suffix(" IN").or_else(|| before.strip_suffix(" = ANY"));
+    let Some(mut ahead) = looked_for.filter(|x| !x.ends_with(" NOT")).map(str::trim_end) else { return false };
+    while let Some(part) = parts.iter().find(|p| ahead.ends_with(')') && p.close + 1 == ahead.len()) {
+        ahead = &ahead[..part.open];
+    }
+    ahead.trim_end_matches(|c: char| !c.is_whitespace() && c != '(').trim_end().ends_with("NOT")
+}
+
 fn turn_of(sql: &str, (open, close): (usize, usize), parts: &[Part]) -> Turn {
     let (before, after) = (sql[..open].trim_end(), sql[close + 1..].trim_start());
     if let Some(row) = compared_with(after) {
         return Turn::ByTheRow(row);
     }
-    if COMPARES.iter().any(|w| after.starts_with(w)) || compares_the_next(before) {
+    if COMPARES.iter().any(|w| after.starts_with(w)) || compares_the_next(before) || turned_before_its_operand(before, parts) {
         return Turn::Untold;
     }
     if let Some(row) = before.strip_suffix(" THEN").and_then(|b| b.rsplit_once("CASE WHEN ")).map(|(_, row)| row).filter(|row| !row.contains(" WHEN ")) {
@@ -623,6 +633,10 @@ mod tests {
             ("(CASE WHEN a THEN (@)) AND (@)", vec![None, admits]),
             ("IF (@) AND b", vec![None]),
             ("(a OR (@)", vec![None]),
+            ("NOT x = ANY (SELECT a FROM t WHERE (@)) AND (@)", vec![None, admits]),
+            ("NOT t.x IN (SELECT a FROM t WHERE (@))", vec![None]),
+            ("NOT (a, b) IN (SELECT a, b FROM t WHERE (@))", vec![None]),
+            ("NOT a AND x IN (SELECT a FROM t WHERE (@))", vec![admits]),
             ("(@) IS NULL OR x <> (@)", vec![None, None]),
             ("NOT EXISTS (SELECT 1 FROM t WHERE (CASE WHEN s.r = 'must' THEN (@) ELSE (@) END) IS NOT DISTINCT FROM (s.r = 'must'))", vec![None, None]),
             ("NOT EXISTS (SELECT 1 FROM t WHERE (CASE WHEN s.r = 'must' THEN (@) ELSE (@) END) IS DISTINCT FROM (s.r <> 'must'))", vec![None, None]),
