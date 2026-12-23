@@ -9,6 +9,15 @@ A claim that a spec proves can now be read under a `not`, in a `none`, and in th
 whoever carries it is kept out, proven or not. It was refused before. See
 `docs/claims.md`. A spec with no `prove` line compiles to the same SQL.
 
+### A hop can ask a rule of the row it names
+
+`@required_at(<record column> for <operation>)` in a composition's `path` asks the
+object's `require` for the operation at the row a hop names, and
+`@required_at(<record column>, <permission>)` asks one `@rls predicate` permission
+there. A route then ends at a middle row that bars the caller. See `docs/chains.md`.
+In the syntax crate `Builtin` has the variant `RequiredAt`, with the enum `RequiredOf`
+and the method `Term::required_at`. A spec without the term compiles to the same SQL.
+
 ## v18.1.0
 
 ### A borrow asked together for the rows a setting names

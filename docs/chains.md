@@ -75,6 +75,29 @@ relation under: member via composition doc_routes(below_id, above_id) where chai
 is then the slot of that composition: it is written where that composition
 binds a slot, and only there. Anything else is refused.
 
+**A hop that asks a rule of its row.** A route can pass through a row that no
+rule in the route names, and the caller may be barred there. `@required_at` asks
+whether the caller passes the row a hop names. It has two forms:
+
+- `@required_at(<record column> for <operation>)` asks the object's whole
+  `require` for the operation.
+- `@required_at(<record column>, <permission>)` asks one permission of the
+  object, marked `@rls predicate`. Use it where a hop should ask less than the
+  whole `require`: a change whose route passes a row the caller can't read but
+  isn't barred from changing, say.
+
+```
+every h in route_hops(route) (
+    (@slot(kind, "live") and @holds_at(doc_id, rule for update))
+  + (@slot(kind, "middle") and @required_at(doc_id, may_pass_change)) )
+```
+
+The row must exist: a route through a row that is gone doesn't hold. Where a
+composition is followed under a `not` or inside a `none`, a rule that can't be
+decided counts as passed, so the exclusion stands. A `require` or permission
+that itself follows a composition with a `path` is refused, through a borrow
+too, and so is one that isn't there.
+
 Because the hop is judged when the row is read, a change at a middle row ends
 or gives access at once, in the same transaction, with nothing to maintain.
 
