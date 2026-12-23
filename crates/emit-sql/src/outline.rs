@@ -69,8 +69,9 @@ impl Outliner<'_> {
         let ways = self.claims.read_as(&ClaimText::in_a_column(CALL, CLAIMS), &self.stops.before_calls(self.sql, ways));
         let setting = quote_literal(self.sql.claims_setting().0);
         let body = format!(
-            "#variable_conflict use_column\nBEGIN\n  RETURN (SELECT ({ways}) FROM (SELECT ({ROW}).*) AS {}, (SELECT NULLIF(current_setting({setting}, true), '')::jsonb AS {CLAIMS} OFFSET 0) AS {CALL});\nEND",
-            p.table
+            "#variable_conflict use_column\nBEGIN\n  RETURN (SELECT ({ways}) FROM (SELECT ({ROW}::{rows}.{table}).*) AS {table}, (SELECT NULLIF(current_setting({setting}, true), '')::jsonb AS {CLAIMS} OFFSET 0) AS {CALL});\nEND",
+            rows = self.sql.s.table_schema(),
+            table = p.table,
         );
         let name = match self.fns.iter().find(|f| f.body == body && f.name.starts_with(&format!("{}_apart_", p.name))) {
             Some(made) => made.name.clone(),
@@ -83,7 +84,7 @@ impl Outliner<'_> {
                 }
                 self.fns.push(GenFn {
                     name: name.clone(),
-                    params: vec![Param::typed(ROW, format!("{}.{}", self.sql.s.table_schema(), p.table))],
+                    params: vec![Param::typed(ROW, "record")],
                     body,
                     raw_body: true,
                     language: Language::Plpgsql,
