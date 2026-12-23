@@ -145,15 +145,15 @@ fn a_function_with_a_name_postgres_would_cut_short_is_not_made_and_the_writer_is
 #[test]
 fn what_a_way_in_asks_of_the_claims_alone_stays_in_the_policy_and_the_rest_is_kept_apart() {
     let src = shelf(LINE, "@scoped and (keeper + (@claim(\"act\", \"sort\") and estate and @claim(\"desk\", \"front\") and @row(state, \"open\")) + (@claim(\"act\", \"move\") and estate and @claim(\"desk\", \"back\") and @row(state, \"open\")) + (@claim(\"act\", \"tidy\") and @claim(\"desk\", \"front\") and @claim(\"lamp\", \"lit\") and @claim(\"door\", \"shut\") and @claim(\"bell\", \"rung\") and @row(state, \"open\")))")
-        .replace("object shelf {", "object estate {\n  table estates\n  level estate\n  scoped estate\n  permission view = @scoped @rls maps select\n  permission open = @scoped and @row(state, \"open\") @rls predicate\n}\nobject shelf {")
-        .replace("  permission view = @scoped and (keeper", "  relation estate: estate via object estate->open on estate_id\n  permission view = @scoped and (keeper");
+        .replace("object shelf {", "object estate_rules {\n  table estates\n  scoped estate\n  permission view = @scoped @rls maps select\n  permission open = @within(estate) and @row(state, \"open\") @rls predicate\n}\nobject shelf {")
+        .replace("  permission view = @scoped and (keeper", "  relation estate: estate_rules via object estate_rules->open on estate_id\n  permission view = @scoped and (keeper");
     let s = checked(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
     let sql = Sql::new(&s);
     let using = sql.emit_rls().expect("the policies compile").policies.into_iter().find(|p| p.name == "shelves_select").expect("the select policy").using;
     let made: Vec<_> = sql.emit_definers().expect("the functions compile").into_iter().filter(|f| f.name.contains("_apart_")).collect();
-    let once = format!("(SELECT auth.estate_can_open({}))", sql.claim("estate_id"));
+    let once = format!("(SELECT auth.estate_rules_can_open({}))", sql.claim("estate_id"));
     assert_eq!(using.matches(&once).count(), 1, "the two ways that ask it share it: {using}");
     assert!(using.contains(&format!("(({ACT} = ANY (ARRAY['move', 'sort'])) IS TRUE AND {once} AND auth.shelves_select_apart_")), "{using}");
     assert_eq!(made.len(), 2, "the way that asks nothing of the claims by a call has a function without it: {made:?}");
-    assert!(made.iter().all(|f| !f.body.contains("estate_can_open(")), "{made:?}");
+    assert!(made.iter().all(|f| !f.body.contains("estate_rules_can_open(")), "{made:?}");
 }
