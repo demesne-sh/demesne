@@ -210,7 +210,10 @@ impl GenFn {
             Language::Sql => "sql",
             Language::Plpgsql => "plpgsql",
         };
-        let mut body = format!("  SELECT {};", self.body);
+        let mut body = match self.language {
+            Language::Sql => format!("  SELECT {};", self.body),
+            Language::Plpgsql => format!("#variable_conflict use_column\nBEGIN\n  RETURN {};\nEND", self.body),
+        };
         if self.raw_body {
             body.clone_from(&self.body);
         }

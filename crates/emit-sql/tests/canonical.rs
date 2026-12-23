@@ -24,12 +24,12 @@ fn rbac_gates_reads_on_any_role_and_writes_on_the_permission() {
     let sql = Sql::new(&s);
     let res = sql.emit_rls().expect("the rbac example emits");
     let sub = sql.claim("sub");
-    let sel = policy(&res, "resources_select");
-    assert!(sel.using.contains(&format!("auth.staff_has_resource_role({sub}, tenant_id, project_id)")), "{}", sel.using);
-    let upd = policy(&res, "resources_update");
-    assert!(upd.using.contains(&format!("auth.staff_has_perm({sub}, tenant_id, project_id, 'resource:write')")), "{}", upd.using);
-    assert!(!upd.using.contains("staff_has_resource_role"), "{}", upd.using);
     let (tenant, project) = (sql.claim("tenant_id"), sql.claim("project_id"));
+    let sel = policy(&res, "resources_select");
+    assert!(sel.using.contains(&format!("(SELECT auth.staff_has_resource_role({sub}, {tenant}, {project}))")), "{}", sel.using);
+    let upd = policy(&res, "resources_update");
+    assert!(upd.using.contains(&format!("(SELECT auth.staff_has_perm({sub}, {tenant}, {project}, 'resource:write'))")), "{}", upd.using);
+    assert!(!upd.using.contains("staff_has_resource_role"), "{}", upd.using);
     for p in [sel, upd] {
         assert!(
             p.using.contains(&format!("tenant_id = {tenant}")) && p.using.contains(&format!("project_id = {project}")),

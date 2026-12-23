@@ -384,8 +384,6 @@ fn borrowed_plans_kept(fns: &mut [GenFn]) {
     }
     let yes_or_no = |f: &GenFn| f.language == Language::Sql && f.returns.is_empty() && !f.raw_body && f.arms.is_empty();
     for f in fns.iter_mut().filter(|f| yes_or_no(f) && called.contains(&f.name)) {
-        f.body = format!("#variable_conflict use_column\nBEGIN\n  RETURN {};\nEND", f.body);
-        f.raw_body = true;
         f.language = Language::Plpgsql;
     }
 }

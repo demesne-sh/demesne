@@ -154,9 +154,12 @@ object estate_rules {
 }
 ";
 
+const ASKS_THE_ESTATE: &str = "object desk {\n  table desks\n  scoped estate\n  relation estate: estate_rules via object estate_rules->open on estate_id\n  permission view = @within(estate) and estate @rls maps select\n}\n";
+
 fn estate_policy(relations: &str, rule: &str) -> String {
-    let src =
-        format!("{HEAD}{ASKED_OF_THE_ESTATE}object book {{\n  table books\n  scoped estate\n  {relations}\n  permission view = {rule} @rls maps select\n}}\n");
+    let src = format!(
+        "{HEAD}{ASKED_OF_THE_ESTATE}object book {{\n  table books\n  scoped estate\n  {relations}\n  permission view = {rule} @rls maps select\n}}\n{ASKS_THE_ESTATE}"
+    );
     let s = parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
     demesne_emit_sql::validate(&s).unwrap_or_else(|e| panic!("{e}\n{src}"));
     let rls = Sql::new(&s).emit_rls().expect("the policies compile");
@@ -180,7 +183,7 @@ fn a_call_stays_on_its_row_where_only_another_way_in_holds_the_column_to_the_cla
 #[test]
 fn a_column_held_to_a_claim_in_one_way_in_says_nothing_beside_the_union() {
     let relations = "relation own: made via shelf_id\n  relation shelf: shelf via object shelf->lending on shelf_id";
-    let got = estate_policy(relations, "(own + @row(state, \"open\")) and shelf");
+    let got = estate_policy(relations, "(own + (@claim(\"desk\", \"front\") and @row(state, \"open\"))) and shelf");
     assert!(got.contains("auth.shelf_can_lending(shelf_id)") && !got.contains(&format!("shelf_can_lending({MADE})")), "{got}");
 }
 
@@ -194,7 +197,7 @@ fn a_call_under_a_not_stays_on_its_row() {
 #[test]
 fn a_way_in_costs_no_call_where_a_cheaper_one_opens() {
     let relations = "relation shelf: shelf via object shelf->lending on shelf_id\n  relation moved: shelf via object shelf->moving on shelf_id";
-    let got = policy(relations, "@row(state, \"kept\") + shelf + moved");
+    let got = policy(relations, "(@claim(\"desk\", null) and @row(state, \"kept\")) + shelf + moved");
     let at = |s: &str| got.find(s).unwrap_or_else(|| panic!("{s}: {got}"));
     assert!(at("'kept'") < at("can_moving(") && at("can_moving(") < at("can_lending("), "{got}");
 }

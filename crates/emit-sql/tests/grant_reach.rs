@@ -97,28 +97,28 @@ fn using(sql: &str, policy: &str) -> String {
 #[test]
 fn on_a_one_level_object_the_terms_bind_a_caller_who_comes_in_by_a_grant() {
     let sql = emitted(SPEC);
-    assert_eq!(using(&sql, "ledgers_select"), format!("(({REACH} OR ({STANDS})) AND ((state = 'open')))"));
-    assert_eq!(using(&sql, "ledgers_update"), format!("(({REACH} OR ({STANDS})) AND ((state = 'open')))"));
+    assert_eq!(using(&sql, "ledgers_select"), format!("(((state = 'open')) AND (({STANDS}) OR {REACH}))"));
+    assert_eq!(using(&sql, "ledgers_update"), format!("(((state = 'open')) AND (({STANDS}) OR {REACH}))"));
 }
 
 #[test]
 fn on_a_levels_own_table_the_terms_bind_a_caller_who_comes_in_by_a_grant() {
-    assert_eq!(using(&emitted(SPEC), "spaces_select"), format!("(({REACH} OR ({STANDS})) AND ((state = 'open')))"));
+    assert_eq!(using(&emitted(SPEC), "spaces_select"), format!("(((state = 'open')) AND (({STANDS}) OR {REACH}))"));
 }
 
 #[test]
 fn on_an_object_with_a_lower_level_the_grant_widens_its_own_level_as_it_did() {
-    assert_eq!(using(&emitted(SPEC), "notes_select"), format!("(({STANDS} OR {REACH}) AND {SPACE} AND ((state = 'open')))"));
+    assert_eq!(using(&emitted(SPEC), "notes_select"), format!("({SPACE} AND ((state = 'open')) AND ({STANDS} OR {REACH}))"));
 }
 
 #[test]
 fn a_permission_that_is_the_scope_alone_emits_what_it_did() {
-    assert_eq!(using(&emitted(SPEC), "memos_select"), format!("{REACH} OR ({STANDS})"));
+    assert_eq!(using(&emitted(SPEC), "memos_select"), format!("({STANDS}) OR {REACH}"));
 }
 
 #[test]
 fn a_grant_named_in_the_permission_passes_without_the_other_terms_as_it_did() {
-    assert_eq!(using(&emitted(SPEC), "passbooks_select"), format!("{REACH} OR ({STANDS} AND ((state = 'open')))"));
+    assert_eq!(using(&emitted(SPEC), "passbooks_select"), format!("({STANDS} AND ((state = 'open'))) OR {REACH}"));
 }
 
 #[test]
@@ -137,7 +137,7 @@ fn a_predicate_another_object_borrows_binds_the_grant_the_same_way() {
     let (reach, stands) = (read_from_the_call(REACH), read_from_the_call(STANDS));
     let binding = "FROM (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::jsonb AS claims OFFSET 0) AS demesne_call;";
     assert!(
-        sql.contains(&format!("WHERE ledgers.id = p_ledger_id AND ((({reach} OR ({stands})) AND ((state = 'open'))))) {binding}")),
+        sql.contains(&format!("WHERE ledgers.id = p_ledger_id AND ((((state = 'open')) AND (({stands}) OR {reach})))) {binding}")),
         "the borrowed predicate, reading the claims its call parsed once:\n{sql}"
     );
 }
@@ -147,8 +147,8 @@ fn a_reach_the_object_declares_for_an_operation_passes_there_and_is_bound_elsewh
     let sql = emitted(DECLARED);
     let unscoped = "estate_id IN (SELECT auth.audits_reach_unscoped_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub')))";
     let any = "estate_id IN (SELECT auth.audits_reach_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub')))";
-    assert_eq!(using(&sql, "books_select"), format!("{unscoped} OR ({STANDS} AND ((state = 'open')))"));
-    assert_eq!(using(&sql, "books_update"), format!("(({any} OR ({STANDS})) AND ((state = 'open')))"));
+    assert_eq!(using(&sql, "books_select"), format!("({STANDS} AND ((state = 'open'))) OR {unscoped}"));
+    assert_eq!(using(&sql, "books_update"), format!("(((state = 'open')) AND (({STANDS}) OR {any}))"));
 }
 
 #[test]
@@ -205,7 +205,7 @@ fn a_pinned_borrow_is_emitted_where_the_permission_names_the_grant() {
     let pinned = "(SELECT auth.memo_can_view((SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id')))";
     assert_eq!(
         pred,
-        format!("{REACH} OR ({STANDS} AND (({pinned})))"),
+        format!("({STANDS} AND (({pinned}))) OR {REACH}"),
         "the grant's holders pass by the named grant, and the pinned call binds only callers the scope holds"
     );
 }
@@ -222,7 +222,7 @@ fn on_a_one_level_object_an_admit_arm_and_a_projection_take_the_grants_reach_as_
     );
     assert_ne!(spec, SPEC, "the ledger takes the arm");
     let sql = emitted(&spec);
-    assert_eq!(using(&sql, "ledgers_select"), format!("((({REACH} OR ({STANDS})) AND ((state = 'open')))) OR (({REACH} OR ({STANDS})) AND ({AUDITOR}))"));
+    assert_eq!(using(&sql, "ledgers_select"), format!("((((state = 'open')) AND (({STANDS}) OR {REACH}))) OR (({AUDITOR}) AND (({STANDS}) OR {REACH}))"));
     assert!(sql.contains(&format!("SELECT ledgers.id::text FROM ledgers WHERE ({REACH} OR ({STANDS})) AND ({AUDITOR});")), "the projection:\n{sql}");
 }
 
@@ -272,8 +272,8 @@ fn pinned_under(spec: &str, view: &str) -> String {
 #[test]
 fn a_grant_two_subjects_reach_by_is_named_for_both_and_binds_both_where_it_is_not() {
     let sql = emitted(&with_agent(SPEC, "control"));
-    assert_eq!(using(&sql, "passbooks_select"), format!("{REACH} OR {AGENT} OR ({STANDS} AND ((state = 'open')))"));
-    assert_eq!(using(&sql, "ledgers_select"), format!("(({REACH} OR {AGENT} OR ({STANDS})) AND ((state = 'open')))"));
+    assert_eq!(using(&sql, "passbooks_select"), format!("({STANDS} AND ((state = 'open'))) OR {REACH} OR {AGENT}"));
+    assert_eq!(using(&sql, "ledgers_select"), format!("(((state = 'open')) AND (({STANDS}) OR {REACH} OR {AGENT}))"));
     let pinned = emitted(&pinned_under(&with_agent(SPEC, "control"), "(@scoped and in_open_memo) + via grant support"));
     assert!(using(&pinned, "ledgers_select").starts_with(&format!("{REACH} OR {AGENT} OR ({STANDS} AND ")), "{pinned}");
 }
@@ -282,7 +282,7 @@ fn a_grant_two_subjects_reach_by_is_named_for_both_and_binds_both_where_it_is_no
 fn a_grant_named_adds_nothing_only_where_it_widens_the_level_for_every_subject_it_reaches() {
     let helper_within = |agent: &str| with_agent(SPEC, agent).replace("subject helper { anchor control;", "subject helper { anchor estate;");
     let sql = emitted(&helper_within("control"));
-    assert_eq!(using(&sql, "passbooks_select"), format!("{AGENT} OR (({STANDS} OR {REACH}) AND ((state = 'open')))"));
+    assert_eq!(using(&sql, "passbooks_select"), format!("{AGENT} OR (((state = 'open')) AND ({STANDS} OR {REACH}))"));
     let why = refusal(&helper_within("estate"));
     assert!(why.contains("object \"passbook\" permission \"view\": `via grant support` adds nothing here"), "{why}");
 }
@@ -305,5 +305,5 @@ fn on_the_grants_own_table_naming_the_grant_admits_no_subject_v4_did_not() {
         "object approval {\n  table approvals\n  scoped estate\n  permission view = (@scoped and @row(state, \"open\")) + via grant support @rls maps select\n}\n\nobject memo {",
         1,
     );
-    assert_eq!(using(&emitted(&own), "approvals_select"), format!("{REACH} OR ({STANDS} AND ((state = 'open')))"));
+    assert_eq!(using(&emitted(&own), "approvals_select"), format!("({STANDS} AND ((state = 'open'))) OR {REACH}"));
 }

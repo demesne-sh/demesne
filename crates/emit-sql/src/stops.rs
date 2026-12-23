@@ -247,7 +247,8 @@ impl Rewrite<'_> {
     }
 
     fn asks_the_request_alone(&self, atom: &str) -> bool {
-        let call = atom.strip_prefix("(SELECT ").and_then(|s| s.strip_suffix(')')).unwrap_or(atom);
+        let set = atom.split_once(" IN ").filter(|(column, _)| is_column(column)).map_or(atom, |(_, set)| set);
+        let Some(call) = set.strip_prefix("(SELECT ").and_then(|s| s.strip_suffix(')')) else { return false };
         self.stops.call(call).is_some_and(|(_, args)| split_top(args, ", ").into_iter().all(|arg| self.is_settled(arg)))
     }
 
