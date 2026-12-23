@@ -138,11 +138,9 @@ fn a_chain_followed_for_reading_stands_for_the_requires_only_where_that_asks_rea
     let err = refusal("the permission asks who reads the far row and the require who may change it", &changes(both).replace(next, &read));
     assert!(err.contains("asks may_edit for update") && err.contains("admits a caller whom `require edit` refuses"), "{err}");
     assert!(!err.contains("asks may_pass for select"), "for reading the two ask alike: {err}");
-    let followed = changes(&format!("{both} followed for select"));
-    compiled(&followed.replace(next, &read)).unwrap_or_else(|e| panic!("both ask reading in every rule: {e}"));
-    let narrower = refusal("the require asks who reads the far row and the permission who may change it", &followed);
-    assert!(narrower.contains("asks may_edit for update"), "{narrower}");
-    compiled(&spec(&format!("{ASKS} followed for select"), &narrowed())).unwrap_or_else(|e| panic!("in a rule for reading the word changes nothing: {e}"));
+    let err = refusal("the require's chain asks reading, so nothing would ask its far end who may change it", &changes(&format!("followed for select {both}")));
+    assert!(err.contains("is followed for select alone, so nothing would ask it"), "{err}");
+    compiled(&spec(&format!("followed for select {ASKS}"), &narrowed())).unwrap_or_else(|e| panic!("in a rule for reading the word changes nothing: {e}"));
 }
 
 #[test]
