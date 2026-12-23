@@ -243,7 +243,18 @@ pub struct ExcludedUse {
     pub narrowed: Option<String>,
     /// `within claims`: the exclusions asked are those of the request's own levels, not of the row's.
     pub within_claims: bool,
+    /// `scopes for <access> as <name>`: a function that answers which scopes keep the caller out.
+    pub scopes: Option<ExcludedScopes>,
     pub pos: Pos,
+}
+
+/// `scopes for <access> as <name>`: the function that lists each scope an exclusion keeps the caller out of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExcludedScopes {
+    /// What the exclusions it lists take away.
+    pub access: String,
+    /// The function's name.
+    pub name: String,
 }
 
 /// One way an exclusion covers a row: a scope kind, and the row's column that holds the scope's id.
@@ -789,6 +800,8 @@ pub struct ViaEdge {
     pub key: Option<String>,
     /// `on <column>` on a keyed edge: the row column the edge's object must equal, the primary key when absent.
     pub on: Option<String>,
+    /// `on <column> or <key>` on a keyed edge: the object's key, asked where the column is null, or `None` where a null column names nobody.
+    pub or_key: Option<String>,
     /// `where <column> = "<value>"` on a keyed edge: a literal the edge must also hold.
     pub filter: Option<(String, String)>,
     /// `slot <column> [from <declared column>]`: the edge column that must equal a column of the declared row an `every` or `none` has bound.
@@ -904,6 +917,7 @@ impl SomeScope {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ViaComposition {
     pub table: String,
     pub child_col: String,
@@ -912,8 +926,45 @@ pub struct ViaComposition {
     pub kind_val: Option<String>,
     /// `slot <column> from <declared column>`: only hops whose column equals the bound declared row's are followed.
     pub slot: Option<(String, String)>,
+    /// `on <column> or <key>`: the closure is asked by the column's value, and by the object's key where the column is null, or `None` where
+    /// it is asked by the key alone.
+    pub on: Option<(String, String)>,
     /// `path <column> along ( <expression> )`: a hop counts only when the expression holds of the rows declared for its path key.
     pub path: Option<CompPath>,
+    /// `followed for <operation>`: the one operation the composition is followed for, whichever rule names it, or `None` where it is
+    /// followed for the operation of the rule it stands in.
+    pub followed_for: Option<String>,
+    /// `asks <permission> for <operation>, …`: what the row at the far end is asked for an operation in place of the object's `require`.
+    pub asks: Vec<FarEndAsk>,
+}
+
+impl ViaComposition {
+    /// Returns the permission the row at the far end is asked for `op` in place of the object's `require`, or `None` where it is asked the
+    /// `require`.
+    #[must_use]
+    pub fn asked_for(&self, op: &str) -> Option<&str> {
+        self.asks.iter().find(|ask| ask.op == op).map(|ask| ask.permission.as_str())
+    }
+
+    /// Returns the operation the composition is followed for in a rule for `op`.
+    #[must_use]
+    pub fn followed_in<'a>(&'a self, op: &'a str) -> &'a str {
+        self.followed_for.as_deref().unwrap_or(op)
+    }
+
+    /// Whether some rule can follow the composition for `op`.
+    #[must_use]
+    pub fn may_follow_for(&self, op: &str) -> bool {
+        self.followed_in(op) == op
+    }
+}
+
+/// `<permission> for <operation>` in a composition's `asks`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FarEndAsk {
+    pub permission: String,
+    pub op: String,
 }
 
 /// `path <column> along ( <expression> )` on `via composition`.
@@ -974,6 +1025,8 @@ pub struct ViaObject {
     pub pinned: bool,
     /// `asked once at claim <key>`: a policy asks the borrow once a statement for the rows whose `col` holds the claim's value.
     pub asked_at: Option<String>,
+    /// `asked together in setting <name>`: a policy asks the borrow once a statement for every row the setting `request.<name>` names.
+    pub asked_in: Option<String>,
     /// `admits <op>`: the borrow asks whether the object's policies for the operation admit the row, its admit arms and its `require` included.
     pub admits: Option<String>,
 }
@@ -987,6 +1040,22 @@ impl ViaObject {
         match &self.op {
             Some(op) => format!("{}_can_{}_for_{}", self.object, self.verb, op),
             None => format!("{}_can_{}", self.object, self.verb),
+        }
+    }
+
+    /// The function that answers the borrow for every row the setting names, or `None` where the borrow isn't asked together.
+    #[must_use]
+    pub fn named_function_name(&self) -> Option<String> {
+        self.asked_in.as_ref().map(|setting| format!("{}_named_in_{setting}", self.function_name()))
+    }
+
+    /// Renders how a policy asks the borrow once a statement, as a spec writes it, or `None` where it asks it of each row.
+    #[must_use]
+    pub fn asked(&self) -> Option<String> {
+        match (&self.asked_at, &self.asked_in) {
+            (Some(key), _) => Some(format!("asked once at claim {key}")),
+            (None, Some(name)) => Some(format!("asked together in setting {name}")),
+            (None, None) => None,
         }
     }
 
@@ -1312,8 +1381,18 @@ pub struct Term {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TermKind {
-    Ref { ident: String, walk_verb: Option<String> },
-    Mode { col: String, val: String, scope: Option<String> },
+    /// A relation, or a grant relation's access class. `on` holds `on <column> or <key>` after a grant relation: the grants asked are those
+    /// of the row the column names, and the row's own where it is null.
+    Ref {
+        ident: String,
+        walk_verb: Option<String>,
+        on: Option<(String, String)>,
+    },
+    Mode {
+        col: String,
+        val: String,
+        scope: Option<String>,
+    },
     Grant(String),
     Builtin(Builtin),
 }
@@ -1323,6 +1402,15 @@ pub enum TermKind {
 pub struct SessionRel {
     pub rel: String,
     pub subjects: Vec<String>,
+}
+
+/// What `@required_at` asks of the row a hop names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RequiredOf {
+    /// The object's whole `require` for the operation.
+    Operation(String),
+    /// A permission of the object marked `@rls predicate`.
+    Permission(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1382,6 +1470,18 @@ pub enum Builtin {
         slot: Option<String>,
         given: String,
         op: Option<String>,
+    },
+    /// `@required_at(<record column> for <operation>)` and `@required_at(<record column>, <permission>)`: the row the bound declared row
+    /// names passes the object's `require` for the operation, or the permission.
+    #[non_exhaustive]
+    RequiredAt {
+        record: String,
+        asked: RequiredOf,
+    },
+    /// `@gone(<relation>)`: the composition's table names, for this row, a row that isn't there.
+    #[non_exhaustive]
+    Gone {
+        relation: String,
     },
     /// `@holds(<perm> every <column> at <level>)`: the permission is held at every value an array column names at a level.
     HoldsEvery {
@@ -1488,6 +1588,9 @@ impl Builtin {
                 let op = op.as_ref().map(|op| format!(" for {op}")).unwrap_or_default();
                 format!("@holds_at({record}, {element}{slot} given {given}{op})")
             }
+            Builtin::Gone { relation } => format!("@gone({relation})"),
+            Builtin::RequiredAt { record, asked: RequiredOf::Operation(op) } => format!("@required_at({record} for {op})"),
+            Builtin::RequiredAt { record, asked: RequiredOf::Permission(verb) } => format!("@required_at({record}, {verb})"),
             Builtin::HoldsEvery { perm, col, level } => format!("@holds({perm} every {col} at {level})"),
             Builtin::External { func, .. } => format!("@external({func})"),
             Builtin::Row { col, val } => format!("@row({col}, {})", quote(val)),
@@ -1524,6 +1627,8 @@ impl Builtin {
             Builtin::Slot { .. } => "slot",
             Builtin::SlotHeld { .. } => "slot_held",
             Builtin::HoldsAt { .. } | Builtin::HoldsAtGiven { .. } => "holds_at",
+            Builtin::RequiredAt { .. } => "required_at",
+            Builtin::Gone { .. } => "gone",
             Builtin::HoldsEvery { .. } => "holds_every",
             Builtin::Row { .. } | Builtin::RowNull(_) => "row",
             Builtin::Kept(_) => "kept",
@@ -1551,6 +1656,15 @@ impl Term {
         match &self.kind {
             TermKind::Ref { ident, .. } => ident,
             _ => "",
+        }
+    }
+
+    /// Returns the column and the key of `<grant relation> on <column> or <key>`.
+    #[must_use]
+    pub fn asked_on(&self) -> Option<(&str, &str)> {
+        match &self.kind {
+            TermKind::Ref { on: Some((column, key)), .. } => Some((column, key)),
+            _ => None,
         }
     }
 
@@ -1791,6 +1905,24 @@ impl Term {
         }
     }
 
+    /// Returns the record column of `@required_at(…)` and what it asks of the row.
+    #[must_use]
+    pub fn required_at(&self) -> Option<(&str, &RequiredOf)> {
+        match self.builtin_ref() {
+            Some(Builtin::RequiredAt { record, asked }) => Some((record, asked)),
+            _ => None,
+        }
+    }
+
+    /// Returns the composition relation of `@gone(<relation>)`.
+    #[must_use]
+    pub fn gone(&self) -> Option<&str> {
+        match self.builtin_ref() {
+            Some(Builtin::Gone { relation }) => Some(relation),
+            _ => None,
+        }
+    }
+
     /// Returns the expression in the brackets of a `some`, `every` or `none` term.
     #[must_use]
     pub fn bracketed(&self) -> Option<&PermNode> {
@@ -1906,8 +2038,9 @@ impl Term {
         match &self.kind {
             TermKind::Grant(g) => format!("via grant {g}"),
             TermKind::Builtin(b) => b.display(),
-            TermKind::Ref { ident, walk_verb: Some(v) } => format!("{ident}->{v}"),
-            TermKind::Ref { ident, walk_verb: None } => ident.clone(),
+            TermKind::Ref { ident, walk_verb: Some(v), .. } => format!("{ident}->{v}"),
+            TermKind::Ref { ident, walk_verb: None, on: Some((column, key)) } => format!("{ident} on {column} or {key}"),
+            TermKind::Ref { ident, walk_verb: None, on: None } => ident.clone(),
             TermKind::Mode { col, val, scope: None } => format!("mode {col} = {}", quote(val)),
             TermKind::Mode { col, val, scope: Some(s) } => format!("mode {col} = {} for {s}", quote(val)),
         }

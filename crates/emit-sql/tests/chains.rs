@@ -348,7 +348,7 @@ fn a_chain_is_refused_where_nothing_could_judge_it() {
         (
             "a hop tested by a relation",
             spec("  nested 0", "path trail along (every h in doc_trail_hops(trail) (@slot(kind, \"live\") and shared))", VIEW),
-            "a hop is tested with `@slot` and `@holds_at`",
+            "a hop is tested with `@slot`, `@holds_at` and `@required_at`",
         ),
         (
             "an unknown operation",
@@ -637,4 +637,160 @@ fn a_chain_passes_its_own_statement_to_the_chains_it_follows_and_only_where_it_h
     let top = &named(&nested, "doc_composition_under_write").body;
     holds(top, &["auth.doc_composition_lent_0(docs.id, 'write', demesne_slot.param)"]);
     lacks(top, &["auth.doc_composition_lent(docs.id, 'write', demesne_slot.param, p_statement)"]);
+}
+
+const ASKED: &str = "(@slot(kind, \"live\") and @holds_at(doc_id, rule slot field))";
+
+fn asks_middle(term: &str, declared: &str) -> String {
+    let path = path().replace(ASKED, &format!("({ASKED} + (@slot(kind, \"middle\") and {term}))"));
+    spec("  nested 0", &path, VIEW).replace("@rls maps select\n", &format!("@rls maps select\n{declared}"))
+}
+
+const PASSES: &str = "  permission may_pass = @claim(\"kind\", \"staff\") @rls predicate\n";
+const REQUIRED: &str = "  require view = @within(estate) and @claim(\"kind\", \"staff\")\n";
+const PASSES_ELEMENTS: &str = "  permission may_pass = some w in rules_live prefix \"write.\" held rules_held (every s in rule_slots(rule) where role = \"require\" (@slot(kind, \"edge\") and shared) and none s in rule_slots(rule) where role = \"except\" (@slot(kind, \"edge\") and shared)) @rls predicate\n";
+
+#[test]
+fn a_hop_asks_a_rule_of_the_row_it_names() {
+    for (term, declared, name) in [
+        ("@required_at(doc_id, may_pass)", PASSES, "doc_passes_may_pass"),
+        ("@required_at(doc_id, may_pass)", PASSES_ELEMENTS, "doc_passes_may_pass"),
+        ("@required_at(doc_id for select)", REQUIRED, "doc_required_for_select"),
+    ] {
+        let src = asks_middle(term, declared);
+        let parsed = demesne_syntax::parse(&src).expect("parses");
+        let demesne_syntax::Repr::Composition(vc) = &parsed.objects[0].relations[1].repr else { panic!("a composition") };
+        assert!(vc.path.as_ref().expect("a path").along.display().contains(term), "{term} displays as written");
+        let (_, defs) = compiled(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        let asked = named(&defs, name);
+        assert!(asked.strict, "a hop with no row passes nothing");
+        holds(&asked.body, &["EXISTS (SELECT 1 FROM docs WHERE docs.id = p_doc_id AND ("]);
+        lacks(&asked.body, &["IS NOT FALSE)"]);
+        holds(&named(&defs, &format!("{name}_upper")).body, &[" IS NOT FALSE)"]);
+        holds(&named(&defs, "doc_composition_lent").body, &[&format!("auth.{name}(demesne_slot.doc_id)")]);
+        holds(&named(&defs, "doc_composition_lent_upper").body, &[&format!("auth.{name}_upper(demesne_slot.doc_id)")]);
+    }
+}
+
+fn with_a_shelf(declared: &str, shelf: &str) -> String {
+    let hops = "(every h in shelf_hops(trail) (@slot(kind, \"live\") and @holds_at(shelf_id, rule)))";
+    let near = format!("  relation near: member via composition shelf_lends(below_id, above_id) path trail along {hops}\n");
+    let view = "some r in rules_live held rules_held (every s in rule_slots(rule) where role = \"require\" (@slot(kind, \"tree\") and near))";
+    let doc = asks_middle("@required_at(doc_id, may_pass)", &format!("  relation over: member via object shelf->reaches on shelf_id\n{declared}"));
+    format!("{doc}object shelf {{\n  table shelves\n  scoped estate\n  nested 0\n{near}  permission view = {view} @rls maps select\n{shelf}}}\n")
+}
+
+fn with_a_marker(term: &str, declared: &str) -> String {
+    let space = "closure paths(anc, des) base spaces(id, parent_id)\nobject space {\n  table spaces\n  level space\n  scoped estate > space\n  marker made_by from claim job_id confines update\n  permission see = @scoped @rls maps select\n}\nobject doc {";
+    asks_middle(term, &format!("  permission edit = {VIEW} @rls maps update blind\n{declared}"))
+        .replace("level estate }", "level estate level space parent estate }")
+        .replace("object doc {", space)
+        .replace("  scoped estate\n  nested", "  scoped estate > space\n  nested")
+}
+
+#[test]
+fn a_hop_s_operation_holds_the_row_s_scope_and_what_its_markers_are_lent_to() {
+    let (_, defs) = compiled(&asks_middle("@required_at(doc_id for select)", REQUIRED)).unwrap_or_else(|e| panic!("{e}"));
+    let require = "  require view = @claim(\"kind\", \"staff\")\n";
+    let (_, bare) = compiled(&asks_middle("@required_at(doc_id for select)", require)).unwrap_or_else(|e| panic!("{e}"));
+    for defs in [&defs, &bare] {
+        holds(&named(defs, "doc_required_for_select").body, &["docs.id = p_doc_id AND (estate_id = "]);
+    }
+    let lent =
+        "  require edit = @claim(\"kind\", \"staff\")\n  permission past = @claim(\"act\", \"close\") @rls predicate\n  lend markers for update to past\n";
+    let src = with_a_marker("@required_at(doc_id for update)", lent);
+    let (_, defs) = compiled(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    holds(&named(&defs, "doc_required_for_update").body, &["spaces_made_by_marker_admits", "'close'"]);
+}
+
+#[test]
+fn two_rules_of_a_hop_never_share_a_function() {
+    let both = "  permission may_pass = @claim(\"kind\", \"staff\") @rls predicate\n  permission may_pass_upper = @claim(\"kind\", \"guest\") @rls predicate\n";
+    let src = asks_middle("@required_at(doc_id, may_pass) and @required_at(doc_id, may_pass_upper)", both);
+    let err = compiled(&src).map(|(using, _)| using).expect_err("an upper bound and another rule's lower one have one name");
+    assert!(err.contains("needs a function doc_passes_may_pass_upper, and another function of the spec has that name"), "{err}");
+    let named_so = format!("{PASSES}  projection doc_passes_may_pass(id text) = @claim(\"act\", \"find\")\n");
+    let err = compiled(&asks_middle("@required_at(doc_id, may_pass)", &named_so)).map(|(using, _)| using).expect_err("a projection took the name");
+    assert!(err.contains("needs a function doc_passes_may_pass, and another function of the spec has that name"), "{err}");
+    compiled(&asks_middle("@required_at(doc_id, may_pass) and @required_at(doc_id, may_pass)", PASSES)).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn a_full_memo_drops_its_older_half_while_answers_are_asked_twice() {
+    let (_, defs) = emitted("  nested 0");
+    let body = &named(&defs, "doc_composition_lent").body;
+    for slot in ["demesne_slot", "demesne_paths"] {
+        holds(
+            body,
+            &[
+                &format!("IF length({slot}) - length(replace({slot}, chr(4), '')) < 1024 THEN"),
+                &format!("ELSIF left({slot}, 1) = 'h' THEN"),
+                &format!("{slot} := substr({slot}, demesne_found + strpos(substr({slot}, demesne_found), chr(4)) - 1) || demesne_entry"),
+            ],
+        );
+    }
+}
+
+#[test]
+fn a_hop_s_rule_is_refused_where_it_would_ask_nothing_or_another_chain() {
+    let cases = [
+        ("no permission", asks_middle("@required_at(doc_id, may_pass)", ""), "has no permission \"may_pass\""),
+        ("a mapped permission", asks_middle("@required_at(doc_id, view)", ""), "is not marked `@rls predicate`"),
+        ("no require", asks_middle("@required_at(doc_id for select)", ""), "has no `require` for select"),
+        ("another operation", asks_middle("@required_at(doc_id for insert)", REQUIRED), "\"insert\" is not select, update or delete"),
+        (
+            "a permission that follows a chain",
+            asks_middle("@required_at(doc_id, may_pass)", "  permission may_pass = lent @rls predicate\n"),
+            "follows a chain itself, through doc.lent",
+        ),
+        (
+            "a permission whose own require follows a chain",
+            asks_middle("@required_at(doc_id, may_pass)", &format!("{PASSES}  require may_pass = @within(estate) and not lent\n")),
+            "follows a chain itself, through doc.lent",
+        ),
+        (
+            "a chain in the require of a borrowed permission",
+            with_a_shelf(
+                "  permission may_pass = over @rls predicate\n",
+                "  permission reaches = @claim(\"kind\", \"staff\") @rls predicate\n  require reaches = @within(estate) and not near\n",
+            ),
+            "follows a chain itself, through doc.over -> shelf.near",
+        ),
+        (
+            "a chain in what the operation's markers are lent to",
+            with_a_marker(
+                "@required_at(doc_id for update)",
+                "  require edit = @claim(\"kind\", \"staff\")\n  permission past = lent @rls predicate\n  lend markers for update to past\n",
+            ),
+            "follows a chain itself, through doc.lent",
+        ),
+        (
+            "a chain in a listed projection",
+            asks_middle(
+                "@required_at(doc_id, may_pass)",
+                "  projection docs_lent(id text) = lent\n  permission may_pass = @claim(\"kind\", \"staff\") and @listed(docs_lent, id) @rls predicate\n",
+            ),
+            "follows a chain itself, through @listed(docs_lent) -> doc.lent",
+        ),
+        (
+            "a require that follows a chain",
+            asks_middle("@required_at(doc_id for select)", "  require view = @within(estate) and not lent\n"),
+            "follows a chain itself, through doc.lent",
+        ),
+        (
+            "a chain behind a borrow",
+            with_a_shelf("  permission may_pass = over @rls predicate\n", "  permission reaches = near @rls predicate\n"),
+            "follows a chain itself, through doc.over -> shelf.near",
+        ),
+        (
+            "outside a path",
+            spec("  nested 0", &path(), &VIEW.replace("(@slot(kind, \"lend\") and lent))", "(@required_at(doc_id, may_pass) and lent))")),
+            "outside a composition's `path`",
+        ),
+        ("beside a some", spec("  nested 0", &path(), &format!("{VIEW} and @required_at(doc_id, may_pass)")), "outside a composition's `path`"),
+    ];
+    for (what, src, want) in cases {
+        let err = compiled(&src).map(|(using, _)| using).expect_err(what);
+        assert!(err.contains(want), "{what}: {err}");
+    }
 }

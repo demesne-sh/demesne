@@ -2,12 +2,12 @@ use crate::Error;
 use crate::ast::Outline;
 use crate::ast::{
     Admit, ArgSrc, Beneath, Builtin, Changelog, ClaimProof, ClaimsAccessor, Closure, ClosureBase, CompPath, Comparison, Counted, Covered, DeclaredScope,
-    DeclaredSource, ExcludedBy, ExcludedKind, ExcludedUse, Exclusion, ExportParameter, Extension, External, ExternalArg, FieldRule, FieldScopeEntry,
-    FieldScopes, Gate, GivenValue, Grant, GrantAdmits, GrantAnyone, GrantRole, GrantScope, GrantUse, Guard, GuardOp, Implication, Level, Marker, MarkerClosure,
-    MarkerLend, Matching, Membership, Nearest, Object, Perm, PermNode, PermissionExport, PointCheck, Pos, Preset, Probe, ProbeAnswer, ProcEntry, Procedures,
-    Projection, Quantifier, Relation, RelationKind, Repr, Require, RoleForm, RoleStore, SessionRel, SomeScope, Spec, Subject, Template, Term, TermKind,
-    TextLanguage, Topology, TrackOwner, Unexcluded, UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant, ViaGroup,
-    ViaMemberIn, ViaObject, Vocabulary,
+    DeclaredSource, ExcludedBy, ExcludedKind, ExcludedScopes, ExcludedUse, Exclusion, ExportParameter, Extension, External, ExternalArg, FarEndAsk, FieldRule,
+    FieldScopeEntry, FieldScopes, Gate, GivenValue, Grant, GrantAdmits, GrantAnyone, GrantRole, GrantScope, GrantUse, Guard, GuardOp, Implication, Level,
+    Marker, MarkerClosure, MarkerLend, Matching, Membership, Nearest, Object, Perm, PermNode, PermissionExport, PointCheck, Pos, Preset, Probe, ProbeAnswer,
+    ProcEntry, Procedures, Projection, Quantifier, Relation, RelationKind, Repr, Require, RequiredOf, RoleForm, RoleStore, SessionRel, SomeScope, Spec,
+    Subject, Template, Term, TermKind, TextLanguage, Topology, TrackOwner, Unexcluded, UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition,
+    ViaConditions, ViaEdge, ViaGrant, ViaGroup, ViaMemberIn, ViaObject, Vocabulary,
 };
 use crate::lexer::{Tok, Token, is_plain_identifier, lex, lex_from};
 use demesne_gocompat::quote;
@@ -577,8 +577,19 @@ impl Parser {
         if within_claims {
             self.expect_kw("claims")?;
         }
-        o.excluded.push(ExcludedUse { exclusion, covers, spares, narrowed, within_claims, pos });
+        let scopes = self.parse_excluded_scopes()?;
+        o.excluded.push(ExcludedUse { exclusion, covers, spares, narrowed, within_claims, scopes, pos });
         Ok(())
+    }
+
+    fn parse_excluded_scopes(&mut self) -> PResult<Option<ExcludedScopes>> {
+        if !self.accept_kw("scopes") {
+            return Ok(None);
+        }
+        self.expect_kw("for")?;
+        let access = self.ident()?;
+        self.expect_kw("as")?;
+        Ok(Some(ExcludedScopes { access, name: self.ident()? }))
     }
 
     fn parse_unexcluded(&mut self, by_verb: bool) -> PResult<Unexcluded> {
@@ -1071,12 +1082,13 @@ impl Parser {
             }
             let key = if self.accept_kw("key") { Some(self.ident()?) } else { None };
             let on = if key.is_some() && self.accept_kw("on") { Some(self.ident()?) } else { None };
+            let or_key = if on.is_some() && self.accept_kw("or") { Some(self.ident()?) } else { None };
             let filter = if key.is_some() { self.parse_where()? } else { None };
             let slot = if key.is_some() { self.parse_slot_binding()? } else { None };
             if key.is_some() && cols.len() != 2 {
                 return Err(self.err(format!("a keyed edge names 2 columns (principal, object), got {}", cols.len())));
             }
-            return Ok(Repr::Edge(ViaEdge { table, cols, key, on, filter, slot }));
+            return Ok(Repr::Edge(ViaEdge { table, cols, key, on, or_key, filter, slot }));
         }
         if self.accept_kw("role") {
             return Ok(Repr::Role);
@@ -1164,10 +1176,35 @@ impl Parser {
             vc.kind_val = non_empty(val);
         }
         vc.slot = self.parse_slot_binding()?;
+        if self.accept_kw("on") {
+            let column = self.ident()?;
+            self.expect_kw("or")?;
+            vc.on = Some((column, self.ident()?));
+        }
         if self.accept_kw("path") {
             vc.path = Some(self.parse_comp_path()?);
         }
+        if self.accept_kw("followed") {
+            self.expect_kw("for")?;
+            vc.followed_for = Some(self.ident()?);
+        }
+        if self.accept_kw("asks") {
+            vc.asks = self.parse_far_end_asks()?;
+        }
         Ok(Repr::Composition(vc))
+    }
+
+    fn parse_far_end_asks(&mut self) -> PResult<Vec<FarEndAsk>> {
+        let mut asks = Vec::new();
+        loop {
+            let permission = self.ident()?;
+            self.expect_kw("for")?;
+            asks.push(FarEndAsk { permission, op: self.ident()? });
+            if self.peek() != Tok::Comma {
+                return Ok(asks);
+            }
+            self.advance();
+        }
     }
 
     fn parse_comp_path(&mut self) -> PResult<CompPath> {
@@ -1280,16 +1317,22 @@ impl Parser {
         };
         self.expect_kw("on")?;
         let col = self.ident()?;
-        let mut v = ViaObject { object, verb, col, op: None, pinned: false, asked_at: None, admits };
+        let mut v = ViaObject { object, verb, col, op: None, pinned: false, asked_at: None, asked_in: None, admits };
         if self.accept_kw("for") {
             v.op = Some(self.ident()?);
         }
         v.pinned = self.accept_kw("pinned");
         if self.accept_kw("asked") {
-            for word in ["once", "at", "claim"] {
+            let together = self.accept_kw("together");
+            for word in if together { ["in", "setting"].as_slice() } else { &["once", "at", "claim"] } {
                 self.expect_kw(word)?;
             }
-            v.asked_at = Some(self.ident()?);
+            let name = Some(self.ident()?);
+            if together {
+                v.asked_in = name;
+            } else {
+                v.asked_at = name;
+            }
         }
         Ok(Repr::Object(v))
     }
@@ -1553,7 +1596,13 @@ impl Parser {
             self.advance();
             walk_verb = Some(self.ident()?);
         }
-        Ok(Term { kind: TermKind::Ref { ident, walk_verb }, pos })
+        let mut on = None;
+        if walk_verb.is_none() && self.accept_kw("on") {
+            let column = self.ident()?;
+            self.expect_kw("or")?;
+            on = Some((column, self.ident()?));
+        }
+        Ok(Term { kind: TermKind::Ref { ident, walk_verb, on }, pos })
     }
 
     fn parse_declared(&mut self) -> PResult<PermNode> {
@@ -1683,6 +1732,8 @@ impl Parser {
             "listed" => self.parse_term_listed()?,
             "slot" => self.parse_term_slot()?,
             "holds_at" => self.parse_term_holds_at()?,
+            "required_at" => self.parse_term_required_at()?,
+            "gone" => Builtin::Gone { relation: self.paren_ident()? },
             "element" => {
                 if self.accept_kw("held") {
                     return Ok(Builtin::ElementHeld(self.ident()?));
@@ -1781,6 +1832,19 @@ impl Parser {
             Some(given) => Builtin::HoldsAtGiven { record, element, slot, given, op },
             None => Builtin::HoldsAt { record, element, slot, op },
         })
+    }
+
+    fn parse_term_required_at(&mut self) -> PResult<Builtin> {
+        self.expect(Tok::LParen)?;
+        let record = self.ident()?;
+        let asked = if self.accept_kw("for") {
+            RequiredOf::Operation(self.ident()?)
+        } else {
+            self.expect(Tok::Comma)?;
+            RequiredOf::Permission(self.ident()?)
+        };
+        self.expect(Tok::RParen)?;
+        Ok(Builtin::RequiredAt { record, asked })
     }
 
     fn parse_term_holds(&mut self) -> PResult<Builtin> {

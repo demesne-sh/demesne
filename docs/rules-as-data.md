@@ -201,6 +201,41 @@ Brackets written otherwise on the two sides, or rows read otherwise, are judged
 as two scopes. At an ancestor, a composition's judgment cuts the two sides'
 brackets differently, so there the pair is two scopes too.
 
+### An exception whose row was deleted
+
+An excepted row bars whoever passes a composition: "all but who reads the document
+it names". Delete that document and the composition admits nobody, so whoever was
+barred by it is let in. `@gone(<composition>)` keeps the bar:
+
+```
+every s in setting rule_slots where role = "require" nonempty and none where role = "except" (
+    (@slot(kind, "share") and shared)
+  + (@slot(kind, "lend") and lent)
+  + (@slot(kind, "lend") and @slot(role, "except") and @gone(named)) )
+```
+
+`named` is a `via composition` over a table with one row for each row this one names,
+whose second column holds no row's key once that row is gone, as a foreign key with
+`ON DELETE SET NULL` leaves it:
+
+```
+relation named: member via composition doc_names(doc_id, named_id) slot field from param
+```
+
+- `@gone` is true where the table has a row for this one, in the declared row's slot
+  if the composition binds one, that names nothing that is there. A row that names
+  nothing at all has no such row, and isn't barred.
+- It asks nothing of the caller, so it bars everybody, and it is always true or
+  false. It is refused wherever it could admit: write it in a `none`, or in brackets
+  an `every` shares, beside the `@slot` value that the `every` leaves out.
+- The composition has no `path` and isn't over the object's own table, where a null
+  parent says that there is none.
+- Every writer that brings a row back under its key must lay the names of it again.
+
+An exception by what a caller reads is asked when the row is read. Whoever stops
+reading the named row, by leaving a role or by deleting what let them read it, is no
+longer barred. For a bar that nobody can step out of, name people or roles.
+
 ### Declared rows from a setting
 
 `every <name> in setting <key> ( … )`, and `none` likewise, reads the rows

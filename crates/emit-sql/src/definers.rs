@@ -1,8 +1,10 @@
 use crate::Sql;
+use crate::chains::asked_by;
 use crate::error::Error;
-use crate::genfn::{Arg, Before, Bound, Execute, GenFn, Language, Param, binds_every, definer_call, grant_edge_exists, order_by_calls, render};
+use crate::genfn::{Arg, Before, Bound, Calls, Execute, GenFn, Language, Param, binds_every, definer_call, grant_edge_exists, order_by_calls, render};
 use crate::rls::{
-    Virtual, along_fn, declared_fn, held_fn, keyed_edge_fn, membership_fn, nearest_own_fn, owner_col_present_pub, platform_role_fn, scopes_its_level,
+    Virtual, along_fn, declared_fn, grants_asked_of, held_fn, keyed_edge_fn, membership_fn, nearest_own_fn, owner_col_present_pub, platform_role_fn,
+    scopes_its_level,
 };
 use crate::rules_beside::RulesBeside;
 use crate::stops::Stops;
@@ -235,8 +237,8 @@ fn owner_excl_cond(vc: &ViaColumn) -> String {
     }
 }
 
-fn grant_accessor_branch(g: &ViaGrant) -> String {
-    let mut conds = vec![format!("{} = p_id", g.record_col)];
+fn grant_accessor_branch(g: &ViaGrant, row: &str) -> String {
+    let mut conds = vec![format!("{} = {row}", g.record_col)];
     if let Some(d) = &g.discrim_col {
         conds.push(format!("{d} = {}", quote_literal(g.discrim_val.as_deref().unwrap_or(""))));
     }
@@ -269,8 +271,12 @@ fn object_accessor_branch(table: &str, pk: &str, vo: &ViaObject, other_fn: &str,
     )
 }
 
-fn composition_accessor_branch(table: &str, schema: &str, vc: &ViaComposition) -> String {
-    let mut conds = vec![format!("e.{} = p_id", vc.child_col)];
+fn composition_accessor_branch(obj: &Object, schema: &str, vc: &ViaComposition) -> String {
+    let table = &obj.table;
+    let mut conds = vec![match &vc.on {
+        Some(_) => format!("e.{} = (SELECT {} FROM {table} WHERE {table}.{} = p_id)", vc.child_col, asked_by(table, vc, obj.pk()), obj.pk()),
+        None => format!("e.{} = p_id", vc.child_col),
+    }];
     if let Some(k) = &vc.kind_col {
         conds.push(format!("e.{k} = {}", quote_literal(vc.kind_val.as_deref().unwrap_or(""))));
     }
@@ -478,6 +484,8 @@ impl Sql<'_> {
         defs.add_each_once(self.conditions_definers());
         defs.add_each_once(self.exclusion_definers()?);
         self.def_emit_cross_object(&mut defs, &virt)?;
+        self.def_emit_gone(&mut defs)?;
+        self.def_emit_required(&mut defs, &virt)?;
         self.def_emit_composition(&mut defs, &virt)?;
         self.def_emit_evaluators(&mut defs, &virt)?;
         self.def_emit_store_manage(&mut defs, &virt)?;
@@ -493,6 +501,7 @@ impl Sql<'_> {
         if self.s.outline.is_some() {
             out.extend(Sql { definer_body: false, ..*self }.outlined_policies()?.1);
         }
+        self.def_emit_excluded_scopes(&mut out)?;
         self.bind_callers(&mut out);
         self.tell_of_proofs(&mut out);
         for f in &mut out {
@@ -1492,30 +1501,70 @@ impl Sql<'_> {
             _ => None,
         });
         for vo in related.chain(&proofs) {
-            let name = vo.function_name();
-            if !defs.claim(&name) {
-                continue;
+            if self.takes_the_claims_word(vo) {
+                self.def_emit_borrow(
+                    defs,
+                    &stops,
+                    (vo, crate::proofs::twin_of(&vo.function_name())),
+                    Sql { proof: crate::Proof::AskedUnderANot, ..self.per_call() },
+                    virt,
+                )?;
             }
-            let Some(other) = self.s.object_by_name(&vo.object) else {
-                return Err(format!("{} is borrowed of an unknown object {}", quote(&vo.verb), quote(&vo.object)));
-            };
-            let call = self.per_call();
-            let params = vec![Param::id(format!("p_{}_id", vo.object))];
-            let sig = render(&params, self.s.id_type());
-            let key = format!("{}.{} = p_{}_id", other.table, other.pk(), vo.object);
-            let strict = binds_every(&sig, &[std::slice::from_ref(&key)]);
-            if let Some(op) = &vo.admits {
-                let pred = stops.before_calls(&call, &call.object_admission_for(other, op, virt)?);
-                let body = call.call_body(&grant_edge_exists(&other.table, &[key, format!("({pred})")]), None);
-                defs.fns.push(GenFn { name, params, body, strict, ..Default::default() });
-            } else if let Some(body) = self.dispatched_borrow((&stops, &call), other, (&vo.verb, vo.op.as_deref()), &key, virt)? {
-                defs.fns.push(GenFn { name, params, body, strict, language: Language::Plpgsql, raw_body: true, ..Default::default() });
-            } else {
-                let pred = stops.before_calls(&call, &call.object_verb_predicate_for(other, &vo.verb, vo.op.as_deref().unwrap_or(""), virt)?);
-                let body = call.call_body(&grant_edge_exists(&other.table, &[key, format!("({pred})")]), None);
-                defs.fns.push(GenFn { name, params, body, strict, ..Default::default() });
+            if let Some((setting, name)) = vo.asked_in.as_ref().zip(vo.named_function_name()) {
+                self.def_emit_named(defs, &stops, vo, (setting, name), virt)?;
             }
+            self.def_emit_borrow(defs, &stops, (vo, vo.function_name()), self.per_call(), virt)?;
         }
+        Ok(())
+    }
+
+    fn def_emit_borrow(&self, defs: &mut Definers, stops: &Stops<'_>, (vo, name): (&ViaObject, String), call: Sql<'_>, virt: &Virtual) -> R<()> {
+        if !defs.claim(&name) {
+            return Ok(());
+        }
+        let Some(other) = self.s.object_by_name(&vo.object) else {
+            return Err(format!("{} is borrowed of an unknown object {}", quote(&vo.verb), quote(&vo.object)));
+        };
+        let params = vec![Param::id(format!("p_{}_id", vo.object))];
+        let sig = render(&params, self.s.id_type());
+        let key = format!("{}.{} = p_{}_id", other.table, other.pk(), vo.object);
+        let strict = binds_every(&sig, &[std::slice::from_ref(&key)]);
+        if vo.admits.is_none()
+            && let Some(body) = self.dispatched_borrow((stops, &call), other, (&vo.verb, vo.op.as_deref()), &key, virt)?
+        {
+            defs.fns.push(GenFn { name, params, body, strict, language: Language::Plpgsql, raw_body: true, ..Default::default() });
+            return Ok(());
+        }
+        let rule = match &vo.admits {
+            Some(op) => call.object_admission_for(other, op, virt)?,
+            None => call.object_verb_predicate_for(other, &vo.verb, vo.op.as_deref().unwrap_or(""), virt)?,
+        };
+        let body = call.call_body(&grant_edge_exists(&other.table, &[key, format!("({})", stops.before_calls(&call, &rule))]), None);
+        defs.fns.push(GenFn { name, params, body, strict, ..Default::default() });
+        Ok(())
+    }
+
+    fn def_emit_named(&self, defs: &mut Definers, stops: &Stops<'_>, vo: &ViaObject, (setting, name): (&str, String), virt: &Virtual) -> R<()> {
+        let Some(other) = self.s.object_by_name(&vo.object).filter(|_| defs.claim(&name)) else { return Ok(()) };
+        let call = self.per_call();
+        let rule = match &vo.admits {
+            Some(op) => call.object_admission_for(other, op, virt)?,
+            None => call.object_verb_predicate_for(other, &vo.verb, vo.op.as_deref().unwrap_or(""), virt)?,
+        };
+        let (table, pk) = (&other.table, other.pk());
+        let rows = format!(
+            "SELECT {table}.{pk} AS id FROM {table} WHERE {table}.{pk} = ANY(ARRAY({})) AND ({}) OFFSET 0",
+            self.named_in(setting),
+            stops.before_calls(&call, &rule)
+        );
+        defs.fns.push(GenFn {
+            name,
+            body: format!("BEGIN\n  RETURN QUERY SELECT demesne_admitted.id FROM {}, LATERAL ({rows}) AS demesne_admitted;\nEND", self.call_claims()),
+            returns: format!("SETOF {}", self.s.id_type()),
+            raw_body: true,
+            language: Language::Plpgsql,
+            ..Default::default()
+        });
         Ok(())
     }
 
@@ -1720,7 +1769,7 @@ impl Sql<'_> {
             }
         }
         if !composed_tree && let Some((_, vg)) = grant_relation(obj) {
-            branches.push(grant_accessor_branch(vg));
+            branches.push(grant_accessor_branch(vg, "p_id"));
         }
         if let Some(rb) = self.role_accessor_branch(obj, &admin_excl) {
             branches.push(rb);
@@ -1789,6 +1838,10 @@ impl Sql<'_> {
         let parents = Self::sel_leaves(object_select_perm(obj)).into_iter().filter_map(|t| match &rels.get(t.ident())?.repr {
             Repr::Composition(vc) => {
                 let kind = vc.kind_col.as_ref().map(|k| format!(" AND {k} = {}", quote_literal(or(vc.kind_val.as_deref())))).unwrap_or_default();
+                let place = match &vc.on {
+                    Some(_) => format!("IN (SELECT {} FROM {} WHERE {} {place})", asked_by(&obj.table, vc, obj.pk()), obj.table, obj.pk()),
+                    None => place.to_string(),
+                };
                 Some(format!("IN (SELECT {} FROM {} WHERE {} {place}{kind})", vc.parent_col, vc.table, vc.child_col))
             }
             _ => None,
@@ -1849,7 +1902,7 @@ impl Sql<'_> {
             }
             let Some(r) = rels.get(t.ident()) else { continue };
             if let Repr::Composition(vc) = &r.repr {
-                out.push(composition_accessor_branch(&obj.table, self.s.definer_schema(), vc));
+                out.push(composition_accessor_branch(obj, self.s.definer_schema(), vc));
             }
         }
         out
@@ -1962,7 +2015,11 @@ impl Sql<'_> {
         let kind = r.types.first().map_or("", String::as_str);
         match &r.repr {
             Repr::Column(vc) => Ok(owner_accessor_branch(&obj.table, obj.pk(), kind, vc, false)),
-            Repr::Grant(vg) => Ok(grant_accessor_branch(vg)),
+            Repr::Grant(vg) => {
+                let row =
+                    t.asked_on().map(|_| format!("(SELECT {} FROM {table} WHERE {table}.{} = p_id)", grants_asked_of(obj, t), obj.pk(), table = obj.table));
+                Ok(grant_accessor_branch(vg, row.as_deref().unwrap_or("p_id")))
+            }
             Repr::Group(g) => Ok(group_accessor_branch(&obj.table, obj.pk(), kind, g, &self.group_flat_name(obj, r, g))),
             Repr::Closure(c) => {
                 if let Some(other) = &c.from_column {
@@ -2736,29 +2793,23 @@ fn grant_group_matched(vg: &ViaGrant, obj: &Object, param: &str) -> Vec<String> 
 
 fn only_what_is_used(fns: Vec<GenFn>, asked: &[(String, &str)], callable: &BTreeSet<String>) -> Vec<GenFn> {
     let texts: Vec<String> = fns.iter().map(GenFn::create_sql).collect();
-    let calls: Vec<String> = fns.iter().map(|f| format!("{}.{}(", f.schema(), f.name)).collect();
-    let mut kept: Vec<bool> = fns
-        .iter()
-        .zip(&calls)
-        .map(|(f, call)| callable.contains(&f.name) || f.execute == Execute::Grantable || asked.iter().any(|(_, text)| text.contains(call.as_str())))
-        .collect();
-    loop {
-        let found: Vec<usize> = (0..fns.len()).filter(|&i| !kept[i] && (0..fns.len()).any(|j| kept[j] && j != i && texts[j].contains(&calls[i]))).collect();
-        if found.is_empty() {
-            break;
-        }
-        for i in found {
-            kept[i] = true;
-        }
-    }
+    let calls = Calls::of(&fns);
+    let from_outside = (0..fns.len()).filter(|&i| callable.contains(&fns[i].name) || fns[i].execute == Execute::Grantable);
+    let kept = calls.reached(&texts, from_outside.chain(asked.iter().flat_map(|(_, text)| calls.within(text))));
     fns.into_iter().zip(kept).filter_map(|(f, keep)| keep.then_some(f)).collect()
 }
 
 fn who_may_run(fns: &mut [GenFn], asked: &[(String, &str)], callable: &BTreeSet<String>) -> R<()> {
-    for f in fns.iter_mut().filter(|f| f.execute != Execute::Revoked && !callable.contains(&f.name)) {
-        let call = format!("{}.{}(", f.schema(), f.name);
-        f.execute = match (asked.iter().find(|(_, text)| text.contains(&call)), f.execute) {
-            (Some((who, _)), Execute::Grantable) => {
+    let calls = Calls::of(fns);
+    let mut first_to_ask: Vec<Option<&str>> = vec![None; fns.len()];
+    for (who, text) in asked {
+        for i in calls.within(text) {
+            first_to_ask[i].get_or_insert(who.as_str());
+        }
+    }
+    for (f, asker) in fns.iter_mut().zip(first_to_ask).filter(|(f, _)| f.execute != Execute::Revoked && !callable.contains(&f.name)) {
+        f.execute = match (asker, f.execute) {
+            (Some(who), Execute::Grantable) => {
                 return Err(format!(
                     "{who} calls {}.{}, which is for a role you grant: PUBLIC may not run it, so no policy or generated check may call it unless a spec line makes it callable",
                     f.schema(),

@@ -96,13 +96,16 @@ pub fn row_condition(n: &PermNode) -> Option<String> {
     if is_row_leaf(n) { Some(row_term_sql(t)) } else { mode_row_sql(t) }
 }
 
-/// Returns `n` with its `@slot` tests taken out, or `None` when nothing else is left: an `every` body as a reader
-/// listing names through it, the declared rows' tests set aside.
+/// Returns `n` with its `@slot` tests taken out, or `None` when nothing else is left.
+///
+/// That is an `every` body as a listing names readers through it. What is and-ed with a `@gone` goes too, since it
+/// holds of no row an `every` counts.
 #[must_use]
 pub fn without_slot_tests(n: &PermNode) -> Option<PermNode> {
     let kept = |kids: &[PermNode]| -> Vec<PermNode> { kids.iter().filter_map(without_slot_tests).collect() };
     match n {
-        PermNode::Leaf(t) if t.slot_test().is_some() => None,
+        PermNode::Leaf(t) if t.slot_test().is_some() || t.gone().is_some() => None,
+        PermNode::And(kids) if kids.iter().any(|k| k.term().is_some_and(|t| t.gone().is_some())) => None,
         PermNode::And(kids) => one_or(kept(kids), PermNode::And),
         PermNode::Or(kids) => one_or(kept(kids), PermNode::Or),
         _ => Some(n.clone()),
@@ -168,12 +171,12 @@ pub fn admission_names(adms: &[ConditionalAdmission]) -> String {
 
 /// Returns the columns of a declared row an `every` or `none` reads.
 ///
-/// They are its `where`, its `@slot` tests, the `@holds_at` columns a composition's path names, and the columns a
+/// They are its `where`, its `@slot` tests, the `@holds_at` and `@required_at` columns a composition's path names, and the columns a
 /// slot-bound relation matches, in that order, repeats kept.
 #[must_use]
 pub fn declared_columns(scope: &DeclaredScope, rels: &Rels) -> Vec<String> {
     let bound = |t: &&Term| {
-        rels.get(t.ident()).and_then(|r| match &r.repr {
+        rels.get(t.gone().unwrap_or(t.ident())).and_then(|r| match &r.repr {
             Repr::Edge(e) => e.slot.as_ref(),
             Repr::Composition(c) => c.slot.as_ref(),
             _ => None,
@@ -182,7 +185,8 @@ pub fn declared_columns(scope: &DeclaredScope, rels: &Rels) -> Vec<String> {
     let leaves = scope.body.leaves();
     let tested = leaves.iter().filter_map(|t| t.slot_test().or_else(|| t.slot_held())).map(|(col, _)| col.to_string());
     let hops = leaves.iter().filter_map(|t| t.holds_at()).flat_map(|(record, element, _)| [record.to_string(), element.to_string()]);
+    let required = leaves.iter().filter_map(|t| t.required_at()).map(|(record, _)| record.to_string());
     let followed = leaves.iter().filter_map(|t| t.holds_at_slot()).map(str::to_string);
     let matched = leaves.iter().filter_map(bound).map(|(_, from)| from.clone());
-    scope.filter.iter().map(|(col, _)| col.clone()).chain(tested).chain(hops).chain(followed).chain(matched).collect()
+    scope.filter.iter().map(|(col, _)| col.clone()).chain(tested).chain(hops).chain(required).chain(followed).chain(matched).collect()
 }

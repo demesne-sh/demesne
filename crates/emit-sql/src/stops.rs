@@ -4,7 +4,7 @@ use demesne_model::SpecExt;
 use demesne_runtime::quote_literal;
 use demesne_syntax::{Repr, Spec, ViaObject};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 const BORROWS_FOLLOWED: usize = 8;
 
@@ -129,7 +129,7 @@ impl<'a> Stops<'a> {
     fn rewrite<'r>(&'r self, sql: &'r Sql<'r>) -> Rewrite<'r> {
         let claims = ClaimText::of(sql);
         let once = claims.before.starts_with("(SELECT ");
-        Rewrite { stops: self, sql, claims, once, schema: format!("{}.", self.s.definer_schema()) }
+        Rewrite { stops: self, sql, claims, once, schema: format!("{}.", self.s.definer_schema()), costs: RefCell::default() }
     }
 
     /// The columns the conditions hold equal to a claim, by name.
@@ -268,6 +268,7 @@ struct Rewrite<'r> {
     claims: ClaimText,
     once: bool,
     schema: String,
+    costs: RefCell<HashMap<String, Cost>>,
 }
 
 impl Rewrite<'_> {
@@ -287,6 +288,15 @@ impl Rewrite<'_> {
     }
 
     fn cost(&self, part: &str) -> Cost {
+        if let Some(known) = self.costs.borrow().get(part) {
+            return *known;
+        }
+        let cost = self.cost_of(part);
+        self.costs.borrow_mut().insert(part.to_owned(), cost);
+        cost
+    }
+
+    fn cost_of(&self, part: &str) -> Cost {
         let whole = match shape(part) {
             Shape::Within(inner) => return self.cost(inner),
             Shape::Any(parts) | Shape::All(parts) => parts.into_iter().map(|p| self.cost(p)).max().unwrap_or(Cost::EachRow),

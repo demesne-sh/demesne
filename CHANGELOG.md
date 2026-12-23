@@ -1,5 +1,110 @@
 # Changelog
 
+## v19.0.0
+
+### A hop can ask a rule of the row it names
+
+`@required_at(<record column> for <operation>)` in a composition's `path` asks the
+object's `require` for the operation at the row a hop names, and
+`@required_at(<record column>, <permission>)` asks one `@rls predicate` permission
+there. A route then ends at a middle row that bars the caller. See `docs/chains.md`.
+In the syntax crate `Builtin` has the variant `RequiredAt`, with the enum `RequiredOf`
+and the method `Term::required_at`.
+
+### A chain's far end can be asked a permission of its own
+
+`asks <permission> for <operation>`, after a composition's `path`, asks that permission
+of the row at the far end in place of the object's `require`. The permission may follow
+one step more, so a `require` may itself follow a chain without ending every chain
+through its rows. A permission that isn't shown to admit only whom the `require` admits
+is refused; the `where` of the two chains is the one thing not compared. See `docs/chains.md`. **Breaking for code that builds the syntax tree:**
+`ViaComposition` has the field `asks`, a list of `FarEndAsk`, and is now marked
+`non_exhaustive`. A spec that doesn't write `asks` compiles to the same SQL.
+
+### A chain can ask reading in a rule for a change
+
+`followed for select` on a composition asks who reads the far row, whichever rule it
+stands in. Without it, a composition in `require edit` still asks who may change that
+row. See `docs/chains.md`. In the syntax crate `ViaComposition` has the field
+`followed_for`, with the methods `followed_in` and `may_follow_for`.
+
+### An exception can outlive the row it names
+
+`@gone(<composition>)` is true where a row names another that is no longer there. In an
+exception, it keeps barring when that row is deleted. It is refused anywhere it could
+admit. See `docs/rules-as-data.md`. In the syntax crate `Builtin` has the variant `Gone`,
+with the method `Term::gone`.
+
+### A copy can be asked by its record's routes
+
+`on <column> or <key>` on a composition or a keyed edge asks it by that column, and by
+the object's key where it is null. A grant takes it at the term, inside a rule's
+brackets: `grantee:read on root_id or id`. Before, a copy whose routes and grants are
+filed under its record was let in by none of them, and an exception through one didn't
+bar it. Whoever can write the column chooses whose routes apply. See `docs/chains.md`.
+**Breaking for code that builds the syntax tree:** `ViaComposition` has the field `on`,
+`ViaEdge` the field `or_key` and `TermKind::Ref` the field `on`. A spec that doesn't
+write it compiles to the same SQL.
+
+### A chain goes on remembering
+
+A chain kept the answers of the first 64 ancestors and 64 paths of a statement, and
+judged every later one for each row. It now keeps 1,024 and drops the older half when
+they are full, as long as answers are asked twice. A list whose rows come beside
+their siblings judges each route once at any size. See `docs/chains.md`. The function
+of every composition over a closure changes; the answers don't.
+
+### An exclusion costs whom it names
+
+A policy that asks `not @excluded(…)` first asks once a statement whether to look
+at each row. It asked whether the caller's scope had any exclusion, so one
+exclusion of one person made every list there slower for everybody. It now asks
+whether one that still stands names the caller. The function `<exclusion>_any`
+changes, and nobody is shown more or less.
+
+### `scopes for <access> as <name>`: what keeps the caller out
+
+At the end of `excluded by`, it makes a function that lists the scopes the caller is
+kept from, for a query that passes over those rows before the policy judges the rest.
+See `docs/exclusions.md`. In the syntax crate `ExcludedUse` has the field `scopes`,
+with the struct `ExcludedScopes`.
+
+### Under `not`, a row that names nobody bars nobody
+
+Where a composition stands under `not` or inside `none`, its upper bound counts an
+undecided test as holding. A parent with no owner left `owner` undecided, so everybody
+counted as reading it and was refused. A relation over a column, and a keyed edge that
+stands on one, is now false where that column is null. **This shows rows that were refused
+before.** A claim the caller doesn't carry still bars. Only the functions with `_upper` in
+their name change. See `docs/chains.md`.
+
+### Compiling takes far less time
+
+18.0.0 took a rule's text apart again at every bracket, and searched the whole of
+the generated SQL for each function's name. Both are now done once. The SQL is the
+same to the byte.
+
+### The order of a policy's ways in
+
+This was so from 18.0.0 and is said here for tools that read the SQL: the ways in of
+an `or` and the conditions of an `and` are written cheapest first, not in the order
+the spec lists them. Find a way in by what it asks, never by its place.
+
+### A proven claim under a `not`
+
+A claim that a spec proves can now be read under a `not`, in a `none`, and in the
+`except` of declared rows, itself or through a borrow. It is taken at its word there:
+whoever carries it is kept out, proven or not. It was refused before. See
+`docs/claims.md`. A spec with no `prove` line compiles to the same SQL.
+
+### A borrow asked together for the rows a setting names
+
+`via object <object>-><verb> on <column> asked together in setting <name>` asks the
+borrow once a statement for every id that the setting `request.<name>` lists, and of
+each other row as before. See `docs/borrowing.md`. In the syntax crate `ViaObject` has
+the field `asked_in` and the methods `asked`, which gives the words of either form, and
+`named_function_name`.
+
 ## v18.0.0
 
 ### Security: a level with two parents skipped the rule

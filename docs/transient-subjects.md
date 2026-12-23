@@ -144,7 +144,9 @@ What the warning cannot know:
   requests it decides on, and an `@claim` test. A standing subject's claim
   (`sub`, say), the facts a `via conditions` relation compares (where an
   undecided answer is meant to bar; see `nonempty`), and a row's NULL column
-  leave a term undecided in the same way, and are not named.
+  leave a term undecided in the same way, and are not named. In a composition's
+  upper bound a relation over a NULL column is decided: it names nobody, as
+  [chains.md](chains.md) says.
 - **Which lists a borrowed rule needs.** A `not` over a `via object` borrow asks
   that rule as it stands, where an absent list is empty and admits nobody, so
   the `not` passes. Its rule may read the list for other callers only, so the

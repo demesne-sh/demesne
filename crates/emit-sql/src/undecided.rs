@@ -115,7 +115,8 @@ impl Walk<'_> {
         let Repr::Composition(vc) = &r.repr else { return };
         let follows = vc.path.is_some() && obj.nested.unwrap_or(0) > 0;
         let base = ancestor_rule(obj, r, true, follows);
-        let op = arm_op(access);
+        let op = vc.followed_in(arm_op(access));
+        let access = access_for(op);
         let Some(pm) = base.perms.iter().find(|pm| pm.has_layer("rls") && pm.maps() == op) else { return };
         let inlined = Asked { site: asked.site.clone(), via: Some((t.display(), t.pos.line)) };
         self.node(&base, access, &pm.tree, At::UPPER_BOUND, &inlined);
@@ -168,7 +169,7 @@ impl Walk<'_> {
     fn undecided_without(&self, obj: &Object, t: &Term) -> Option<String> {
         match &t.kind {
             TermKind::Builtin(Builtin::Claim { key, .. }) => Some(key.clone()),
-            TermKind::Ref { ident, walk_verb: None } => {
+            TermKind::Ref { ident, walk_verb: None, .. } => {
                 let r = obj.relations.iter().find(|r| &r.name == ident)?;
                 let Repr::Column(_) = &r.repr else { return None };
                 let sub = self.sql.s.subject_by_name(r.types.first()?)?;

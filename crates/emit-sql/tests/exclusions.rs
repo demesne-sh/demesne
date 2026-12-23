@@ -26,7 +26,7 @@ fn refusal(src: &str) -> Option<String> {
 }
 
 #[test]
-fn an_exclusion_stands_in_the_restrictive_policy_and_asks_first_whether_the_scope_has_any() {
+fn an_exclusion_stands_in_the_restrictive_policy_and_asks_first_whether_one_names_the_caller() {
     let src = spec(BARRED, &format!("{COVERS}{READS}"));
     assert_eq!(refusal(&src), None);
     let s = demesne_syntax::parse(&src).expect("parses");
@@ -36,6 +36,66 @@ fn an_exclusion_stands_in_the_restrictive_policy_and_asks_first_whether_the_scop
     let elsewhere = format!("(estate_id = {}) IS NOT TRUE", sql.id_claim("estate_id"));
     assert!(policy.restrictive);
     assert_eq!(policy.using, format!("((((SELECT auth.barred_any()) OR {elsewhere}) AND auth.docs_barred('read', estate_id, id))) IS NOT TRUE"));
+
+    let kinds = "  kind \"team\" held teams_held\n  kind \"crew\" member via crew_members(person_id, crew_id)\n}\n";
+    let src = spec(&BARRED.replace("  access read", "  until ends_at\n  access read").replace("}\n", kinds), &format!("{COVERS}{READS}"));
+    let s = demesne_syntax::parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    demesne_emit_sql::validate(&s).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    let defs = Sql::new(&s).emit_definers().expect("the definers compile");
+    let body = |name: &str| defs.iter().find(|f| f.name == name).unwrap_or_else(|| panic!("no function {name}")).body.as_str();
+    let (gate, judged) = (body("barred_any"), body("docs_barred"));
+    let names = &judged[judged.find("((x.who = 'member'").unwrap_or_else(|| panic!("{judged}"))..judged.rfind(')').expect("a bracket")];
+    for held in ["teams_held", "crew_members"] {
+        assert!(names.contains(held), "{held}: {names}");
+    }
+    let ends = "(x.ends_at IS NULL OR x.ends_at > now())";
+    for part in [names, ends] {
+        assert!(gate.contains(part) && judged.contains(part), "the gate and the check ask the same of whom it names: {part}\n{gate}\n{judged}");
+    }
+}
+
+#[test]
+fn the_scopes_that_keep_the_caller_out_are_asked_with_the_gates_own_words() {
+    let narrowed = BARRED.replace("  access read", "  narrowed topic_id\n  access read");
+    let covers =
+        "  excluded by barred covers \"doc\" id, \"doc\" root_id, \"space\" space_id through closure paths narrowed topic scopes for read as barred_scopes\n";
+    let src = spec(&narrowed, &format!("{covers}{READS}"));
+    assert_eq!(refusal(&src), None);
+    let s = demesne_syntax::parse(&src).expect("parses");
+    let defs = Sql::new(&s).emit_definers().expect("the definers compile");
+    let named = |name: &str| defs.iter().find(|f| f.name == name).unwrap_or_else(|| panic!("no function {name}"));
+    let (scopes, gate) = (named("barred_scopes"), &named("barred_any").body);
+    let gates = gate.split_once(" WHERE ").and_then(|(_, rest)| rest.strip_suffix(')')).unwrap_or_else(|| panic!("{gate}"));
+    let arms: Vec<&str> = scopes.body.split("\n  UNION\n").collect();
+    assert_eq!(arms.len(), 2, "{}", scopes.body);
+    for arm in &arms {
+        for part in [gates, "x.stops_read", "(x.topic_id IS NULL OR x.topic_id = p_topic)"] {
+            assert!(arm.contains(part), "{part}\n{arm}");
+        }
+    }
+    assert!(arms[0].contains("x.what IN ('doc', 'space')") && arms[1].contains("JOIN paths c ON c.anc = x.what_id"), "{}", scopes.body);
+    assert_eq!(scopes.execute, demesne_emit_sql::Execute::Grantable);
+    assert_eq!(scopes.params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["p_topic"], "it takes nobody's id");
+}
+
+#[test]
+fn the_scopes_are_refused_under_a_name_or_an_access_that_is_not_theirs() {
+    let asked = |scopes: &str, more: &str| spec(BARRED, &format!("  excluded by barred covers \"doc\" id scopes for {scopes}\n{READS}{more}"));
+    let long = "s".repeat(64);
+    for (what, src, want) in [
+        ("an access it does not take", asked("sell as barred_scopes", ""), "takes away no \"sell\""),
+        (
+            "a projection's name",
+            asked("read as found", "  projection found(id text) = owner and not @excluded(barred, read)\n"),
+            "another function of the spec has that name",
+        ),
+        ("a check's own name", asked("read as docs_barred", ""), "another function of the spec has that name"),
+        ("a name Postgres cuts", asked(&format!("read as {long}"), ""), "cuts a name at 63"),
+    ] {
+        let err = refusal(&src).or_else(|| Sql::new(&demesne_syntax::parse(&src).expect("parses")).emit_definers().err().map(|e| e.to_string()));
+        let err = err.unwrap_or_else(|| panic!("{what} is accepted\n{src}"));
+        assert!(err.contains(want), "{what}: {err}");
+    }
 }
 
 #[test]

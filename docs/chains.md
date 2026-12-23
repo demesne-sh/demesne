@@ -75,6 +75,32 @@ relation under: member via composition doc_routes(below_id, above_id) where chai
 is then the slot of that composition: it is written where that composition
 binds a slot, and only there. Anything else is refused.
 
+**A hop that asks a rule of its row.** A route can pass through a row that no
+rule in the route names, and the caller may be barred there. `@required_at` asks
+whether the caller passes the row a hop names. It has two forms:
+
+- `@required_at(<record column> for <operation>)` asks the object's `require`
+  for the operation, with the markers it holds, and that the row is inside the
+  caller's containment. It does not ask `require written update`, which judges
+  the row a change leaves.
+- `@required_at(<record column>, <permission>)` asks one permission of the
+  object, marked `@rls predicate`. Use it where a hop should ask less than the
+  `require`: a change whose route passes a row the caller can't read but
+  isn't barred from changing, say.
+
+```
+every h in route_hops(route) (
+    (@slot(kind, "live") and @holds_at(doc_id, rule for update))
+  + (@slot(kind, "middle") and @required_at(doc_id, may_pass_change)) )
+```
+
+The row must exist: a route through a row that is gone doesn't hold. Where a
+composition is followed under a `not` or inside a `none`, a rule that can't be
+decided counts as passed, so the exclusion stands. A `require` or permission
+that itself follows a composition with a `path` is refused, through a borrow
+too, and so is one that isn't there. A permission is asked with its own
+`require`, where its exclusions stand.
+
 Because the hop is judged when the row is read, a change at a middle row ends
 or gives access at once, in the same transaction, with nothing to maintain.
 
@@ -91,6 +117,14 @@ something narrows by it:
   cannot be followed does not admit;
 - a composition under `not` or inside `none` is followed by the upper bound,
   so what cannot be followed bars, and so does what cannot be decided.
+
+A row that names nobody is decided: in the upper bound a relation over a column,
+or a keyed edge that stands on one, is false where that column is null. A claim
+the caller doesn't carry decides nothing, since a request may leave it out while a
+person stands behind it, so the relation stays undecided and bars. Where a missing
+claim does mean that nobody is there, say so in the rule, with `@claim`. A relation
+over a claim that lists several is undecided without that claim even where its
+column is null.
 
 Inside the nesting the two agree and the answer is exact. Size `nested` to the
 rules you accept, and refuse a rule that needs more.
@@ -110,6 +144,74 @@ deeper. The same holds at a write or delete chain's hops. A caller who may
 change the ancestor, and reads it only through one of its read chains, may then
 change the rows beneath it through the write chain; and an exception through a
 write chain bars such a caller.
+
+**`asks`: what the far end is asked.** The row at the far end of a chain is held to
+its own `require`, with the compositions in it cut. A `require` that follows a chain
+itself then admits nobody there by that chain, so a row lent on is lost to callers
+who read its lender. `asks` names a permission to ask there instead, for each
+operation:
+
+```
+relation lent: member via composition doc_routes(below_id, above_id) where chain = "lent" slot field from param
+    path trail along ( … )
+    asks may_pass_read for select, may_pass_edit for update
+relation next_lent: member via composition doc_routes(below_id, above_id) where chain = "next" slot field from param
+
+permission may_pass_read = @within(estate) and some r in rules_live … next_lent … @rls predicate
+```
+
+- The permission takes the place of the `require` alone. The far row's own
+  permission for the operation, its containment and its markers are asked as before.
+- It is marked `@rls predicate` and follows no composition with a `path`, through a
+  borrow or a marker's `lend` either. It may follow one without: that is one step
+  further, and the row it reaches is judged with every composition cut. In an
+  exception, what lies past that step counts as holding, so it bars.
+- It must admit nobody whom the `require` refuses, or the spec is refused. It may be
+  narrower: one of the `require`'s ways alone, say. A composition in it stands for
+  the one the `require` follows over the same table, columns and `slot`, and which
+  rows its `where` picks is not compared: keep those rows to the first step of the
+  chain they stand for.
+- An operation `asks` doesn't name asks the `require`. Name each operation the
+  composition is followed for, a write's reading included: a write's far end is
+  shown to read only where what it is asked shows what reading asks.
+
+**`followed for select`: a chain that asks reading in every rule.** A composition is
+followed for the operation of the rule it stands in: in `require edit` it asks who
+may change the far row, not who reads it. Written after the `path`, or the `slot`
+where there is none, `followed for select` makes it ask reading wherever it stands:
+
+```
+relation org_lent: member via composition doc_routes(below_id, above_id) where chain = "lent" slot field from param
+    path trail along ( … )
+    followed for select
+    asks may_pass_read for select
+```
+
+It then needs a path column and a permission for reading alone, and no other
+operation can be written after `for`. An exception through it bars whoever reads the
+far row from a change too. To follow one closure both ways, declare two relations.
+
+**`on <column> or <key>`: a row asked by the routes of another.** A closure's rows are
+often filed by the record alone, and a version or a copy of it has none. Such a row
+would be let in by no chain, and barred by no exception through one. Name the column
+that holds the record's key, after the `where` and the `slot`:
+
+```
+relation lent: member via composition doc_routes(below_id, above_id) where chain = "lent" slot field from param
+    on root_id or id
+```
+
+The chain is asked by `root_id`, and by `id` where that is null. `@gone` over the
+relation follows it, and so does a listing. The second name must be the object's own
+key. A keyed edge takes the same words after its `key`:
+`via edge doc_shares(member_id, doc_id) key rule on root_id or id`. A grant says it
+where it is asked, inside a rule's brackets alone:
+`@slot(kind, "grant") and grantee:read on root_id or id`. A bare `grantee:read` is
+always asked of the row's own grants.
+
+The column is followed one step, never further. Where a copy can be made of a copy, it
+must name the record itself, not the copy above. Whoever can write the column chooses
+whose routes the row is judged by, so let nobody change it once it is laid.
 
 **The evaluator.** The permission's `some` brackets, compiled for one element
 at one row, are what a hop judges, and the hop inlines them. No function of
@@ -155,13 +257,14 @@ slots for ancestors, `.memo_0` to `.memo_7`, and, where a route has a path,
 eight for paths, `.memo_p0` to `.memo_p7`, beside `.memo_once`, which notes the
 tokens asked once in at most 512 bytes. That is a fixed set of names however
 many statements run, which matters because a session never frees a setting's
-name. Each slot holds one token's answers, at most 64. A new token takes the
+name. Each slot holds one token's answers, at most 1,024. A new token takes the
 next slot in turn, so the eight cover the call sites one statement asks: an
 update asks its edit rule's composition and its read rule's, in its check as
-well as its filter. A token whose first 64 ancestors are never asked twice stops
-keeping ancestors, and one whose first 64 paths are never asked twice stops
-keeping paths, each for the rest of its statement; one that keeps neither stops
-asking the memo. The answers are kept with the exact text of the claims, of each
+well as its filter. A full slot drops the older half of its answers if any of
+them was asked twice, and starts counting again; so rows that come beside each
+other share an answer however many the statement reads. A token whose answers
+are never asked twice while a slot fills stops keeping ancestors, or paths, for
+the rest of its statement; one that keeps neither stops asking the memo. The answers are kept with the exact text of the claims, of each
 `request.<name>` setting the rule reads, and of the statement's start time: each
 call compares every setting with its copy, and if any of them changes, even
 within a statement, the memo starts again and takes its copies afresh. Postgres

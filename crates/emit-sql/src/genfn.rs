@@ -1,4 +1,5 @@
 use demesne_runtime::quote_literal;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DefinerArm {
@@ -320,12 +321,53 @@ pub(crate) fn calls_with(text: &str, call: &str, arity: usize) -> bool {
     text.match_indices(call).any(|(at, _)| arity_of(&text[at + call.len() - 1..]) == Some(arity))
 }
 
+/// Finds the functions a text calls by reading the text once, however many functions there are.
+#[derive(Debug)]
+pub(crate) struct Calls {
+    by_name: BTreeMap<String, HashMap<String, Vec<usize>>>,
+}
+
+impl Calls {
+    pub(crate) fn of(fns: &[GenFn]) -> Self {
+        let mut by_name: BTreeMap<String, HashMap<String, Vec<usize>>> = BTreeMap::new();
+        for (i, f) in fns.iter().enumerate() {
+            by_name.entry(format!("{}.", f.schema())).or_default().entry(f.name.clone()).or_default().push(i);
+        }
+        Calls { by_name }
+    }
+
+    /// The places in the list of the functions `text` names before a bracket, in order.
+    pub(crate) fn within(&self, text: &str) -> BTreeSet<usize> {
+        let mut called = BTreeSet::new();
+        for (schema, names) in &self.by_name {
+            for (at, _) in text.match_indices(schema.as_str()) {
+                let named = text[at + schema.len()..].split_once('(').and_then(|(name, _)| names.get(name));
+                called.extend(named.into_iter().flatten());
+            }
+        }
+        called
+    }
+
+    /// The functions reached from those `from` holds, through the texts of the ones reached, with themselves.
+    pub(crate) fn reached(&self, texts: &[String], from: impl IntoIterator<Item = usize>) -> Vec<bool> {
+        let mut reached = vec![false; texts.len()];
+        let mut queue: Vec<usize> = from.into_iter().collect();
+        while let Some(i) = queue.pop() {
+            if !std::mem::replace(&mut reached[i], true) {
+                queue.extend(self.within(&texts[i]).into_iter().filter(|&j| !reached[j]));
+            }
+        }
+        reached
+    }
+}
+
 pub(crate) fn order_by_calls(fns: Vec<GenFn>) -> Vec<GenFn> {
     let texts: Vec<String> = fns.iter().map(GenFn::create_sql).collect();
     let call_of: Vec<String> = fns.iter().map(|f| format!("{}.{}(", f.schema(), f.name)).collect();
     let overloaded = |j: usize| call_of.iter().enumerate().any(|(k, c)| k != j && *c == call_of[j]);
-    let calls = |t: &str, j: usize| t.contains(&call_of[j]) && (!overloaded(j) || calls_with(t, &call_of[j], fns[j].params.len()));
-    let deps: Vec<Vec<usize>> = texts.iter().enumerate().map(|(i, t)| (0..fns.len()).filter(|&j| j != i && calls(t, j)).collect()).collect();
+    let calls = Calls::of(&fns);
+    let called = |t: &str, j: usize| !overloaded(j) || calls_with(t, &call_of[j], fns[j].params.len());
+    let deps: Vec<Vec<usize>> = texts.iter().enumerate().map(|(i, t)| calls.within(t).into_iter().filter(|&j| j != i && called(t, j)).collect()).collect();
     let mut placed = vec![false; fns.len()];
     let mut order = Vec::with_capacity(fns.len());
     while order.len() < fns.len() {
@@ -352,4 +394,32 @@ pub fn definers_sql(defs: &[GenFn]) -> String {
 
 pub(crate) fn grant_edge_exists(edge: &str, conjuncts: &[String]) -> String {
     format!("EXISTS (SELECT 1 FROM {} WHERE {})", edge, conjuncts.join(" AND "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Calls, GenFn};
+
+    #[test]
+    fn the_functions_a_text_calls_are_those_a_search_for_each_finds() {
+        let made = |schema: &str, name: &str| GenFn { schema: schema.into(), name: name.into(), ..Default::default() };
+        let fns = [made("auth", "a"), made("auth", "ab"), made("other", "a"), made("auth", "a"), made("auth", "auth")];
+        let calls = Calls::of(&fns);
+        for text in [
+            "auth.a(1)",
+            "auth.ab(auth.a(2))",
+            "xauth.a(1) other.a (2)",
+            "auth.auth.a(1)",
+            "auth.a auth.ab(",
+            "auth.a, auth.auth()",
+            "auth.",
+            "AUTH.a(1)",
+            "é auth.a('é')",
+        ] {
+            let searched: Vec<usize> = (0..fns.len()).filter(|&i| text.contains(&format!("{}.{}(", fns[i].schema(), fns[i].name))).collect();
+            assert_eq!(calls.within(text).into_iter().collect::<Vec<_>>(), searched, "{text}");
+        }
+        let texts = ["auth.ab(1)", "other.a(1)", "auth.a(1)", "", "other.a(1)"].map(String::from);
+        assert_eq!(calls.reached(&texts, [0]), [true, true, true, true, false]);
+    }
 }

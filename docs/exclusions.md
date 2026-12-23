@@ -113,8 +113,9 @@ projection's rule, and only under `not`. An update or a delete should ask the re
 Postgres changes only rows the read shows, so without it an excluded person's
 write would change nothing and report success, and the compiler refuses it.
 
-Each check first asks, once a statement, whether the request's estate has any
-exclusion at all.
+Each check first asks, once a statement, whether an exclusion in the request's
+estate names the caller and still stands. For anybody else the rows are not asked
+about one by one, however many exclusions name other people.
 
 An access that nothing in the spec asks is refused too: a row that took only
 that would keep nobody from anything. So is an object that maps a write and
@@ -168,6 +169,34 @@ object doc_text {
 ```
 
 `@unexcluded` compiles to nothing. A borrow of such a permission counts as asking.
+
+## What keeps the caller out
+
+A long list spends its time asking about rows it then leaves out. `scopes for
+<access> as <name>`, at the end of `excluded by`, makes a function that says once
+what the caller is kept from, so that a query can pass over those rows first:
+
+```
+excluded by barred covers "doc" id, "space" space_id through closure paths
+  narrowed topic_id scopes for read as barred_scopes
+```
+
+`barred_scopes(p_topic_id)` returns a row of `kind` and `id` for each scope that an
+exclusion of the caller covers, and for everything beneath one that is covered
+through a closure. It is made of the same conditions as the check. It answers for
+the request's person alone and takes nobody's id, and only a role you grant it to
+may call it.
+
+Use it to narrow a query and never as the answer: the policy still decides. Four
+things are the query's to keep:
+
+- **Spare whom the exclusion spares.** The function can't: that is the row's column.
+- **Keep the rows a rule shows anyway**, under `@unexcluded`.
+- **Compare each kind with each column that covers it.** On a kind the query doesn't
+  know, don't narrow at all.
+- **Read an empty answer as nothing to pass over**, not as nobody excluded: the
+  function reads the request's own levels, and a request that names none gets no
+  row, while the check still judges.
 
 ## One answer for everybody
 

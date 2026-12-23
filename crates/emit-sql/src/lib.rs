@@ -13,6 +13,7 @@ mod dispatch;
 mod error;
 mod exclusion;
 mod explain;
+mod far_end;
 mod files;
 mod genfn;
 mod hoist;
@@ -54,6 +55,7 @@ pub struct Sql<'a> {
     nest: Option<usize>,
     upper: bool,
     negated: bool,
+    proof: Proof,
     given: Option<(&'a str, bool)>,
     binds: Binds,
     reads: Reads,
@@ -69,6 +71,13 @@ enum Asks {
     PerCall,
     OncePerStatement,
     WithinStatement,
+}
+
+/// Whether a proven claim's proof is asked where the function being written lets its caller in, or where it keeps one out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Proof {
+    Asked,
+    AskedUnderANot,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,6 +116,7 @@ impl<'a> Sql<'a> {
             nest: None,
             upper: false,
             negated: false,
+            proof: Proof::Asked,
             given: None,
             binds: Binds::Parameters,
             reads: Reads::PerStatement,
@@ -185,6 +195,7 @@ pub fn validate(s: &Spec) -> Result<(), Error> {
     if errs.is_empty() {
         errs.extend(Sql::new(s).unsound_proofs());
         errs.extend(Sql::new(s).idle_outline());
+        errs.extend(Sql::new(s).wider_far_ends());
     }
     if errs.is_empty() {
         errs.extend(Sql::new(s).write_reach().errors);
@@ -206,7 +217,8 @@ pub fn validate_warnings(s: &Spec) -> Vec<Finding> {
 /// carrying no such claim leaves undecided: where an undecided term counts as holding, which refuses the request, and
 /// under a `not` that widens the rule, which reads it as false and admits the request. A term whose claim is in
 /// `carried` is never undecided, so neither is named for it. A term the object's own scope keeps from ever holding. An `outline` function whose
-/// name Postgres would cut short. A borrow `asked once at claim` that no policy asks by its column.
+/// name Postgres would cut short. A borrow `asked once at claim` or `asked together in setting` that no
+/// policy asks by its column.
 #[must_use]
 pub fn validate_warnings_carrying(s: &Spec, carried: &BTreeSet<String>) -> Vec<Finding> {
     let sql = Sql::new(s);

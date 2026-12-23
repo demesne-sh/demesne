@@ -1,7 +1,7 @@
 use crate::{Asks, Borrow, Error, Sql};
 use demesne_model::SpecExt;
 use demesne_runtime::quote_literal;
-use demesne_syntax::{Object, Perm, PermNode, Repr};
+use demesne_syntax::{Object, Perm, PermNode, Repr, ViaComposition, ViaEdge};
 
 const MAX_PROBES: usize = 64;
 const MAX_DEPTH: usize = 64;
@@ -116,11 +116,16 @@ fn relationship_query(schema: &str, obj: &Object, repr: &Repr) -> Result<String,
         ),
         Repr::Role | Repr::MemberIn(_) => return Err("membership and role-store internals are opaque; inspect the compiled branch check".into()),
     };
+    let asked_by = match repr {
+        Repr::Composition(ViaComposition { on: Some((column, key)), .. }) | Repr::Edge(ViaEdge { on: Some(column), or_key: Some(key), .. }) => {
+            format!("COALESCE(t.{}, t.{})", ident(column), ident(key))
+        }
+        _ => format!("t.{}", ident(row_col)),
+    };
     let fields = columns.iter().map(|col| format!("{}, r.{}", quote_literal(col), ident(col))).collect::<Vec<_>>().join(", ");
     Ok(format!(
-        "SELECT jsonb_build_object({fields})::text AS record FROM {} r JOIN {source} t ON r.{} = t.{} WHERE t.{pk}::text = $1 ORDER BY record LIMIT 26",
+        "SELECT jsonb_build_object({fields})::text AS record FROM {} r JOIN {source} t ON r.{} = {asked_by} WHERE t.{pk}::text = $1 ORDER BY record LIMIT 26",
         qualified(schema, table),
-        ident(related_col),
-        ident(row_col)
+        ident(related_col)
     ))
 }

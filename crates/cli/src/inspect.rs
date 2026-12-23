@@ -70,7 +70,7 @@ fn relation_details(repr: &Repr) -> Value {
             ("Table", r.table.clone()),
             ("Columns", r.cols.join(", ")),
             ("Element key", r.key.clone().unwrap_or_default()),
-            ("Row column", r.on.clone().unwrap_or_default()),
+            ("Row column", r.on.iter().chain(&r.or_key).cloned().collect::<Vec<_>>().join(" or ")),
             ("Filter", r.filter.as_ref().map(|(k, v)| format!("{k} = {v}")).unwrap_or_default()),
             ("Slot", r.slot.as_ref().map(|(a, b)| format!("{a} from {b}")).unwrap_or_default()),
         ],
@@ -82,8 +82,11 @@ fn relation_details(repr: &Repr) -> Value {
             ("Kind column", r.kind_col.clone().unwrap_or_default()),
             ("Kind value", r.kind_val.clone().unwrap_or_default()),
             ("Slot", r.slot.as_ref().map(|(a, b)| format!("{a} from {b}")).unwrap_or_default()),
+            ("Row column", r.on.as_ref().map(|(column, key)| format!("{column} or {key}")).unwrap_or_default()),
             ("Path columns", r.path.as_ref().map(|p| p.cols.iter().map(|(op, col)| format!("{op}: {col}")).collect::<Vec<_>>().join(", ")).unwrap_or_default()),
             ("Path condition", r.path.as_ref().map(|p| p.along.display()).unwrap_or_default()),
+            ("Followed for", r.followed_for.clone().unwrap_or_default()),
+            ("Asks at the far end", r.asks.iter().map(|ask| format!("{} for {}", ask.permission, ask.op)).collect::<Vec<_>>().join(", ")),
         ],
         Repr::Closure(r) => vec![
             ("Closure", r.closure.clone()),
@@ -117,6 +120,7 @@ fn relation_details(repr: &Repr) -> Value {
             ("Operation", r.op.clone().unwrap_or_default()),
             ("Pinned", r.pinned.to_string()),
             ("Asked once at", r.asked_at.clone().unwrap_or_default()),
+            ("Asked together in", r.asked_in.clone().unwrap_or_default()),
         ],
         Repr::MemberIn(r) => vec![
             ("Level", r.level.clone()),

@@ -1,13 +1,14 @@
 use crate::definers::Definers;
 use crate::genfn::Param;
-use crate::genfn::{Bound, DefinerArm, Execute, GenFn, Language, Security};
+use crate::genfn::{Bound, Calls, DefinerArm, Execute, GenFn, Language, Security};
 use crate::hoist::Hoist;
-use crate::rls::{ELEMENT_COLUMN, Virtual, along_fn, leaf};
+use crate::proofs::chosen_names;
+use crate::rls::{ELEMENT_COLUMN, Virtual, along_fn, gone_fn, leaf};
 use crate::tail::{Tail, rest_fn};
 use crate::{Binds, Sql};
 use demesne_gocompat::quote;
 use demesne_model::SpecExt;
-use demesne_model::analysis::{Bounded, Cut, CutAt, Rels, cut_tree_following, reached_through, rels_of};
+use demesne_model::analysis::{Bounded, Cut, CutAt, Rels, compositions_asked_for_the_gone, cut_tree_following, reached_through, rels_of};
 use demesne_model::conditional::{ELEMENT, SLOT, row_term_sql};
 
 pub(crate) const HOP: &str = "demesne_hop";
@@ -15,20 +16,21 @@ pub(crate) const STATEMENT: &str = "(SELECT gen_random_uuid()::text)";
 pub(crate) const OWN_STATEMENT: &str = "p_statement";
 const MEMO_HEAD_CHANGED: &str = "__demesne_memo_head_changed__";
 const MEMO_HEAD_KEPT: &str = "__demesne_memo_head_kept__";
+const NAME_BYTES: usize = 63;
 const MEMO_SLOTS: usize = 8;
-const MEMO_ENTRIES: usize = 64;
+const MEMO_ENTRIES: usize = 1024;
 const MEMO_ONCE_BYTES: usize = 512;
 const ROUTE: &str = "demesne_route";
 use demesne_runtime::quote_literal;
-use demesne_syntax::{CompPath, Object, Perm, PermNode, Quantifier, Relation, Repr, SomeScope, Subject, Term, ViaComposition};
-use std::collections::BTreeSet;
+use demesne_syntax::{CompPath, Object, Perm, PermNode, Quantifier, Relation, Repr, RequiredOf, SomeScope, Subject, Term, ViaComposition};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 type R<T> = Result<T, String>;
 
 const ARMS: [(&str, &str); 3] = [("read", "select"), ("write", "update"), ("delete", "delete")];
 
-fn mapped<'a>(obj: &'a Object, op: &str) -> Option<&'a Perm> {
+pub(crate) fn mapped<'a>(obj: &'a Object, op: &str) -> Option<&'a Perm> {
     obj.perms.iter().find(|pm| pm.has_layer("rls") && pm.maps() == op)
 }
 
@@ -50,9 +52,23 @@ pub(crate) fn followed_at_ancestors<'o>(obj: &'o Object, r: &Relation) -> Vec<&'
     }
 }
 
+fn asked_at_the_far_end<'o>(r: &'o Relation, op: &str) -> Option<&'o str> {
+    match &r.repr {
+        Repr::Composition(vc) => vc.asked_for(op),
+        _ => None,
+    }
+}
+
+fn without_the_requires_it_replaces(obj: &Object, r: &Relation) -> Object {
+    let replaced = |verb: &str| obj.perms.iter().any(|pm| pm.verb == verb && pm.has_layer("rls") && asked_at_the_far_end(r, pm.maps()).is_some());
+    let mut kept = obj.clone();
+    kept.requires.retain(|rq| rq.written || !replaced(&rq.verb));
+    kept
+}
+
 pub(crate) fn ancestor_rule(obj: &Object, r: &Relation, upper: bool, follows: bool) -> Object {
     let cut = Cut { upper, positive: CutAt::Never, negative: if follows { CutAt::Keep } else { CutAt::Unknown }, given: None };
-    reached_through(obj, &r.name, cut, &followed_at_ancestors(obj, r))
+    reached_through(&without_the_requires_it_replaces(obj, r), &r.name, cut, &followed_at_ancestors(obj, r))
 }
 
 fn widening_somes_beside(n: &PermNode) -> Vec<(&SomeScope, Vec<&PermNode>)> {
@@ -112,19 +128,9 @@ pub(crate) fn memo_setting(schema: &str, name: &str) -> Option<String> {
     (crate::remembered::plain(schema) && crate::remembered::plain(name)).then(|| format!("demesne.{schema}.{name}.memo"))
 }
 
-fn settings_reached<'t>(fns: &[GenFn], texts: &'t [String], from: usize) -> BTreeSet<&'t str> {
-    let calls: Vec<String> = fns.iter().map(|f| format!("{}.{}(", f.schema(), f.name)).collect();
-    let mut reached = vec![false; fns.len()];
-    let mut queue = vec![from];
-    reached[from] = true;
-    while let Some(i) = queue.pop() {
-        let called: Vec<usize> = (0..fns.len()).filter(|&j| !reached[j] && texts[i].contains(&calls[j])).collect();
-        for j in called {
-            reached[j] = true;
-            queue.push(j);
-        }
-    }
-    (0..fns.len()).filter(|&i| reached[i]).flat_map(|i| settings_read(&texts[i])).filter(|name| !name.starts_with("demesne.")).collect()
+fn settings_reached<'t>(calls: &Calls, texts: &'t [String], from: usize) -> BTreeSet<&'t str> {
+    let reached = calls.reached(texts, [from]);
+    (0..texts.len()).filter(|&i| reached[i]).flat_map(|i| settings_read(&texts[i])).filter(|name| !name.starts_with("demesne.")).collect()
 }
 
 fn memo_head(names: &BTreeSet<&str>, head: &str) -> (String, String) {
@@ -139,11 +145,12 @@ fn memo_head(names: &BTreeSet<&str>, head: &str) -> (String, String) {
 
 pub(crate) fn memo_heads(mut fns: Vec<GenFn>, schema: &str) -> Vec<GenFn> {
     let texts: Vec<String> = fns.iter().map(GenFn::create_sql).collect();
+    let calls = Calls::of(&fns);
     let heads: Vec<Option<(String, String)>> = (0..fns.len())
         .map(|i| {
             fns[i].body.contains(MEMO_HEAD_CHANGED).then(|| {
                 let memo = memo_setting(schema, &fns[i].name).expect("a function whose body keeps a memo has a plain memo setting");
-                memo_head(&settings_reached(&fns, &texts, i), &format!("{memo}_head"))
+                memo_head(&settings_reached(&calls, &texts, i), &format!("{memo}_head"))
             })
         })
         .collect();
@@ -315,7 +322,11 @@ fn remembered(setting: &str, access: &str, (marker, key): (&str, &str), judged: 
 {pad}    IF length({slot}) - length(replace({slot}, chr(4), '')) < {MEMO_ENTRIES} THEN
 {pad}      {slot} := {slot} || demesne_entry || CASE WHEN demesne_ok THEN 't' ELSE 'f' END;
 {pad}      {slot} := set_config({name}, {slot}, true);
-{pad}    ELSIF left({slot}, 1) <> 'h' THEN
+{pad}    ELSIF left({slot}, 1) = 'h' THEN
+{pad}      demesne_found := length({slot}) / 2;
+{pad}      {slot} := substr({slot}, demesne_found + strpos(substr({slot}, demesne_found), chr(4)) - 1) || demesne_entry || CASE WHEN demesne_ok THEN 't' ELSE 'f' END;
+{pad}      {slot} := set_config({name}, {slot}, true);
+{pad}    ELSE
 {pad}      {on} := false;
 {pad}      demesne_dir := overlay(demesne_dir PLACING {off} FROM demesne_at - 1 FOR 1);
 {pad}      demesne_dir := set_config({setting}, demesne_dir, true);
@@ -344,12 +355,47 @@ fn memo_arm(setting: &str, arm: &MemoArm, paths: bool) -> String {
     )
 }
 
+pub(crate) fn first_of(row: &str, column: &str, key: &str) -> String {
+    format!("COALESCE({row}.{column}, {row}.{key})")
+}
+
+pub(crate) fn asked_by(row: &str, vc: &ViaComposition, pk: &str) -> String {
+    match &vc.on {
+        Some((column, key)) => first_of(row, column, key),
+        None => format!("{row}.{pk}"),
+    }
+}
+
 fn path_col<'p>((obj, r): (&Object, &Relation), path: &'p CompPath, op: &str) -> R<&'p str> {
     path.col_for(op).ok_or_else(|| format!("object {}: relation {} names no path column for {op}", quote(&obj.name), quote(&r.name)))
 }
 
 pub(crate) fn evaluator_fn(obj: &Object, op: &str) -> String {
     format!("{}_{op}_holds_at", obj.name)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowRule<'a> {
+    Require(&'a str),
+    Passes { verb: &'a str, op: &'a str },
+}
+
+impl<'a> RowRule<'a> {
+    fn of_a_hop(asked: &'a RequiredOf) -> Self {
+        match asked {
+            RequiredOf::Operation(op) => Self::Require(op),
+            RequiredOf::Permission(verb) => Self::Passes { verb, op: "" },
+        }
+    }
+}
+
+fn required_fn(obj: &Object, asked: RowRule<'_>, upper: bool) -> String {
+    let what = match asked {
+        RowRule::Require(op) => format!("required_for_{op}"),
+        RowRule::Passes { verb, op: "" } => format!("passes_{verb}"),
+        RowRule::Passes { verb, op } => format!("passes_{verb}_for_{op}"),
+    };
+    format!("{}_{what}{}", obj.name, if upper { "_upper" } else { "" })
 }
 
 fn kept_plan(f: &mut GenFn) {
@@ -387,17 +433,9 @@ pub(crate) fn plans_kept(fns: Vec<GenFn>, chains: &[String]) -> Vec<GenFn> {
 
 fn chain_plans_kept(mut fns: Vec<GenFn>, chains: &[String]) -> Vec<GenFn> {
     let texts: Vec<String> = fns.iter().map(GenFn::create_sql).collect();
-    let calls: Vec<String> = fns.iter().map(|f| format!("{}.{}(", f.schema(), f.name)).collect();
-    let mut inside: Vec<bool> = fns.iter().map(|f| chains.contains(&f.name)).collect();
-    loop {
-        let found: Vec<usize> = (0..fns.len()).filter(|&i| !inside[i] && (0..fns.len()).any(|j| inside[j] && texts[j].contains(&calls[i]))).collect();
-        if found.is_empty() {
-            break;
-        }
-        for i in found {
-            inside[i] = true;
-            kept_plan(&mut fns[i]);
-        }
+    let inside = Calls::of(&fns).reached(&texts, (0..fns.len()).filter(|&i| chains.contains(&fns[i].name)));
+    for (f, _) in fns.iter_mut().zip(&inside).filter(|(f, inside)| **inside && !chains.contains(&f.name)) {
+        kept_plan(f);
     }
     called_inside(fns, &inside)
 }
@@ -498,6 +536,90 @@ impl<'a> Sql<'a> {
         names
     }
 
+    /// Emits what the paths' `@required_at` terms and the far ends ask, once as a lower bound and once as an upper one.
+    pub(crate) fn def_emit_required(&self, defs: &mut Definers, virt: &Virtual) -> R<()> {
+        let mut named: BTreeMap<String, (&str, RowRule<'_>, bool)> = BTreeMap::new();
+        let asked = self.s.relations().flat_map(|(obj, r)| rules_asked_of_a_row(r).into_iter().map(move |rule| (obj, rule)));
+        for (obj, rule, upper) in asked.flat_map(|(obj, rule)| [(obj, rule, false), (obj, rule, true)]) {
+            let name = required_fn(obj, rule, upper);
+            let bound = (obj.name.as_str(), rule, upper);
+            if named.get(&name) == Some(&bound) {
+                continue;
+            }
+            self.refuse_the_name(defs, obj, &name)?;
+            let call = Sql { upper, ..self.per_call() };
+            defs.fns.push(call.required_definer(obj, rule, name.clone(), virt)?);
+            named.insert(name, bound);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn def_emit_gone(&self, defs: &mut Definers) -> R<()> {
+        for obj in &self.s.objects {
+            let asked = compositions_asked_for_the_gone(obj);
+            let compositions = asked.iter().filter_map(|asked| {
+                obj.relations.iter().find_map(|r| match &r.repr {
+                    Repr::Composition(vc) if r.name == *asked => Some((r, vc)),
+                    _ => None,
+                })
+            });
+            for (r, vc) in compositions {
+                let name = gone_fn(obj, r);
+                self.refuse_the_name(defs, obj, &name)?;
+                let row = format!("p_{}_id", obj.name);
+                let mut conds = vec![format!("e.{} = {row}", vc.child_col)];
+                conds.extend(vc.kind_col.as_ref().map(|k| format!("e.{k} = {}", quote_literal(vc.kind_val.as_deref().unwrap_or("")))));
+                conds.extend(vc.slot.as_ref().map(|(col, _)| format!("e.{col}::text = p_slot")));
+                conds.push(format!("NOT EXISTS (SELECT 1 FROM {table} WHERE {table}.{} = e.{})", obj.pk(), vc.parent_col, table = obj.table));
+                let params = [Param::id(row)].into_iter().chain(vc.slot.as_ref().map(|_| Param::typed("p_slot", "text"))).collect();
+                defs.fns.push(GenFn {
+                    name,
+                    params,
+                    body: format!("EXISTS (SELECT 1 FROM {} e WHERE {})", vc.table, conds.join(" AND ")),
+                    ..Default::default()
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn refuse_the_name(&self, defs: &mut Definers, obj: &Object, name: &str) -> R<()> {
+        if name.len() > NAME_BYTES {
+            return Err(format!(
+                "object {}: a hop asks {name}, whose name is {} bytes, and Postgres cuts a name at {NAME_BYTES}",
+                quote(&obj.name),
+                name.len()
+            ));
+        }
+        if self.s.objects.iter().flat_map(chosen_names).any(|chosen| chosen == name) || !defs.claim(name) {
+            return Err(format!("object {}: a rule needs a function {name}, and another function of the spec has that name: rename it", quote(&obj.name)));
+        }
+        Ok(())
+    }
+
+    fn required_definer(&self, obj: &Object, asked: RowRule<'_>, name: String, virt: &Virtual) -> R<GenFn> {
+        let rule = match asked {
+            RowRule::Passes { verb, op } => self.object_verb_predicate_for(obj, verb, op, virt)?,
+            RowRule::Require(op) => match mapped(obj, op) {
+                Some(pm) => {
+                    let require = self.perm_require_sql(obj, pm, self.s.owner_subject(leaf(obj)))?;
+                    match self.row_scope(obj, op, virt)? {
+                        scope if scope.is_empty() || require.is_empty() => require,
+                        scope => format!("{scope} AND ({require})"),
+                    }
+                }
+                None => String::new(),
+            },
+        };
+        if rule.is_empty() {
+            return Err(format!("object {}: a hop asks {name}, which would ask nothing", quote(&obj.name)));
+        }
+        let undecided = if self.bounds_above() { " IS NOT FALSE" } else { "" };
+        let row = format!("p_{}_id", obj.name);
+        let body = format!("EXISTS (SELECT 1 FROM {table} WHERE {table}.{} = {row} AND ({rule}){undecided})", obj.pk(), table = obj.table);
+        Ok(GenFn { name, params: vec![Param::id(row)], body: self.call_body(&body, None), strict: true, ..Default::default() })
+    }
+
     pub(crate) fn def_emit_composition(&self, defs: &mut Definers, virt: &Virtual) -> R<()> {
         for (obj, r) in self.s.relations() {
             let Repr::Composition(vc) = &r.repr else { continue };
@@ -586,14 +708,18 @@ impl<'a> Sql<'a> {
         }
         let possibly = if upper { " IS NOT FALSE" } else { "" };
         let (mut arms, mut memo_arms, mut rests) = (Vec::new(), Vec::new(), Vec::<GenFn>::new());
-        for (access, op) in ARMS {
+        for (access, op) in ARMS.into_iter().filter(|(_, op)| vc.may_follow_for(op)) {
             let never = mapped(obj, op).is_some_and(|pm| !pm.tree.is_nil()) && mapped(&base, op).is_some_and(|pm| pm.tree.is_nil());
             let pred = if never { "false".to_string() } else { judge.op_predicate(&base, op, virt)? };
             if pred.is_empty() {
                 continue;
             }
+            let far = vc.asked_for(op).map_or_else(String::new, |verb| {
+                let asked = required_fn(obj, RowRule::Passes { verb, op }, upper);
+                format!(" AND ({}.{asked}({}.{})){possibly}", self.s.definer_schema(), obj.table, obj.pk())
+            });
             let admits_of = |pred: &str, ancestor: &str| {
-                format!("EXISTS (SELECT 1 FROM {} WHERE {}.{} = {ancestor} AND ({pred}){possibly})", obj.table, obj.table, obj.pk())
+                format!("EXISTS (SELECT 1 FROM {} WHERE {}.{} = {ancestor} AND ({pred}){possibly}{far})", obj.table, obj.table, obj.pk())
             };
             let admits = admits_of(&pred, &format!("e.{}", vc.parent_col));
             let path_col = vc.path.as_ref().map(|path| path_col((obj, r), path, op)).transpose()?;
@@ -702,8 +828,20 @@ impl<'a> Sql<'a> {
         if let Some((col, claim)) = t.slot_held() {
             return Ok(self.held_sql(&format!("{SLOT}.{col}"), claim));
         }
+        if let Some((record, asked)) = t.required_at() {
+            return Ok(format!(
+                "{}.{}({SLOT}.{record}{})",
+                self.s.definer_schema(),
+                required_fn(obj, RowRule::of_a_hop(asked), self.bounds_above()),
+                self.s.id_cast()
+            ));
+        }
         let Some((record, element, hop_op)) = t.holds_at() else {
-            return Err(format!("object {}: a `path` tests its declared rows with `@slot` and `@holds_at`, not {}", quote(&obj.name), t.display()));
+            return Err(format!(
+                "object {}: a `path` tests its declared rows with `@slot`, `@holds_at` and `@required_at`, not {}",
+                quote(&obj.name),
+                t.display()
+            ));
         };
         let hop_op = hop_op.unwrap_or(op);
         let Some(pm) = mapped(obj, hop_op).filter(|pm| !widening_somes(&pm.tree).is_empty()) else {
@@ -749,6 +887,13 @@ impl<'a> Sql<'a> {
         Ok(())
     }
 
+    /// The caller's containment at a row a hop names, with the subjects that reach the object from above it.
+    fn row_scope(&self, obj: &Object, op: &str, virt: &Virtual) -> R<String> {
+        let obj_leaf = leaf(obj);
+        let branches = self.rls_subject_branches(obj, virt, obj_leaf, virt.contains(obj_leaf), self.s.object_references_staff(obj), op);
+        Ok(branches.beside_the_scope(self.rls_containment_block(obj, obj_leaf, &branches.inject, op)?))
+    }
+
     fn evaluator_body(&self, obj: &Object, pm: &Perm, virt: &Virtual, followed: &[&str]) -> R<String> {
         let rels = rels_of(obj);
         let cust_claim = self.s.owner_subject(leaf(obj)).map_or("", Subject::identifies);
@@ -783,16 +928,21 @@ impl<'a> Sql<'a> {
         if held.is_empty() {
             return Ok("false".into());
         }
-        let obj_leaf = leaf(obj);
-        let branches = self.rls_subject_branches(obj, virt, obj_leaf, virt.contains(obj_leaf), self.s.object_references_staff(obj), pm.maps());
         let mut conds = vec![format!("{}.{} = {}", obj.table, obj.pk(), self.hop_arg("record"))];
-        let block = branches.beside_the_scope(self.rls_containment_block(obj, obj_leaf, &branches.inject, pm.maps())?);
+        let block = self.row_scope(obj, pm.maps(), virt)?;
         if !block.is_empty() {
             conds.push(block);
         }
         conds.push(format!("({})", held.join(" OR ")));
         Ok(format!("EXISTS (SELECT 1 FROM {} WHERE {})", obj.table, conds.join(" AND ")))
     }
+}
+
+fn rules_asked_of_a_row(r: &Relation) -> Vec<RowRule<'_>> {
+    let Repr::Composition(vc) = &r.repr else { return Vec::new() };
+    let hops = vc.path.iter().flat_map(|path| path.along.leaves_deep()).filter_map(Term::required_at);
+    let far = vc.asks.iter().map(|ask| RowRule::Passes { verb: &ask.permission, op: &ask.op });
+    hops.map(|(_, asked)| RowRule::of_a_hop(asked)).chain(far).collect()
 }
 
 #[cfg(test)]

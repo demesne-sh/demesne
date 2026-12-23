@@ -106,6 +106,57 @@ no rule reads. A borrow asked so always calls the function, also where a policy
 would have read the borrowed rows. It is written in policies alone: a function, and
 a way in that `outline claim` keeps apart, runs once a row and would gain nothing.
 
+## A borrow asked together for the rows a request names
+
+A search finds the ids of a few thousand documents first and then reads their lines.
+Asked of each row, the document's right is a function call for every line. `asked
+together in setting` names a setting that lists the ids the request is about to read,
+and the policy asks for all of them at once:
+
+```demesne context=estate-spaces
+object doc {
+  table docs
+  scoped estate
+  permission view = @scoped @rls maps select
+  permission reading = @scoped and @row(status, "open") @rls predicate
+}
+
+object line {
+  table lines
+  scoped estate
+  relation doc: member via object doc->reading on doc_id asked together in setting docs_named
+  permission view = @scoped and doc @rls maps select
+}
+```
+
+The request writes the ids as a JSON array of strings in `request.docs_named`, before
+the statement and for its transaction alone:
+
+```sql
+SELECT set_config('request.docs_named', '["d1", "d2"]', true);
+```
+
+The policy asks
+
+```sql
+CASE WHEN doc_id IN (<the ids named>) THEN doc_id IN (SELECT auth.doc_can_reading_named_in_docs_named())
+     ELSE auth.doc_can_reading(doc_id) END
+```
+
+and Postgres works each list out once a statement. The function returns the named ids
+that the caller's own claims admit, by the same rule `doc_can_reading` asks of one row.
+The setting opens nothing: an id that the caller may not read is left out of the list,
+and a row whose id isn't named is asked as without the words. A request that names
+nothing gets the same answers more slowly. A setting that isn't a JSON array, or an id that isn't of the
+spec's id type, fails the statement.
+
+Name the ids where a statement reads many rows of many documents. For one document,
+`asked once at claim` is the shorter way. Like it, these words are written in policies
+alone, and a borrow on a column is asked in one of the two ways.
+
+The function's name holds the setting's. A name longer than the 63 bytes Postgres keeps
+is refused, and so is one that another function of the spec has.
+
 ## A policy borrows by the borrowed rows
 
 When the borrowed permission is the whole of the other table's read rule, a

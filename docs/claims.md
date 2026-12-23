@@ -57,13 +57,22 @@ not proven. Other values of the claim are read as before.
 or a row, with every term a permission takes. It is asked once for each place in
 a statement that reads the value, and only of a caller who carries it.
 
+Under a `not`, or in a `none`, the claim is taken at its word: a caller who carries
+it is kept out there whether or not the proof holds, since asking the proof would
+let in whoever failed it. A borrow whose rule reads the value has a second function
+for those places, `<object>_can_<verb>_upper`, which asks no proof. The compiler
+checks in its own output that the second is asked only where it keeps a caller out,
+and the first only where it lets one in.
+
 Four things are refused, each with the way it is reached:
 
-- the value read under a `not`, itself or through a borrow, since whoever failed
-  the proof would be let in there;
+- a rule whose text doesn't show which of the two a place needs;
 - a proof that reads the claim it proves;
 - a value no rule reads, which is most often one spelt otherwise;
 - a proof of a claim that names a level, a subject or the caller's kind.
+
+One place the check takes on trust: where a generated function keeps an answer in
+a variable and tests it later, the answer counts as one that lets a caller in.
 
 A later file cannot `replace` a proof. `<table>_accessors_conditional` still
 lists the claim a caller must carry and does not ask the proof: take the answer

@@ -71,7 +71,7 @@ exit: 0
     },
     {
       "object": "function auth.doc_composition_follow(text, text, text)",
-      "digest": "640cc6ead1950d057fae7d391e2a2c5afd3ef28447aabef1f22da2f19cdfdc40"
+      "digest": "9ae47e7163055c4db61fc198fe2ddf461ffc5ae2c64bf4d74c0c73fe495a9a14"
     },
     {
       "object": "policy docs_select on public.docs",

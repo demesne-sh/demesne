@@ -9,12 +9,12 @@ mod parser;
 
 pub use ast::{
     Admit, ArgSrc, Beneath, Builtin, Changelog, ClaimProof, ClaimsAccessor, Closure, ClosureBase, CompPath, Comparison, Counted, Covered, DeclaredScope,
-    DeclaredSource, ExcludedBy, ExcludedKind, ExcludedUse, Exclusion, ExportParameter, Extension, External, ExternalArg, FieldRule, FieldScopeEntry,
-    FieldScopes, Gate, GivenValue, Grant, GrantAdmits, GrantAnyone, GrantRole, GrantScope, GrantUse, Guard, GuardOp, Implication, Level, Marker, MarkerClosure,
-    MarkerLend, Matching, Membership, Nearest, Object, Outline, OwnerChangelog, OwnerKind, Perm, PermNode, PermissionExport, PointCheck, Pos, Preset, Probe,
-    ProbeAnswer, ProcEntry, Procedures, Projection, Quantifier, Relation, RelationKind, Repr, Require, RoleForm, RoleStore, SessionRel, SomeScope, Spec,
-    Subject, Template, Term, TermKind, TextLanguage, Topology, TrackOwner, Unexcluded, UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition,
-    ViaConditions, ViaEdge, ViaGrant, ViaGroup, ViaMemberIn, ViaObject, Vocabulary,
+    DeclaredSource, ExcludedBy, ExcludedKind, ExcludedScopes, ExcludedUse, Exclusion, ExportParameter, Extension, External, ExternalArg, FarEndAsk, FieldRule,
+    FieldScopeEntry, FieldScopes, Gate, GivenValue, Grant, GrantAdmits, GrantAnyone, GrantRole, GrantScope, GrantUse, Guard, GuardOp, Implication, Level,
+    Marker, MarkerClosure, MarkerLend, Matching, Membership, Nearest, Object, Outline, OwnerChangelog, OwnerKind, Perm, PermNode, PermissionExport, PointCheck,
+    Pos, Preset, Probe, ProbeAnswer, ProcEntry, Procedures, Projection, Quantifier, Relation, RelationKind, Repr, Require, RequiredOf, RoleForm, RoleStore,
+    SessionRel, SomeScope, Spec, Subject, Template, Term, TermKind, TextLanguage, Topology, TrackOwner, Unexcluded, UngovEntry, Ungoverned, ViaClosure,
+    ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant, ViaGroup, ViaMemberIn, ViaObject, Vocabulary,
 };
 pub use error::{Error, Finding};
 pub use files::{SpecFiles, parse_files};

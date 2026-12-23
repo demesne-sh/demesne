@@ -5,7 +5,8 @@
 //! true in the upper, the reverse under a `not`." The requirement is met by whoever any row the table names admits; a chain of routes
 //! is not asked as a chain. And from "What an absent claim leaves undecided": where a term widens a rule, "an undecided answer refuses,
 //! as a false one would", "a composition's upper bound count[s] it as holding", and "a row's NULL column leave[s] a term undecided in
-//! the same way".
+//! the same way", but for the upper bound, of which docs/chains.md says: "a relation over a column, or a keyed edge that stands on
+//! one, is false where that column is null".
 
 use postgres::{Client, NoTls};
 use std::collections::BTreeSet;
@@ -238,6 +239,7 @@ fn any_of(values: impl Iterator<Item = Option<bool>>) -> Option<bool> {
 fn holds(o: &Obj, r: Rule, who: (&str, &str), row: &Doc, judged: Judged, at: Bound) -> Option<bool> {
     match r {
         Owner => Some(row.owner == who.0),
+        Shared if at == Bound::Upper => Some(row.shared == Some(who.0)),
         Shared => row.shared.map(|s| s == who.0),
         Kind(k) => Some(row.kind == k),
         Composition(rel) => Some(match judged {
@@ -405,7 +407,7 @@ fn a_requirement_through_a_composition_is_met_by_whoever_a_row_the_table_names_a
     let mut db = Client::connect(&url, NoTls).expect("connect to $DEMESNE_PG_URL");
     let surface = install(&mut db);
     let ann = CALLERS[0];
-    let cases: [(&Obj, &str, bool, &str); 15] = [
+    let cases: [(&Obj, &str, bool, &str); 16] = [
         (&CHAIN, "follows_a_passing_row", true, "the row it follows admits ann by its own rule"),
         (&CHAIN, "follows_a_failing_row", false, "the row it follows admits ann by no arm"),
         (&CHAIN, "follows_itself", false, "the row reached is the row itself, judged with `follow` cut, so its requirement holds only for its owner"),
@@ -437,8 +439,14 @@ fn a_requirement_through_a_composition_is_met_by_whoever_a_row_the_table_names_a
         (
             &LENT_IN_REQUIREMENT,
             "gate_on_an_unshared_row",
-            false,
-            "the followed row's shared_id is NULL, so its permission is undecided for ann, and the upper bound counts that as holding",
+            true,
+            "the followed row's shared_id is NULL, so it is shared with nobody and refuses ann: ann, barred while a NULL counted as undecided, now reads and edits the gate",
+        ),
+        (
+            &GATE,
+            "gate_on_unshared",
+            true,
+            "the same of a followed row that asks nothing more: ann, barred while a NULL counted as undecided, now reads and edits the gate",
         ),
         (&LENT_IN_REQUIREMENT, "gate_on_a_row_shared_elsewhere", true, "the followed row's permission refuses ann, so nothing bars ann"),
     ];
@@ -474,7 +482,13 @@ const FLOOR_DOCS: [(&str, &str, Option<&str>, bool, &str); 10] = [
     ("unconfined", "bob", ANN, false, "an unconfined row asks no floor"),
     ("anns", "ann", None, false, "ann's own unconfined row"),
     ("bobs", "bob", None, false, "bob's own unconfined row"),
-    ("excepts_an_undecided_row", "bob", ANN, true, "the excepted route reaches bobs, whose NULL shared_id leaves it undecided for ann, so it bars"),
+    (
+        "excepts_a_row_shared_with_nobody",
+        "bob",
+        ANN,
+        true,
+        "the excepted route reaches bobs, whose NULL shared_id names nobody, so it refuses ann: ann, barred while a NULL counted as undecided, now reads and edits the row",
+    ),
     ("bobs_shared_with_cat", "bob", Some("cat"), false, "bob's own unconfined row, shared with cat"),
     ("excepts_a_refusing_row", "bob", ANN, true, "the excepted route reaches a row whose rule refuses ann"),
     ("follows_itself", "bob", ANN, true, "the row reached is the row itself, whose floor is judged with `follow` cut where it widens"),
@@ -485,8 +499,8 @@ const FLOOR_ROUTES: [(&str, &str, &str); 10] = [
     ("excepted", "anns", "f1"),
     ("excepted", "anns", "f2"),
     ("follows_a_failing_row", "bobs", "f1"),
-    ("excepts_an_undecided_row", "anns", "f1"),
-    ("excepts_an_undecided_row", "bobs", "f2"),
+    ("excepts_a_row_shared_with_nobody", "anns", "f1"),
+    ("excepts_a_row_shared_with_nobody", "bobs", "f2"),
     ("excepts_a_refusing_row", "anns", "f1"),
     ("excepts_a_refusing_row", "bobs_shared_with_cat", "f2"),
     ("follows_itself", "follows_itself", "f1"),
@@ -494,7 +508,7 @@ const FLOOR_ROUTES: [(&str, &str, &str); 10] = [
 ];
 
 const FLOOR_READS: [(&str, &[&str]); 3] = [
-    ("ann", &["passes_its_floor", "unconfined", "anns", "excepts_a_refusing_row"]),
+    ("ann", &["passes_its_floor", "unconfined", "anns", "excepts_a_refusing_row", "excepts_a_row_shared_with_nobody"]),
     ("bob", &["follows_a_failing_row", "unconfined", "bobs", "bobs_shared_with_cat"]),
     ("cat", &["bobs_shared_with_cat"]),
 ];

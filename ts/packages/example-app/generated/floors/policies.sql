@@ -73,10 +73,14 @@ BEGIN
       ELSE
         demesne_ok := EXISTS (SELECT 1 FROM docs WHERE docs.id = demesne_route.demesne_ancestor AND (((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') AND (owner_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'sub') OR shared_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'sub')))) AND (owner_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'))));
         IF demesne_on THEN
-          IF length(demesne_slot) - length(replace(demesne_slot, chr(4), '')) < 64 THEN
+          IF length(demesne_slot) - length(replace(demesne_slot, chr(4), '')) < 1024 THEN
             demesne_slot := demesne_slot || demesne_entry || CASE WHEN demesne_ok THEN 't' ELSE 'f' END;
             demesne_slot := set_config(demesne_slot_name, demesne_slot, true);
-          ELSIF left(demesne_slot, 1) <> 'h' THEN
+          ELSIF left(demesne_slot, 1) = 'h' THEN
+            demesne_found := length(demesne_slot) / 2;
+            demesne_slot := substr(demesne_slot, demesne_found + strpos(substr(demesne_slot, demesne_found), chr(4)) - 1) || demesne_entry || CASE WHEN demesne_ok THEN 't' ELSE 'f' END;
+            demesne_slot := set_config(demesne_slot_name, demesne_slot, true);
+          ELSE
             demesne_on := false;
             demesne_dir := overlay(demesne_dir PLACING '-' FROM demesne_at - 1 FOR 1);
             demesne_dir := set_config('demesne.auth.doc_composition_follow.memo', demesne_dir, true);
@@ -106,10 +110,14 @@ BEGIN
       ELSE
         demesne_ok := EXISTS (SELECT 1 FROM docs WHERE docs.id = demesne_route.demesne_ancestor AND (((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') AND (owner_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'sub') OR shared_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'sub')))) AND (owner_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'))));
         IF demesne_on THEN
-          IF length(demesne_slot) - length(replace(demesne_slot, chr(4), '')) < 64 THEN
+          IF length(demesne_slot) - length(replace(demesne_slot, chr(4), '')) < 1024 THEN
             demesne_slot := demesne_slot || demesne_entry || CASE WHEN demesne_ok THEN 't' ELSE 'f' END;
             demesne_slot := set_config(demesne_slot_name, demesne_slot, true);
-          ELSIF left(demesne_slot, 1) <> 'h' THEN
+          ELSIF left(demesne_slot, 1) = 'h' THEN
+            demesne_found := length(demesne_slot) / 2;
+            demesne_slot := substr(demesne_slot, demesne_found + strpos(substr(demesne_slot, demesne_found), chr(4)) - 1) || demesne_entry || CASE WHEN demesne_ok THEN 't' ELSE 'f' END;
+            demesne_slot := set_config(demesne_slot_name, demesne_slot, true);
+          ELSE
             demesne_on := false;
             demesne_dir := overlay(demesne_dir PLACING '-' FROM demesne_at - 1 FOR 1);
             demesne_dir := set_config('demesne.auth.doc_composition_follow.memo', demesne_dir, true);
