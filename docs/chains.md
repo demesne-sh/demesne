@@ -118,6 +118,12 @@ something narrows by it:
 - a composition under `not` or inside `none` is followed by the upper bound,
   so what cannot be followed bars, and so does what cannot be decided.
 
+A row that names nobody is decided: in the upper bound a relation over a column,
+or a keyed edge that stands on one, is false where that column is null. A claim
+the caller doesn't carry decides nothing, since a request may leave it out while a
+person stands behind it, so the relation stays undecided and bars. Where a missing
+claim does mean that nobody is there, say so in the rule, with `@claim`.
+
 Inside the nesting the two agree and the answer is exact. Size `nested` to the
 rules you accept, and refuse a rule that needs more.
 

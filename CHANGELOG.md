@@ -34,6 +34,15 @@ kept from, for a query that passes over those rows before the policy judges the 
 See `docs/exclusions.md`. In the syntax crate `ExcludedUse` has the field `scopes`,
 with the struct `ExcludedScopes`.
 
+### Under `not`, a row that names nobody bars nobody
+
+Where a composition stands under `not` or inside `none`, its upper bound counts an
+undecided test as holding. A parent with no owner left `owner` undecided, so everybody
+counted as reading it and was refused. A relation over a column, and a keyed edge that
+stands on one, is now false where that column is null. **This shows rows that were refused
+before.** A claim the caller doesn't carry still bars. Only the functions with `_upper` in
+their name change. See `docs/chains.md`.
+
 ### Compiling takes far less time
 
 18.0.0 took a rule's text apart again at every bracket, and searched the whole of

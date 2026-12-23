@@ -744,7 +744,8 @@ impl Sql<'_> {
             if t.builtin() != "self" {
                 continue;
             }
-            let frag = format!("{} = {}", t.self_col(), self.id_claim(self.s.admin_identify()));
+            let compared = format!("{} = {}", t.self_col(), self.id_claim(self.s.admin_identify()));
+            let frag = self.false_where_nobody_is_named(t.self_col(), compared);
             if !top.contains(&frag) {
                 top.push(frag);
             }
@@ -1727,6 +1728,10 @@ impl Sql<'_> {
         Ok(vec![call])
     }
 
+    fn false_where_nobody_is_named(&self, column: &str, asked: String) -> String {
+        if self.upper { format!("({column} IS NOT NULL AND {asked})") } else { asked }
+    }
+
     fn kept_out_without_the_list(&self, r: &Relation, claim_key: &str, frag: String) -> String {
         if !self.s.transient_set(Some(r)) || !self.bounds_above() {
             return frag;
@@ -1734,6 +1739,14 @@ impl Sql<'_> {
         let claim = self.claim(claim_key);
         let lists_one_unknown = self.taken(format!("(SELECT {claim}::jsonb @> '[null]'::jsonb)"), "boolean");
         format!("({claim} IS NULL OR {lists_one_unknown} OR {frag})")
+    }
+
+    fn keyed_edge_asked(&self, obj: &Object, r: &Relation, e: &ViaEdge, claim_key: &str) -> String {
+        let call = self.keyed_edge_call(obj, r, e, claim_key);
+        match &e.on {
+            Some(on) => self.false_where_nobody_is_named(&format!("{}.{on}", obj.table), call),
+            None => call,
+        }
     }
 
     fn keyed_edge_call(&self, obj: &Object, r: &Relation, e: &ViaEdge, claim_key: &str) -> String {
@@ -1756,7 +1769,7 @@ impl Sql<'_> {
                 req_claim(claim_key, obj, &format!("owner relation {}", t.ident()))?;
                 let listed = self.s.transient_set(Some(r));
                 let asked = if listed { format!("ANY({})", self.id_claim_set(claim_key)) } else { self.id_claim(claim_key) };
-                let mut base = format!("{} = {asked}", vc.column);
+                let mut base = self.false_where_nobody_is_named(&vc.column, format!("{} = {asked}", vc.column));
                 if let Some(d) = &vc.discrim_col {
                     base = format!("({} AND {} = {})", base, d, quote_literal(vc.discrim_val.as_deref().unwrap_or("")));
                 }
@@ -1765,7 +1778,7 @@ impl Sql<'_> {
             Repr::Edge(e) if e.key.is_some() => {
                 let claim_key = self.s.relation_claim(Some(r), cust_claim);
                 req_claim(claim_key, obj, &format!("keyed relation {}", t.ident()))?;
-                Ok(vec![self.kept_out_without_the_list(r, claim_key, self.keyed_edge_call(obj, r, e, claim_key))])
+                Ok(vec![self.kept_out_without_the_list(r, claim_key, self.keyed_edge_asked(obj, r, e, claim_key))])
             }
             Repr::Edge(e) => {
                 req_claim(cust_claim, obj, &format!("edge relation {}", t.ident()))?;
@@ -2058,7 +2071,8 @@ impl Sql<'_> {
             return Ok(vec![self.excluded_sql(obj, t)?]);
         }
         if b == "self" {
-            return Ok(vec![format!("{} = {}", t.self_col(), self.id_claim(self.s.admin_identify()))]);
+            let compared = format!("{} = {}", t.self_col(), self.id_claim(self.s.admin_identify()));
+            return Ok(vec![self.false_where_nobody_is_named(t.self_col(), compared)]);
         }
         if let Some((lookup, col, claim)) = t.nearest() {
             return Ok(vec![format!(
