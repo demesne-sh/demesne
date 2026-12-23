@@ -1,5 +1,5 @@
 use crate::Sql;
-use crate::chains::{statement_call, statement_call_prefix};
+use crate::chains::{asked_by, statement_call, statement_call_prefix};
 use crate::rls::{Virtual, leaf};
 use crate::shown::{Asked, Shown, TooLarge};
 use demesne_model::SpecExt;
@@ -177,8 +177,13 @@ impl Implications<'_> {
 
 fn composition_calls(schema: &str, obj: &Object, rel: &str, whole: bool, reads: impl Fn(&str) -> bool) -> Vec<(String, String)> {
     let name = format!("{}_composition_{rel}", obj.name);
+    let row = obj.relations.iter().find_map(|r| match &r.repr {
+        Repr::Composition(vc) if r.name == rel => Some(asked_by(&obj.table, vc, obj.pk())),
+        _ => None,
+    });
+    let row = row.unwrap_or_else(|| format!("{}.{}", obj.table, obj.pk()));
     let call = |access: &str| {
-        let args = format!("{}.{}, {}", obj.table, obj.pk(), quote_literal(access));
+        let args = format!("{row}, {}", quote_literal(access));
         if whole { statement_call(schema, &name, &args) } else { statement_call_prefix(schema, &name, &args) }
     };
     [("update", "write"), ("delete", "delete")]

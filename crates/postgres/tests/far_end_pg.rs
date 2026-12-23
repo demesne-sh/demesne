@@ -30,7 +30,7 @@ fn install_spec(db: &mut Client, at: &str, src: &str) {
         "DROP SCHEMA IF EXISTS {at}_rows CASCADE; DROP SCHEMA IF EXISTS {at}_auth CASCADE; CREATE SCHEMA {at}_rows; CREATE SCHEMA {at}_auth;
          DO $$ BEGIN CREATE ROLE {at}_caller NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$;
          SET search_path = {at}_rows;
-         CREATE TABLE docs (id text PRIMARY KEY, estate_id text, rules_live text[]);
+         CREATE TABLE docs (id text PRIMARY KEY, estate_id text, rules_live text[], root_id text REFERENCES docs ON DELETE CASCADE);
          CREATE TABLE rule_slots (rule text, role text, kind text, param text);
          CREATE TABLE doc_shares (member_id text, doc_id text, rule text);
          CREATE TABLE doc_routes (below_id text REFERENCES docs ON DELETE CASCADE, above_id text REFERENCES docs ON DELETE CASCADE, chain text, field text, trail text);
@@ -207,4 +207,37 @@ fn a_change_asks_who_reads_the_lender_where_its_chain_is_followed_for_select() {
         }
         dropped(&mut db, at);
     }
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_copy_is_asked_by_the_routes_and_the_names_of_the_record_it_copies() {
+    let mut db = connect();
+    let copies = "INSERT INTO docs SELECT id || '_copy', estate_id, rules_live, id FROM docs WHERE id IN ('borrower', 'unless_one', 'unless_none', 'under_barring', 'lender')";
+    let shares = "INSERT INTO doc_shares SELECT member_id, doc_id || '_copy', rule FROM doc_shares WHERE doc_id || '_copy' IN (SELECT id FROM docs)";
+    let gone = format!("{copies}; DELETE FROM docs WHERE id = 'source'");
+    let keyed = |at: &str| {
+        let bound = "slot field from param";
+        let src = spec(at, "asks may_pass for select")
+            .replace(bound, &format!("{bound} on root_id or id"))
+            .replace("doc_shares(member_id, doc_id) key rule", "doc_shares(member_id, doc_id) key rule on root_id or id");
+        assert_eq!(src.matches(" on root_id or id").count(), 4, "both chains, what says the names, and the shares");
+        src
+    };
+    let cases: [Case<'_>; 5] = [
+        ("who reads the lender reads the borrower and its copy", copies, "ann", &["borrower", "borrower_copy", "lender_copy"], &[]),
+        ("who doesn't, reads neither", copies, "bob", &["under_barring_copy"], &["borrower", "borrower_copy", "lender_copy"]),
+        ("an exception bars from the copy too", copies, "ann", &["unless_none_copy"], &["unless_one", "unless_one_copy", "under_barring_copy"]),
+        ("and lets by whom it doesn't name", copies, "bob", &["unless_none_copy", "unless_one", "unless_one_copy"], &[]),
+        ("what it names deleted, the copy is barred as the record is", &gone, "bob", &["unless_none_copy"], &["unless_one", "unless_one_copy"]),
+    ];
+    let at = "demesne_copies";
+    install_spec(&mut db, at, &keyed(at));
+    assert_eq!(wrong(&mut db, at, &cases), [] as [String; 0]);
+    dropped(&mut db, at);
+    let at = "demesne_copies_by_id";
+    install(&mut db, at, "asks may_pass for select");
+    let by_id = reads(&mut db, at, &format!("{copies}; {shares}"), "ann");
+    assert!(by_id.contains("unless_one_copy") && !by_id.contains("borrower_copy"), "asked by its own id a copy has no routes: {by_id:?}");
+    dropped(&mut db, at);
 }

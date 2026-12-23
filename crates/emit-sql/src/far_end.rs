@@ -7,12 +7,12 @@ use demesne_model::SpecExt;
 use demesne_syntax::{Builtin, FarEndAsk, Finding, Object, PermNode, Relation, Repr, Term, TermKind, ViaComposition};
 use std::collections::{BTreeMap, BTreeSet};
 
-type OverOneTable<'a> = (&'a str, &'a str, &'a str, Option<&'a (String, String)>);
+type OverOneTable<'a> = (&'a str, &'a str, &'a str, Option<&'a (String, String)>, Option<&'a (String, String)>);
 
 fn chain_of<'a>(obj: &'a Object, t: &Term) -> Option<(OverOneTable<'a>, &'a str)> {
     let r = obj.relations.iter().find(|r| r.name == t.ident())?;
     let Repr::Composition(vc) = &r.repr else { return None };
-    Some(((&vc.table, &vc.child_col, &vc.parent_col, vc.slot.as_ref()), &r.name))
+    Some(((&vc.table, &vc.child_col, &vc.parent_col, vc.slot.as_ref(), vc.on.as_ref()), &r.name))
 }
 
 fn chains_named<'a>(obj: &'a Object, trees: &[&PermNode]) -> BTreeMap<OverOneTable<'a>, BTreeSet<&'a str>> {

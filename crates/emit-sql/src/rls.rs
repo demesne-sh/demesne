@@ -1745,13 +1745,16 @@ impl Sql<'_> {
     fn keyed_edge_asked(&self, obj: &Object, r: &Relation, e: &ViaEdge, claim_key: &str) -> String {
         let call = self.keyed_edge_call(obj, r, e, claim_key);
         match &e.on {
-            Some(on) => self.false_where_nobody_is_named(&format!("{}.{on}", obj.table), call),
-            None => call,
+            Some(on) if e.or_key.is_none() => self.false_where_nobody_is_named(&format!("{}.{on}", obj.table), call),
+            _ => call,
         }
     }
 
     fn keyed_edge_call(&self, obj: &Object, r: &Relation, e: &ViaEdge, claim_key: &str) -> String {
-        let object = format!("{}.{}", obj.table, e.on.as_deref().unwrap_or(obj.pk()));
+        let object = match (&e.on, &e.or_key) {
+            (Some(on), Some(key)) => crate::chains::first_of(&obj.table, on, key),
+            _ => format!("{}.{}", obj.table, e.on.as_deref().unwrap_or(obj.pk())),
+        };
         let slot = e.slot.as_ref().map(|(_, from)| format!(", {SLOT}.{from}")).unwrap_or_default();
         let caller = if self.s.transient_set(Some(r)) { String::new() } else { format!("{}, ", self.id_claim(claim_key)) };
         format!("{}.{}({caller}{object}, {ELEMENT}{slot})", self.s.definer_schema(), keyed_edge_fn(obj, r))
@@ -1786,7 +1789,7 @@ impl Sql<'_> {
                 Ok(vec![format!("{}.{}({}, {}, {})", schema, e.table, self.id_claim(cust_claim), pk, quote_literal(access))])
             }
             Repr::Composition(vc) => {
-                let call = self.composition_call(obj, r, vc, (schema, &pk, access_for(vc.followed_in(pm.maps()))));
+                let call = self.composition_call(obj, r, vc, (schema, access_for(vc.followed_in(pm.maps()))));
                 let followed = self.given.is_some_and(|(given, _)| given == r.name);
                 let floor = self.given.is_some_and(|(_, floor)| floor);
                 Ok(vec![match (&vc.slot, followed) {
@@ -1908,12 +1911,12 @@ impl Sql<'_> {
             return Err(format!("object {}: {} names no `via composition`", quote(&obj.name), t.display()));
         };
         let slot = vc.slot.as_ref().map(|(_, from)| format!(", {SLOT}.{from}")).unwrap_or_default();
-        Ok(vec![format!("{}.{}({}.{}{slot})", self.s.definer_schema(), gone_fn(obj, r), obj.table, obj.pk())])
+        Ok(vec![format!("{}.{}({}{slot})", self.s.definer_schema(), gone_fn(obj, r), crate::chains::asked_by(&obj.table, vc, obj.pk()))])
     }
 
-    fn composition_call(&self, obj: &Object, r: &Relation, vc: &ViaComposition, (schema, pk, access): (&str, &str, &str)) -> String {
+    fn composition_call(&self, obj: &Object, r: &Relation, vc: &ViaComposition, (schema, access): (&str, &str)) -> String {
         let slot = vc.slot.as_ref().map(|(_, from)| format!(", {SLOT}.{from}")).unwrap_or_default();
-        let (name, args) = (self.composition_fn(obj, r), format!("{pk}, {}{slot}", quote_literal(access)));
+        let (name, args) = (self.composition_fn(obj, r), format!("{}, {}{slot}", crate::chains::asked_by(&obj.table, vc, obj.pk()), quote_literal(access)));
         match (vc.path.is_some() && self.nest.is_some(), self.asked_once_per_statement(), self.asks) {
             (true, _, _) => format!("{schema}.{name}({args})"),
             (false, true, _) => crate::chains::statement_call(schema, &name, &args),
@@ -2357,10 +2360,10 @@ pub(crate) fn keyed_edge_fn(obj: &Object, r: &Relation) -> String {
 }
 
 pub(crate) fn composition_probe(obj: &Object, vc: &ViaComposition) -> String {
-    if vc.table == obj.table && vc.child_col == obj.pk() {
+    if vc.table == obj.table && vc.child_col == obj.pk() && vc.on.is_none() {
         return format!("{}.{} IS NOT NULL", obj.table, vc.parent_col);
     }
-    let mut conds = vec![format!("hop.{} = {}.{}", vc.child_col, obj.table, obj.pk())];
+    let mut conds = vec![format!("hop.{} = {}", vc.child_col, crate::chains::asked_by(&obj.table, vc, obj.pk()))];
     if let Some(k) = &vc.kind_col {
         conds.push(format!("hop.{} = {}", k, quote_literal(vc.kind_val.as_deref().unwrap_or(""))));
     }

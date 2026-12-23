@@ -1,4 +1,5 @@
 use crate::Sql;
+use crate::chains::asked_by;
 use crate::error::Error;
 use crate::genfn::{Arg, Before, Bound, Calls, Execute, GenFn, Language, Param, binds_every, definer_call, grant_edge_exists, order_by_calls, render};
 use crate::rls::{
@@ -269,8 +270,12 @@ fn object_accessor_branch(table: &str, pk: &str, vo: &ViaObject, other_fn: &str,
     )
 }
 
-fn composition_accessor_branch(table: &str, schema: &str, vc: &ViaComposition) -> String {
-    let mut conds = vec![format!("e.{} = p_id", vc.child_col)];
+fn composition_accessor_branch(obj: &Object, schema: &str, vc: &ViaComposition) -> String {
+    let table = &obj.table;
+    let mut conds = vec![match &vc.on {
+        Some(_) => format!("e.{} = (SELECT {} FROM {table} WHERE {table}.{} = p_id)", vc.child_col, asked_by(table, vc, obj.pk()), obj.pk()),
+        None => format!("e.{} = p_id", vc.child_col),
+    }];
     if let Some(k) = &vc.kind_col {
         conds.push(format!("e.{k} = {}", quote_literal(vc.kind_val.as_deref().unwrap_or(""))));
     }
@@ -1832,6 +1837,10 @@ impl Sql<'_> {
         let parents = Self::sel_leaves(object_select_perm(obj)).into_iter().filter_map(|t| match &rels.get(t.ident())?.repr {
             Repr::Composition(vc) => {
                 let kind = vc.kind_col.as_ref().map(|k| format!(" AND {k} = {}", quote_literal(or(vc.kind_val.as_deref())))).unwrap_or_default();
+                let place = match &vc.on {
+                    Some(_) => format!("IN (SELECT {} FROM {} WHERE {} {place})", asked_by(&obj.table, vc, obj.pk()), obj.table, obj.pk()),
+                    None => place.to_string(),
+                };
                 Some(format!("IN (SELECT {} FROM {} WHERE {} {place}{kind})", vc.parent_col, vc.table, vc.child_col))
             }
             _ => None,
@@ -1892,7 +1901,7 @@ impl Sql<'_> {
             }
             let Some(r) = rels.get(t.ident()) else { continue };
             if let Repr::Composition(vc) = &r.repr {
-                out.push(composition_accessor_branch(&obj.table, self.s.definer_schema(), vc));
+                out.push(composition_accessor_branch(obj, self.s.definer_schema(), vc));
             }
         }
         out

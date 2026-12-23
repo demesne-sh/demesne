@@ -1082,12 +1082,13 @@ impl Parser {
             }
             let key = if self.accept_kw("key") { Some(self.ident()?) } else { None };
             let on = if key.is_some() && self.accept_kw("on") { Some(self.ident()?) } else { None };
+            let or_key = if on.is_some() && self.accept_kw("or") { Some(self.ident()?) } else { None };
             let filter = if key.is_some() { self.parse_where()? } else { None };
             let slot = if key.is_some() { self.parse_slot_binding()? } else { None };
             if key.is_some() && cols.len() != 2 {
                 return Err(self.err(format!("a keyed edge names 2 columns (principal, object), got {}", cols.len())));
             }
-            return Ok(Repr::Edge(ViaEdge { table, cols, key, on, filter, slot }));
+            return Ok(Repr::Edge(ViaEdge { table, cols, key, on, or_key, filter, slot }));
         }
         if self.accept_kw("role") {
             return Ok(Repr::Role);
@@ -1175,6 +1176,11 @@ impl Parser {
             vc.kind_val = non_empty(val);
         }
         vc.slot = self.parse_slot_binding()?;
+        if self.accept_kw("on") {
+            let column = self.ident()?;
+            self.expect_kw("or")?;
+            vc.on = Some((column, self.ident()?));
+        }
         if self.accept_kw("path") {
             vc.path = Some(self.parse_comp_path()?);
         }

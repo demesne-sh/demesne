@@ -3056,6 +3056,10 @@ fn validate_chains(s: &Spec) -> Vec<Finding> {
                 format!("object {} declares `nested`, but no permission of it holds a `some` whose elements could be judged at another row", quote(&o.name)),
             ));
         }
+        errs.extend(o.relations.iter().filter_map(|r| {
+            let fault = asked_by_fault(o, r)?;
+            Some(Finding::at(r.pos.line, format!("object {}: relation {} {fault}", quote(&o.name), quote(&r.name))))
+        }));
         for (r, vc) in compositions(o) {
             errs.extend(
                 far_end_faults(s, o, vc)
@@ -3164,6 +3168,16 @@ fn compositions(o: &Object) -> impl Iterator<Item = (&Relation, &ViaComposition)
         Repr::Composition(vc) => Some((r, vc)),
         _ => None,
     })
+}
+
+fn asked_by_fault(o: &Object, r: &Relation) -> Option<String> {
+    let (column, key) = match &r.repr {
+        Repr::Composition(vc) => vc.on.as_ref().map(|(column, key)| (column, key))?,
+        Repr::Edge(e) => e.on.as_ref().zip(e.or_key.as_ref())?,
+        _ => return None,
+    };
+    (key != o.pk() || column == o.pk())
+        .then(|| format!("is asked `on {column} or {key}`, but only another column and the object's own key can be written there: `on <column> or {}`", o.pk()))
 }
 
 fn far_end_faults(s: &Spec, o: &Object, vc: &ViaComposition) -> Vec<String> {

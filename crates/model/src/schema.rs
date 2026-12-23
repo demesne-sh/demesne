@@ -240,6 +240,9 @@ fn check_relation_refs(b: &mut Binder, o: &Object, r: &Relation) {
             }
         }
         Repr::Composition(vc) => {
+            if let Some((on, _)) = &vc.on {
+                b.req_col(&o.table, on, &rc);
+            }
             if b.req_table(&vc.table, &rc) {
                 b.req_col(&vc.table, &vc.child_col, &rc);
                 b.req_col(&vc.table, &vc.parent_col, &rc);

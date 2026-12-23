@@ -35,6 +35,14 @@ exception, it keeps barring when that row is deleted. It is refused anywhere it 
 admit. See `docs/rules-as-data.md`. In the syntax crate `Builtin` has the variant `Gone`,
 with the method `Term::gone`.
 
+### A copy can be asked by its record's routes
+
+`on <column> or <key>` on a composition or a keyed edge asks it by that column, and by
+the object's key where it is null. A version whose routes are filed by its record alone was
+let in by no chain and barred by no exception through one. See `docs/chains.md`. In the
+syntax crate `ViaComposition` has the field `on` and `ViaEdge` the field `or_key`. A spec that doesn't write it compiles
+to the same SQL.
+
 ### A chain goes on remembering
 
 A chain kept the answers of the first 64 ancestors and 64 paths of a statement, and

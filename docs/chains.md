@@ -191,6 +191,22 @@ It then needs a path column and a permission for reading alone, and no other
 operation can be written after `for`. An exception through it bars whoever reads the
 far row from a change too. To follow one closure both ways, declare two relations.
 
+**`on <column> or <key>`: a row asked by the routes of another.** A closure's rows are
+often filed by the record alone, and a version or a copy of it has none. Such a row
+would be let in by no chain, and barred by no exception through one. Name the column
+that holds the record's key, after the `where` and the `slot`:
+
+```
+relation lent: member via composition doc_routes(below_id, above_id) where chain = "lent" slot field from param
+    on root_id or id
+```
+
+The chain is asked by `root_id`, and by `id` where that is null. `@gone` over the
+relation follows it, and so does a listing. The second name must be the object's own
+key. A keyed edge takes the same words after its `key`: `via edge
+doc_shares(member_id, doc_id) key rule on root_id or id`. Whoever can write the column chooses whose routes the row is judged by, so let
+nobody change it once it is laid.
+
 **The evaluator.** The permission's `some` brackets, compiled for one element
 at one row, are what a hop judges, and the hop inlines them. No function of
 them is emitted, since nothing would call it. To ask whether the caller passes

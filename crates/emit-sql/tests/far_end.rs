@@ -112,6 +112,19 @@ fn two_chains_over_one_table_and_slot_stand_for_nothing() {
 }
 
 #[test]
+fn a_chain_asked_by_another_key_does_not_stand_for_the_requires() {
+    let src = spec(ASKS, &narrowed());
+    let line = src.lines().find(|l| l.contains("relation next_lent:")).expect("the chain of one step");
+    let keyed = |line: &str| line.replace("slot field from param", "slot field from param on root_id or id");
+    assert_ne!(keyed(line), line);
+    let err = refusal("the permission's chain is asked by another key", &src.replace(line, &keyed(line)));
+    assert!(err.contains("admits a caller whom `require view` refuses"), "{err}");
+    let both: String =
+        src.lines().map(|l| if l.contains("relation next_lent:") || l.contains("relation lent:") { keyed(l) } else { l.to_string() } + "\n").collect();
+    compiled(&both).unwrap_or_else(|e| panic!("both asked by the one key: {e}"));
+}
+
+#[test]
 fn what_a_far_end_can_t_be_asked_is_refused() {
     let shelf = "object shelf {\n  table shelves\n  scoped estate\n  nested 0\n  relation near: member via composition shelf_lends(below_id, above_id) path trail along (every h in shelf_hops(trail) (@slot(kind, \"live\") and @holds_at(shelf_id, rule)))\n  permission see = some r in rules_live held rules_held (every s in rule_slots(rule) where role = \"require\" (@slot(kind, \"tree\") and near)) @rls maps select\n  permission reaches = near @rls predicate\n}\n";
     let borrows = spec(ASKS, "  relation over: member via object shelf->reaches on shelf_id\n  permission may_pass = over @rls predicate\n") + shelf;

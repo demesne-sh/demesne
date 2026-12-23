@@ -80,6 +80,8 @@ fn it_is_refused_wherever_it_could_admit() {
         ("beside another column's value", every(required, "(@slot(kind, \"except\") and @gone(named))")),
         ("in an every that counts every row", every("every s in rule_slots(rule)", GONE)),
         ("or-ed with the value left out", every(required, "(@slot(kind, \"lend\") and (@slot(role, \"except\") + @gone(named)))")),
+        ("under a not inside an every", every(required, "(@slot(kind, \"edge\") and shared and not @gone(named))")),
+        ("in an every under a not", "@claim(\"kind\", \"staff\") and not some r in rules_live held rules_held (every s in rule_slots(rule) where role = \"except\" (@slot(kind, \"lend\") and @gone(named)))".to_string()),
         ("under a not inside a none", none("(@slot(kind, \"lend\") and lent and not @gone(named))")),
         ("in a none under a not", "@claim(\"kind\", \"staff\") and not some r in rules_live held rules_held (none s in rule_slots(rule) where role = \"except\" (@slot(kind, \"lend\") and @gone(named)))".to_string()),
     ] {

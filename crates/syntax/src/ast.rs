@@ -800,6 +800,8 @@ pub struct ViaEdge {
     pub key: Option<String>,
     /// `on <column>` on a keyed edge: the row column the edge's object must equal, the primary key when absent.
     pub on: Option<String>,
+    /// `on <column> or <key>` on a keyed edge: the object's key, asked where the column is null, or `None` where a null column names nobody.
+    pub or_key: Option<String>,
     /// `where <column> = "<value>"` on a keyed edge: a literal the edge must also hold.
     pub filter: Option<(String, String)>,
     /// `slot <column> [from <declared column>]`: the edge column that must equal a column of the declared row an `every` or `none` has bound.
@@ -924,6 +926,9 @@ pub struct ViaComposition {
     pub kind_val: Option<String>,
     /// `slot <column> from <declared column>`: only hops whose column equals the bound declared row's are followed.
     pub slot: Option<(String, String)>,
+    /// `on <column> or <key>`: the closure is asked by the column's value, and by the object's key where the column is null, or `None` where
+    /// it is asked by the key alone.
+    pub on: Option<(String, String)>,
     /// `path <column> along ( <expression> )`: a hop counts only when the expression holds of the rows declared for its path key.
     pub path: Option<CompPath>,
     /// `followed for <operation>`: the one operation the composition is followed for, whichever rule names it, or `None` where it is

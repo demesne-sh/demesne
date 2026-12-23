@@ -355,6 +355,17 @@ fn memo_arm(setting: &str, arm: &MemoArm, paths: bool) -> String {
     )
 }
 
+pub(crate) fn first_of(row: &str, column: &str, key: &str) -> String {
+    format!("COALESCE({row}.{column}, {row}.{key})")
+}
+
+pub(crate) fn asked_by(row: &str, vc: &ViaComposition, pk: &str) -> String {
+    match &vc.on {
+        Some((column, key)) => first_of(row, column, key),
+        None => format!("{row}.{pk}"),
+    }
+}
+
 fn path_col<'p>((obj, r): (&Object, &Relation), path: &'p CompPath, op: &str) -> R<&'p str> {
     path.col_for(op).ok_or_else(|| format!("object {}: relation {} names no path column for {op}", quote(&obj.name), quote(&r.name)))
 }
