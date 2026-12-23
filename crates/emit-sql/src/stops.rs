@@ -30,7 +30,10 @@ fn shape(s: &str) -> Shape<'_> {
     if all.len() > 1 {
         return Shape::All(all);
     }
-    if wraps_whole(s) { Shape::Within(&s[1..s.len() - 1]) } else { Shape::Atom(s) }
+    match s.strip_prefix('(').and_then(|inner| inner.strip_suffix(')')) {
+        Some(inner) if wraps_whole(s) && !inner.starts_with("SELECT ") => Shape::Within(inner),
+        _ => Shape::Atom(s),
+    }
 }
 
 #[derive(Debug)]
@@ -200,5 +203,35 @@ impl Rewrite<'_> {
             [only] => format!("{} = {only}", self.sql.claim(key)),
             many => format!("{} = ANY (ARRAY[{}])", self.sql.claim(key), many.join(", ")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_is_taken_apart_only_where_it_joins_conditions() {
+        for (text, want) in [
+            ("a OR (b AND c)", Shape::Any(vec!["a", "(b AND c)"])),
+            ("a AND (b OR c)", Shape::All(vec!["a", "(b OR c)"])),
+            ("(a AND b)", Shape::Within("a AND b")),
+            ("(a) = (b)", Shape::Atom("(a) = (b)")),
+            ("(a AND b) IS NOT TRUE", Shape::Atom("(a AND b) IS NOT TRUE")),
+            ("(SELECT f(x) WHERE a AND b)", Shape::Atom("(SELECT f(x) WHERE a AND b)")),
+            ("EXISTS (SELECT 1 FROM t WHERE a AND b)", Shape::Atom("EXISTS (SELECT 1 FROM t WHERE a AND b)")),
+            ("CASE WHEN a AND b THEN c ELSE false END", Shape::Atom("CASE WHEN a AND b THEN c ELSE false END")),
+            ("a = ' AND ' AND b", Shape::All(vec!["a = ' AND '", "b"])),
+        ] {
+            assert_eq!(shape(text), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn what_both_sides_need_is_joined_and_what_one_side_needs_alone_is_dropped() {
+        let needs = |of: &[(&str, &[&str])]| -> Needs { of.iter().map(|(k, vs)| ((*k).to_owned(), vs.iter().map(|v| (*v).to_owned()).collect())).collect() };
+        let (one, other) = (needs(&[("act", &["a"]), ("desk", &["d"])]), needs(&[("act", &["b", "c"])]));
+        assert_eq!(either(one.clone(), &other), needs(&[("act", &["a", "b", "c"])]));
+        assert_eq!(both(other, one), needs(&[("act", &["a"]), ("desk", &["d"])]));
     }
 }
