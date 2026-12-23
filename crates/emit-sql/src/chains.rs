@@ -521,12 +521,13 @@ impl<'a> Sql<'a> {
             for (asked, upper) in asked.flat_map(|(_, asked)| [(asked, false), (asked, true)]) {
                 let name = required_fn(obj, asked, upper);
                 let bound = (obj.name.as_str(), asked, upper);
-                if named.get(&name) != Some(&bound) {
-                    self.refuse_the_name(defs, obj, &name)?;
-                    let call = Sql { upper, ..self.per_call() };
-                    defs.fns.push(call.required_definer(obj, asked, name.clone(), virt)?);
-                    named.insert(name, bound);
+                if named.get(&name) == Some(&bound) {
+                    continue;
                 }
+                self.refuse_the_name(defs, obj, &name)?;
+                let call = Sql { upper, ..self.per_call() };
+                defs.fns.push(call.required_definer(obj, asked, name.clone(), virt)?);
+                named.insert(name, bound);
             }
         }
         Ok(())

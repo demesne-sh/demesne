@@ -682,7 +682,7 @@ fn with_a_shelf(declared: &str, shelf: &str) -> String {
 
 fn with_a_marker(term: &str, declared: &str) -> String {
     let space = "closure paths(anc, des) base spaces(id, parent_id)\nobject space {\n  table spaces\n  level space\n  scoped estate > space\n  marker made_by from claim job_id confines update\n  permission see = @scoped @rls maps select\n}\nobject doc {";
-    asks_middle(term, &format!("  permission edit = {VIEW} @rls maps update\n{declared}"))
+    asks_middle(term, &format!("  permission edit = {VIEW} @rls maps update blind\n{declared}"))
         .replace("level estate }", "level estate level space parent estate }")
         .replace("object doc {", space)
         .replace("  scoped estate\n  nested", "  scoped estate > space\n  nested")
