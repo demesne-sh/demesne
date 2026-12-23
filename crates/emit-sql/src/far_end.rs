@@ -119,11 +119,10 @@ impl Sql<'_> {
             let Repr::Composition(vc) = &r.repr else { continue };
             for ask in &vc.asks {
                 let pair = (RowRule::Passes { verb: &ask.permission, op: &ask.op }, RowRule::Require(&ask.op));
+                let unchecked = |e: String| format!("object {}: what relation {} asks for {} can't be checked: {e}", obj.name, r.name, ask.op);
                 match asking.shows(&imp, obj, pair, &virt) {
                     Ok(shown) => out.extend(refused(obj, r, ask, shown)),
-                    Err(e) => {
-                        out.push(Finding::at(r.pos.line, format!("object {}: what relation {} asks for {} can't be checked: {e}", obj.name, r.name, ask.op)))
-                    }
+                    Err(e) => out.push(Finding::at(r.pos.line, unchecked(e))),
                 }
             }
         }

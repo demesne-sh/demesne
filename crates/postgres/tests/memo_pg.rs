@@ -312,7 +312,10 @@ fn a_statement_that_goes_on_asking_twice_goes_on_remembering() {
     let kept: String = tx.query_one(&format!("SELECT {kept}"), &[]).expect("the paths kept").get(0);
     tx.rollback().expect("rollback");
     at.remove(&mut db);
-    let entry = |path: &str| format!("\u{7}{}\u{6}t", path.bytes().map(|b| format!("{b:02x}")).collect::<String>());
+    let entry = |path: &str| {
+        let hex = path.bytes().fold(String::new(), |hex, b| hex + &format!("{b:02x}"));
+        format!("\u{7}{hex}\u{6}t")
+    };
     assert!(kept.contains(&entry("p2399")), "the last path read is remembered: {} bytes", kept.len());
     assert!(!kept.contains(&entry("p0")), "and the first has made room");
     assert!(kept.matches('\u{4}').count() <= 1024, "within the cap: {}", kept.matches('\u{4}').count());

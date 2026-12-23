@@ -324,21 +324,21 @@ fn the_scopes_name_exactly_the_rows_the_check_keeps_the_caller_from() {
         } else {
             "ann"
         };
-        for what in [("doc", "d1"), ("owner", "bob"), ("owner", "ann"), ("space", "s1"), ("space", "s2"), ("space", "s3"), ("estate", "e1"), ("shelf", "d1")] {
-            for who in [NAMED, ("staff", "bob"), ("team", "t1"), ("team", "t2"), ("crew", "c2"), ("guild", "s1"), ("guild", "s3"), ("club", "ann")] {
-                for rest in [
-                    "'e1', NULL, NULL, true, true",
-                    "'e1', NULL, 'p1', true, true",
-                    "'e1', NULL, NULL, false, true",
-                    "'e1', now() - interval '1 second', NULL, true, true",
-                    "'e2', NULL, NULL, true, true",
-                ] {
-                    let rows = under(&mut db, &[bar(what, who).with(rest)], claims, |tx| tx.query(&ask, &[&person]).expect("both answers"));
-                    for row in &rows {
-                        let (id, checked, scoped): (String, bool, bool) = (row.get(0), row.get(1), row.get(2));
-                        assert_eq!(scoped, checked, "{id} for {claims} under {what:?} {who:?} {rest}");
-                        if checked { kept += 1 } else { left += 1 }
-                    }
+        let whats = [("doc", "d1"), ("owner", "bob"), ("owner", "ann"), ("space", "s1"), ("space", "s2"), ("space", "s3"), ("estate", "e1"), ("shelf", "d1")];
+        let whos = [NAMED, ("staff", "bob"), ("team", "t1"), ("team", "t2"), ("crew", "c2"), ("guild", "s1"), ("guild", "s3"), ("club", "ann")];
+        for (what, who) in whats.into_iter().flat_map(|what| whos.map(|who| (what, who))) {
+            for rest in [
+                "'e1', NULL, NULL, true, true",
+                "'e1', NULL, 'p1', true, true",
+                "'e1', NULL, NULL, false, true",
+                "'e1', now() - interval '1 second', NULL, true, true",
+                "'e2', NULL, NULL, true, true",
+            ] {
+                let rows = under(&mut db, &[bar(what, who).with(rest)], claims, |tx| tx.query(&ask, &[&person]).expect("both answers"));
+                for row in &rows {
+                    let (id, checked, scoped): (String, bool, bool) = (row.get(0), row.get(1), row.get(2));
+                    assert_eq!(scoped, checked, "{id} for {claims} under {what:?} {who:?} {rest}");
+                    if checked { kept += 1 } else { left += 1 }
                 }
             }
         }

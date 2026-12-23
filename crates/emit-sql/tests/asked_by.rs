@@ -157,3 +157,17 @@ fn a_grant_is_asked_by_another_key_in_a_rules_brackets_alone() {
     let err = compiled(&granted(" on root_id or root_id")).map(|_| ()).expect_err("another key");
     assert!(err.contains("only another column and the object's own key can be written there"), "{err}");
 }
+
+#[test]
+fn any_column_of_the_object_can_name_the_row_that_is_asked() {
+    let written = |src: &str| {
+        let (policies, defs) = compiled(src).unwrap_or_else(|e| panic!("{e}"));
+        let policies = policies.into_iter().map(|(name, using)| format!("{name}: {using}"));
+        policies.chain(defs.into_iter().map(|d| format!("{}: {}", d.name, d.body))).collect::<Vec<_>>().join("\n")
+    };
+    for src in [spec(" on root_id or id"), shared_by(" on root_id or id"), granted(" on root_id or id")] {
+        let (by_root, by_another) = (written(&src), written(&src.replace("root_id", "copy_of_id")));
+        assert!(by_another.contains("COALESCE(docs.copy_of_id, docs.id)") && !by_another.contains("root_id"), "{by_another}");
+        assert_eq!(by_another, by_root.replace("root_id", "copy_of_id"), "nothing but the column's name differs");
+    }
+}

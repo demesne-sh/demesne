@@ -117,8 +117,9 @@ fn relationship_query(schema: &str, obj: &Object, repr: &Repr) -> Result<String,
         Repr::Role | Repr::MemberIn(_) => return Err("membership and role-store internals are opaque; inspect the compiled branch check".into()),
     };
     let asked_by = match repr {
-        Repr::Composition(ViaComposition { on: Some((column, key)), .. }) => format!("COALESCE(t.{}, t.{})", ident(column), ident(key)),
-        Repr::Edge(ViaEdge { on: Some(column), or_key: Some(key), .. }) => format!("COALESCE(t.{}, t.{})", ident(column), ident(key)),
+        Repr::Composition(ViaComposition { on: Some((column, key)), .. }) | Repr::Edge(ViaEdge { on: Some(column), or_key: Some(key), .. }) => {
+            format!("COALESCE(t.{}, t.{})", ident(column), ident(key))
+        }
         _ => format!("t.{}", ident(row_col)),
     };
     let fields = columns.iter().map(|col| format!("{}, r.{}", quote_literal(col), ident(col))).collect::<Vec<_>>().join(", ");

@@ -543,9 +543,10 @@ impl<'a> Sql<'a> {
             let Repr::Composition(vc) = &r.repr else { continue };
             let asked = vc.path.iter().flat_map(|path| path.along.leaves_deep()).filter_map(Term::required_at);
             let far = vc.asks.iter().map(|ask| RowRule::Passes { verb: &ask.permission, op: &ask.op });
-            for (asked, upper) in asked.map(|(_, asked)| RowRule::of_a_hop(asked)).chain(far).flat_map(|asked| [(asked, false), (asked, true)]) {
-                let name = required_fn(obj, asked, upper);
-                let bound = (obj.name.as_str(), asked, upper);
+            let bounds = asked.map(|(_, asked)| RowRule::of_a_hop(asked)).chain(far).flat_map(|asked| [(asked, false), (asked, true)]);
+            let named_once = bounds.map(|(asked, upper)| (required_fn(obj, asked, upper), (obj.name.as_str(), asked, upper)));
+            for (name, bound) in named_once.collect::<Vec<_>>() {
+                let (_, asked, upper) = bound;
                 if named.get(&name) == Some(&bound) {
                     continue;
                 }
@@ -560,13 +561,14 @@ impl<'a> Sql<'a> {
 
     pub(crate) fn def_emit_gone(&self, defs: &mut Definers) -> R<()> {
         for obj in &self.s.objects {
-            for relation in compositions_asked_for_the_gone(obj) {
-                let Some((r, vc)) = obj.relations.iter().find_map(|r| match &r.repr {
-                    Repr::Composition(vc) if r.name == relation => Some((r, vc)),
+            let asked = compositions_asked_for_the_gone(obj);
+            let compositions = asked.iter().filter_map(|asked| {
+                obj.relations.iter().find_map(|r| match &r.repr {
+                    Repr::Composition(vc) if r.name == *asked => Some((r, vc)),
                     _ => None,
-                }) else {
-                    continue;
-                };
+                })
+            });
+            for (r, vc) in compositions {
                 let name = gone_fn(obj, r);
                 self.refuse_the_name(defs, obj, &name)?;
                 let row = format!("p_{}_id", obj.name);

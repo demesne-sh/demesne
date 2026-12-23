@@ -96,8 +96,10 @@ pub fn row_condition(n: &PermNode) -> Option<String> {
     if is_row_leaf(n) { Some(row_term_sql(t)) } else { mode_row_sql(t) }
 }
 
-/// Returns `n` with its `@slot` tests taken out, or `None` when nothing else is left: an `every` body as a reader
-/// listing names through it, the declared rows' tests set aside, and what is and-ed with a `@gone`, which holds of no row an `every` counts.
+/// Returns `n` with its `@slot` tests taken out, or `None` when nothing else is left.
+///
+/// That is an `every` body as a listing names readers through it. What is and-ed with a `@gone` goes too, since it
+/// holds of no row an `every` counts.
 #[must_use]
 pub fn without_slot_tests(n: &PermNode) -> Option<PermNode> {
     let kept = |kids: &[PermNode]| -> Vec<PermNode> { kids.iter().filter_map(without_slot_tests).collect() };
