@@ -19,6 +19,13 @@ object room {
   permission view = @scoped @rls maps select
   permission clearing = shelf + (sorted and @claim("desk", "front")) @rls predicate
 }
+object hall {
+  table halls
+  scoped estate
+  relation lent: shelf via object shelf->lending on shelf_id
+  relation cleared: room via object room->clearing on room_id
+  permission view = @scoped + lent + cleared @rls maps select
+}
 "#;
 
 const ACT: &str = "(SELECT current_setting('request.jwt.claims', true)::json ->> 'act')";
