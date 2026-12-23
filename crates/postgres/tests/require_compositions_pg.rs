@@ -5,7 +5,8 @@
 //! true in the upper, the reverse under a `not`." The requirement is met by whoever any row the table names admits; a chain of routes
 //! is not asked as a chain. And from "What an absent claim leaves undecided": where a term widens a rule, "an undecided answer refuses,
 //! as a false one would", "a composition's upper bound count[s] it as holding", and "a row's NULL column leave[s] a term undecided in
-//! the same way".
+//! the same way", but for the upper bound, of which docs/chains.md says: "a relation over a column, or a keyed edge that stands on
+//! one, is false where that column is null".
 
 use postgres::{Client, NoTls};
 use std::collections::BTreeSet;
