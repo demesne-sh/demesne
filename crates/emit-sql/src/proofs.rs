@@ -1,3 +1,4 @@
+use crate::Proof;
 use crate::rls::scan_definers;
 use crate::{GenFn, Sql};
 use demesne_gocompat::quote;
@@ -462,7 +463,7 @@ impl Sql<'_> {
 
     /// Whether what is written next keeps callers out where it holds, so a proven claim is taken at its word there.
     fn takes_words(&self) -> bool {
-        self.bounds_above() != self.twin
+        self.bounds_above() == (self.proof == Proof::Asked)
     }
 
     pub(crate) fn asks_the_twin(&self, vo: &ViaObject) -> bool {

@@ -54,7 +54,7 @@ pub struct Sql<'a> {
     nest: Option<usize>,
     upper: bool,
     negated: bool,
-    twin: bool,
+    proof: Proof,
     given: Option<(&'a str, bool)>,
     binds: Binds,
     reads: Reads,
@@ -70,6 +70,13 @@ enum Asks {
     PerCall,
     OncePerStatement,
     WithinStatement,
+}
+
+/// Whether a proven claim's proof is asked where the function being written lets its caller in, or where it keeps one out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Proof {
+    Asked,
+    AskedUnderANot,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,7 +115,7 @@ impl<'a> Sql<'a> {
             nest: None,
             upper: false,
             negated: false,
-            twin: false,
+            proof: Proof::Asked,
             given: None,
             binds: Binds::Parameters,
             reads: Reads::PerStatement,

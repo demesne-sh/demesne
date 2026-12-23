@@ -1493,7 +1493,13 @@ impl Sql<'_> {
         });
         for vo in related.chain(&proofs) {
             if self.takes_the_claims_word(vo) {
-                self.def_emit_borrow(defs, &stops, (vo, crate::proofs::twin_of(&vo.function_name())), Sql { twin: true, ..self.per_call() }, virt)?;
+                self.def_emit_borrow(
+                    defs,
+                    &stops,
+                    (vo, crate::proofs::twin_of(&vo.function_name())),
+                    Sql { proof: crate::Proof::AskedUnderANot, ..self.per_call() },
+                    virt,
+                )?;
             }
             if let Some((setting, name)) = vo.asked_in.as_ref().zip(vo.named_function_name()) {
                 self.def_emit_named(defs, &stops, vo, (setting, name), virt)?;

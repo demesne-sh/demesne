@@ -1313,7 +1313,7 @@ impl Sql<'_> {
             nest,
             upper,
             negated: false,
-            twin: self.twin,
+            proof: self.proof,
             given: None,
             binds: Binds::Parameters,
             reads: Reads::PerStatement,

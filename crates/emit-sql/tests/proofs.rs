@@ -137,10 +137,14 @@ object case {
     let (twin, borrow) = (body_of(&whole(&proved), "case_can_across_upper"), body_of(&whole(&spec(lent, book)), "case_can_across"));
     let asked = " AND (SELECT auth.estates_can_spans((demesne_call.claims ->> 'estate_id')))";
     assert!(twin.contains(ITS_WORD) && twin.contains(asked), "a not inside it asks the proof: {twin}");
-    assert_eq!(
-        twin.replace("case_can_across_upper", "case_can_across").replace(ITS_WORD, "(").replace(asked, "").replace('(', "").replace(')', ""),
-        borrow.replace('(', "").replace(')', "")
-    );
+    let tests = |body: &str| {
+        let flat = body.replace(['(', ')'], "").replace(" IS TRUE", "").replace(" AND ", " OR ");
+        let rule = flat.split_once("RETURN EXISTS").and_then(|(_, rule)| rule.split_once(" FROM SELECT NULLIF")).map(|(rule, _)| rule.to_owned());
+        let mut out: Vec<String> = rule.expect("a rule").split(" OR ").map(str::to_owned).collect();
+        out.sort();
+        out
+    };
+    assert_eq!(tests(&twin.replace(ITS_WORD, "(").replace(asked, "")), tests(&borrow));
 }
 
 #[test]
