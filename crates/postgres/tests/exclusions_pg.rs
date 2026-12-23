@@ -335,11 +335,12 @@ fn the_scopes_name_exactly_the_rows_the_check_keeps_the_caller_from() {
                 "'e2', NULL, NULL, true, true",
             ] {
                 let rows = under(&mut db, &[bar(what, who).with(rest)], claims, |tx| tx.query(&ask, &[&person]).expect("both answers"));
-                for row in &rows {
-                    let (id, checked, scoped): (String, bool, bool) = (row.get(0), row.get(1), row.get(2));
-                    assert_eq!(scoped, checked, "{id} for {claims} under {what:?} {who:?} {rest}");
-                    if checked { kept += 1 } else { left += 1 }
-                }
+                let answers = rows.iter().map(|row| (row.get::<_, String>(0), row.get::<_, bool>(1), row.get::<_, bool>(2))).collect::<Vec<_>>();
+                let differing = answers.iter().filter(|(_, checked, scoped)| checked != scoped).collect::<Vec<_>>();
+                assert!(differing.is_empty(), "{differing:?} for {claims} under {what:?} {who:?} {rest}");
+                let shown = answers.iter().filter(|(_, checked, _)| *checked).count();
+                kept += shown;
+                left += answers.len() - shown;
             }
         }
     }

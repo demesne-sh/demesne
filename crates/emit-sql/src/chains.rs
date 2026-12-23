@@ -539,22 +539,17 @@ impl<'a> Sql<'a> {
     /// Emits what the paths' `@required_at` terms and the far ends ask, once as a lower bound and once as an upper one.
     pub(crate) fn def_emit_required(&self, defs: &mut Definers, virt: &Virtual) -> R<()> {
         let mut named: BTreeMap<String, (&str, RowRule<'_>, bool)> = BTreeMap::new();
-        for (obj, r) in self.s.relations() {
-            let Repr::Composition(vc) = &r.repr else { continue };
-            let asked = vc.path.iter().flat_map(|path| path.along.leaves_deep()).filter_map(Term::required_at);
-            let far = vc.asks.iter().map(|ask| RowRule::Passes { verb: &ask.permission, op: &ask.op });
-            let bounds = asked.map(|(_, asked)| RowRule::of_a_hop(asked)).chain(far).flat_map(|asked| [(asked, false), (asked, true)]);
-            let named_once = bounds.map(|(asked, upper)| (required_fn(obj, asked, upper), (obj.name.as_str(), asked, upper)));
-            for (name, bound) in named_once.collect::<Vec<_>>() {
-                let (_, asked, upper) = bound;
-                if named.get(&name) == Some(&bound) {
-                    continue;
-                }
-                self.refuse_the_name(defs, obj, &name)?;
-                let call = Sql { upper, ..self.per_call() };
-                defs.fns.push(call.required_definer(obj, asked, name.clone(), virt)?);
-                named.insert(name, bound);
+        let asked = self.s.relations().flat_map(|(obj, r)| rules_asked_of_a_row(r).into_iter().map(move |rule| (obj, rule)));
+        for (obj, rule, upper) in asked.flat_map(|(obj, rule)| [(obj, rule, false), (obj, rule, true)]) {
+            let name = required_fn(obj, rule, upper);
+            let bound = (obj.name.as_str(), rule, upper);
+            if named.get(&name) == Some(&bound) {
+                continue;
             }
+            self.refuse_the_name(defs, obj, &name)?;
+            let call = Sql { upper, ..self.per_call() };
+            defs.fns.push(call.required_definer(obj, rule, name.clone(), virt)?);
+            named.insert(name, bound);
         }
         Ok(())
     }
@@ -941,6 +936,13 @@ impl<'a> Sql<'a> {
         conds.push(format!("({})", held.join(" OR ")));
         Ok(format!("EXISTS (SELECT 1 FROM {} WHERE {})", obj.table, conds.join(" AND ")))
     }
+}
+
+fn rules_asked_of_a_row(r: &Relation) -> Vec<RowRule<'_>> {
+    let Repr::Composition(vc) = &r.repr else { return Vec::new() };
+    let hops = vc.path.iter().flat_map(|path| path.along.leaves_deep()).filter_map(Term::required_at);
+    let far = vc.asks.iter().map(|ask| RowRule::Passes { verb: &ask.permission, op: &ask.op });
+    hops.map(|(_, asked)| RowRule::of_a_hop(asked)).chain(far).collect()
 }
 
 #[cfg(test)]

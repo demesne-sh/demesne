@@ -6,7 +6,9 @@ fn spec(on: &str) -> String {
     )
 }
 
-fn compiled(src: &str) -> Result<(Vec<(String, String)>, Vec<GenFn>), String> {
+type Compiled = (Vec<(String, String)>, Vec<GenFn>);
+
+fn compiled(src: &str) -> Result<Compiled, String> {
     let s = demesne_syntax::parse(src).map_err(|e| e.to_string())?;
     demesne_emit_sql::validate(&s).map_err(|e| e.to_string())?;
     let sql = Sql::new(&s);
