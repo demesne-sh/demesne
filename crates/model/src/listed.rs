@@ -16,36 +16,29 @@ pub fn key_returned<'a>(o: &Object, p: &'a Projection) -> Option<&'a str> {
 }
 
 pub(crate) fn validate_listed(s: &Spec) -> Vec<Finding> {
-    let mut errs = Vec::new();
-    for o in &s.objects {
-        for (whose, line, tree) in rules_of(o).into_iter().chain(projections_of(o)) {
-            for t in under_a_not(tree, false).into_iter().filter(|t| borrows_a_listing(s, o, t, &mut HashSet::new())) {
-                errs.push(Finding::at(
-                    line,
-                    format!(
-                        "object {} {whose} asks {} under a `not` or in a `none`, and a rule of the object it borrows asks a listing: a listing says which rows the caller is shown, and not why another is missing from it",
-                        quote(&o.name),
-                        t.display()
-                    ),
-                ));
-            }
-            let outside = tree.leaves();
-            let negated = under_a_not(tree, false);
-            for t in tree.leaves_deep().into_iter().filter(|t| t.listed().is_some()) {
-                let mut refuse = |why: &str| errs.push(Finding::at(line, format!("object {} {whose} uses {}, {why}", quote(&o.name), t.display())));
-                if !outside.contains(&t) {
-                    refuse("inside the brackets of a `some`, an `every` or a `none`, which are about an element or a declared row: write it outside them");
-                }
-                if negated.contains(&t) {
-                    refuse("under a `not`: a listing says which rows the caller is shown, and not why another is missing from it");
-                }
-                if let Some(why) = t.listed().and_then(|(name, _)| fault_of(s, name)) {
-                    refuse(&why);
-                }
-            }
-        }
-    }
-    errs
+    s.objects.iter().flat_map(|o| rules_of(o).into_iter().chain(projections_of(o)).flat_map(|rule| faults_of_rule(s, o, &rule))).collect()
+}
+
+fn faults_of_rule(s: &Spec, o: &Object, (whose, line, tree): &(String, usize, &PermNode)) -> Vec<Finding> {
+    let (outside, negated) = (tree.leaves(), under_a_not(tree, false));
+    let borrowed = negated.iter().filter(|t| borrows_a_listing(s, o, t, &mut HashSet::new())).map(|t| {
+        format!(
+            "object {} {whose} asks {} under a `not` or in a `none`, and a rule of the object it borrows asks a listing: a listing says which rows the caller is shown, and not why another is missing from it",
+            quote(&o.name),
+            t.display()
+        )
+    });
+    let asked = tree.leaves_deep().into_iter().filter_map(|t| t.listed().map(|(name, _)| (t, name))).flat_map(|(t, name)| {
+        let whys = [
+            (!outside.contains(&t)).then(|| {
+                "inside the brackets of a `some`, an `every` or a `none`, which are about an element or a declared row: write it outside them".to_owned()
+            }),
+            negated.contains(&t).then(|| "under a `not`: a listing says which rows the caller is shown, and not why another is missing from it".to_owned()),
+            fault_of(s, name),
+        ];
+        whys.into_iter().flatten().map(|why| format!("object {} {whose} uses {}, {why}", quote(&o.name), t.display())).collect::<Vec<_>>()
+    });
+    borrowed.chain(asked).map(|text| Finding::at(*line, text)).collect()
 }
 
 fn rules_of(o: &Object) -> Vec<(String, usize, &PermNode)> {
