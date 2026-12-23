@@ -8,7 +8,6 @@ use demesne_syntax::{Finding, Outline};
 use std::collections::BTreeSet;
 
 const ROW: &str = "demesne_row";
-const TYPED: &str = "demesne_typed_row";
 const CLAIMS: &str = "demesne_claims";
 const SYSTEM_COLUMNS: [&str; 6] = ["ctid", "tableoid", "xmin", "xmax", "cmin", "cmax"];
 const NAME_BYTES: usize = 63;
@@ -70,7 +69,7 @@ impl Outliner<'_> {
         let ways = self.claims.read_as(&ClaimText::in_a_column(CALL, CLAIMS), &self.stops.before_calls(self.sql, ways));
         let setting = quote_literal(self.sql.claims_setting().0);
         let body = format!(
-            "#variable_conflict use_column\nDECLARE\n  {TYPED} {rows}.{table} := {ROW};\nBEGIN\n  RETURN (SELECT ({ways}) FROM (SELECT ({TYPED}).*) AS {table}, (SELECT NULLIF(current_setting({setting}, true), '')::jsonb AS {CLAIMS} OFFSET 0) AS {CALL});\nEND",
+            "#variable_conflict use_column\nBEGIN\n  RETURN (SELECT ({ways}) FROM (SELECT ({ROW}::{rows}.{table}).*) AS {table}, (SELECT NULLIF(current_setting({setting}, true), '')::jsonb AS {CLAIMS} OFFSET 0) AS {CALL});\nEND",
             rows = self.sql.s.table_schema(),
             table = p.table,
         );

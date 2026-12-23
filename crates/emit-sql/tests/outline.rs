@@ -57,7 +57,7 @@ fn the_ways_in_of_the_other_values_are_kept_in_a_function_called_for_those_value
     assert!(f.body.contains("'front'") && !f.body.contains("'plain'") && !f.body.contains("keeper_id"), "{}", f.body);
     assert_eq!(f.body.matches("current_setting(").count(), 1, "the claims are read once a call: {}", f.body);
     assert!(
-        f.body.contains("demesne_typed_row public.shelves := demesne_row;"),
+        f.body.contains("(SELECT (demesne_row::public.shelves).*) AS shelves"),
         "a parameter of the table's type would keep the table from being dropped: {}",
         f.body
     );

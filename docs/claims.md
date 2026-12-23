@@ -115,7 +115,8 @@ of a job that reads many large rows after `except` too, and its ways in stay in
 the policy.
 
 The function takes the row as a `record`, so it doesn't stand in the way of a
-migration that drops the table or changes its columns. A column a policy names
+migration that drops the table or changes its columns. Called with a row of any
+other table, it raises an error. A column a policy names
 Postgres refuses to drop; one that only such a function names it doesn't, and the
 next call fails. A function a later spec no longer needs stays until you drop it.
 
