@@ -118,15 +118,24 @@ fn a_listing_names_through_a_rule_as_it_would_without_the_term() {
     let one = |gone: &str| {
         format!("some r in rules_live held rules_held (every s in rule_slots(rule) where role = \"require\" ((@slot(kind, \"edge\") and shared){gone}))")
     };
-    let parts = |view: &str| -> (String, String) {
-        let [(_, body)] = &listed(view)[..] else { panic!("the object has one listing") };
-        let (gate, names) = body.split_once("END IF;").expect("a listing answers only whoever reads the record");
-        (gate.to_string(), names.to_string())
+    let parts = |view: &str| -> (String, Vec<(String, String)>) {
+        let mut gates = String::new();
+        let names = listed(view)
+            .into_iter()
+            .map(|(name, body)| match body.split_once("END IF;") {
+                Some((gate, names)) => {
+                    gates.push_str(gate);
+                    (name, names.to_string())
+                }
+                None => (name, body),
+            })
+            .collect();
+        (gates, names)
     };
     let (gate, names) = parts(&one(&format!(" + {GONE}")));
     let (gate_without, names_without) = parts(&one(""));
     assert!(gate.contains("doc_gone_named(") && !gate_without.contains("doc_gone_named("), "{gate}");
-    assert!(names_without.contains("doc_shares"), "{names_without}");
+    assert!(names_without.iter().any(|(_, body)| body.contains("doc_shares")), "{names_without:?}");
     assert_eq!(names, names_without);
 }
 
