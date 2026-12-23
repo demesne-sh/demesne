@@ -776,7 +776,7 @@ impl Sql<'_> {
         {
             return Ok(only);
         }
-        Ok(path_preds.iter().map(|p| format!("({p})")).collect::<Vec<_>>().join(" OR "))
+        Ok(format!("({})", path_preds.iter().map(|p| format!("({p})")).collect::<Vec<_>>().join(" OR ")))
     }
 
     fn containment_col_pred(&self, obj: &Object, lvl: &Level, inject: &Inject, op: &str) -> String {
