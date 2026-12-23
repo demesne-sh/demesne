@@ -116,6 +116,33 @@ fn a_borrow_has_a_twin_only_where_a_not_asks_it() {
     assert!(!unproved.contains("_upper(") && unproved.contains("auth.shelf_can_across(shelf_id)"), "{unproved}");
 }
 
+fn body_of(sql: &str, function: &str) -> String {
+    let from = sql.find(&format!("FUNCTION auth.{function}(")).unwrap_or_else(|| panic!("no {function} in {sql}"));
+    sql[from..].split("$$;").next().unwrap_or_default().to_owned()
+}
+
+#[test]
+fn a_twin_is_the_borrow_without_its_proof_and_nothing_else() {
+    let lent = "subject curator { anchor estate; reach self; identifies curates; roles none; transient set }
+object case {
+  table cases
+  scoped estate
+  relation curated: curator via id
+  permission across = curated + (@claim(\"span\", \"estate\") and @row(state, \"open\")) + (@claim(\"admitted\", \"sweep\") and not @claim(\"span\", \"estate\")) @rls predicate
+}
+";
+    let book = "relation case: case via object case->across on case_id\n  permission view = @scoped and shelf and not case @rls maps select";
+    let proved = spec(&format!("{PROVE}{lent}"), book);
+    assert_eq!(refusals(&proved), "");
+    let (twin, borrow) = (body_of(&whole(&proved), "case_can_across_upper"), body_of(&whole(&spec(lent, book)), "case_can_across"));
+    let asked = " AND (SELECT auth.estates_can_spans((demesne_call.claims ->> 'estate_id')))";
+    assert!(twin.contains(ITS_WORD) && twin.contains(asked), "a not inside it asks the proof: {twin}");
+    assert_eq!(
+        twin.replace("case_can_across_upper", "case_can_across").replace(ITS_WORD, "(").replace(asked, "").replace('(', "").replace(')', ""),
+        borrow.replace('(', "").replace(')', "")
+    );
+}
+
 #[test]
 fn a_borrow_asked_once_and_only_under_a_not_asks_its_twin_once() {
     let once = "relation once: shelf via object shelf->across on spare_id asked once at claim shown_shelf\n  permission view = @scoped and";
