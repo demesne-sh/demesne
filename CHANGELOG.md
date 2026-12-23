@@ -1,13 +1,6 @@
 # Changelog
 
-## v18.2.0
-
-### A proven claim under a `not`
-
-A claim that a spec proves can now be read under a `not`, in a `none`, and in the
-`except` of declared rows, itself or through a borrow. It is taken at its word there:
-whoever carries it is kept out, proven or not. It was refused before. See
-`docs/claims.md`. A spec with no `prove` line compiles to the same SQL.
+## Unreleased
 
 ### A hop can ask a rule of the row it names
 
@@ -40,6 +33,15 @@ At the end of `excluded by`, it makes a function that lists the scopes the calle
 kept from, for a query that passes over those rows before the policy judges the rest.
 See `docs/exclusions.md`. In the syntax crate `ExcludedUse` has the field `scopes`,
 with the struct `ExcludedScopes`.
+
+## v18.2.0
+
+### A proven claim under a `not`
+
+A claim that a spec proves can now be read under a `not`, in a `none`, and in the
+`except` of declared rows, itself or through a borrow. It is taken at its word there:
+whoever carries it is kept out, proven or not. It was refused before. See
+`docs/claims.md`. A spec with no `prove` line compiles to the same SQL.
 
 ## v18.1.0
 
