@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### A refused row costs less
+
+Postgres stops an `AND` at false and not at NULL, and a test of a claim the
+request doesn't carry gives NULL. So a rule went on to call a borrowed rule for
+every row it was about to refuse. A policy, and the function of a borrowed rule,
+now ask the claims first and as `IS TRUE`, and ask before a call for the claims
+that every way through the rule it calls needs. Who is admitted doesn't change.
+A policy without a call to a borrowed rule compiles to the same SQL.
+
 ## v17.1.0
 
 ### Text tests in a projection's `where`
