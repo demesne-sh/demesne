@@ -154,6 +154,9 @@ Name the ids where a statement reads many rows of many documents. For one docume
 `asked once at claim` is the shorter way. Like it, these words are written in policies
 alone, and a borrow on a column is asked in one of the two ways.
 
+The function's name holds the setting's. A name longer than the 63 bytes Postgres keeps
+is refused, and so is one that another function of the spec has.
+
 ## A policy borrows by the borrowed rows
 
 When the borrowed permission is the whole of the other table's read rule, a

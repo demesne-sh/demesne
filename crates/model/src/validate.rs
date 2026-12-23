@@ -617,6 +617,7 @@ fn check_object_relations<'a>(s: &Spec, o: &'a Object) -> (Rels<'a>, Vec<Finding
                 errs.extend(validate_borrow_operation(s, r, vo));
                 errs.extend(validate_admission_borrow(s, r, vo));
                 errs.extend(validate_asked_once(o, r, vo));
+                errs.extend(validate_named_function(s, r, vo));
             }
             Repr::Role => errs.extend(check_via_role(s, o, r)),
             _ => {}
@@ -2652,6 +2653,21 @@ fn validate_asked_once(o: &Object, r: &Relation, vo: &ViaObject) -> Option<Findi
             quote(&earlier.name)
         ),
     ))
+}
+
+fn validate_named_function(s: &Spec, r: &Relation, vo: &ViaObject) -> Option<Finding> {
+    let name = vo.named_function_name()?;
+    let refuse = |why: String| Some(Finding::at(r.pos.line, format!("relation {} is asked together by the function {}, {why}", quote(&r.name), quote(&name))));
+    if name.len() > NAME_BYTES {
+        return refuse(format!("which is {} bytes, and Postgres cuts a name at {NAME_BYTES}: give the setting a shorter name", name.len()));
+    }
+    let borrows = || s.relations().filter_map(|(_, other)| if let Repr::Object(b) = &other.repr { Some(b) } else { None });
+    let same = |b: &ViaObject| b.function_name() == vo.function_name() && b.asked_in == vo.asked_in;
+    let taken = s.objects.iter().any(|o| {
+        let chosen = o.exports.iter().map(|e| &e.name).chain(o.probes.iter().map(|p| &p.name)).chain(o.nearests.iter().map(|n| &n.name));
+        o.perms.iter().any(|pm| format!("{}_can_{}", o.name, pm.verb) == name) || chosen.chain(o.projections.iter().map(|p| &p.name)).any(|n| *n == name)
+    }) || borrows().any(|b| b.function_name() == name || (!same(b) && b.named_function_name().as_ref() == Some(&name)));
+    if taken { refuse("and another function of the spec has that name: rename the setting".into()) } else { None }
 }
 
 fn validate_admission_borrow(s: &Spec, r: &Relation, vo: &ViaObject) -> Vec<Finding> {

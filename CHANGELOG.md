@@ -7,7 +7,8 @@
 `via object <object>-><verb> on <column> asked together in setting <name>` asks the
 borrow once a statement for every id that the setting `request.<name>` lists, and of
 each other row as before. See `docs/borrowing.md`. In the syntax crate `ViaObject` has
-the field `asked_in` and the method `asked`, which gives the words of either form.
+the field `asked_in` and the methods `asked`, which gives the words of either form, and
+`named_function_name`.
 
 ## v18.0.0
 

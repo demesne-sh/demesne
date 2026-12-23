@@ -110,6 +110,31 @@ fn a_borrow_is_asked_in_one_way() {
 }
 
 #[test]
+fn the_function_s_name_is_whole_and_its_own() {
+    let asked_in = |setting: &str| format!(" asked together in setting {setting}");
+    let longest = "s".repeat(63 - "shelf_can_keeping_named_in_".len());
+    compile(&spec("", "", &asked_in(&longest), VIEW)).expect("63 bytes are a whole name");
+    let e = compile(&spec("", "", &asked_in(&format!("{longest}s")), VIEW)).expect_err("64 bytes");
+    assert!(e.contains("is 64 bytes, and Postgres cuts a name at 63"), "{e}");
+    let own = spec("", "", ASKED, VIEW);
+    let named = "keeping_named_in_shelves_named";
+    let permission = own.replace("  permission keeping =", &format!("  permission {named} = @scoped @rls predicate\n  permission keeping ="));
+    let export = format!("  export view as shelf_can_{named}(id text as row_id, estate_id text as row_estate_id, shelf_id text as row_shelf_id)\n}}\n");
+    let exported = format!("{}{export}", own.strip_suffix("}\n").expect("the last object closes"));
+    let two = spec(
+        "",
+        "  relation rack: member via object shelf->keeping_named_in_a on rack_id asked together in setting b\n",
+        &asked_in("a_named_in_b"),
+        "@scoped and shelf and rack",
+    )
+    .replace("  permission keeping =", "  permission keeping_named_in_a = @scoped @rls predicate\n  permission keeping =");
+    for (what, src) in [("a permission's", permission), ("an export's", exported), ("another borrow's", two)] {
+        let e = compile(&src).expect_err(what);
+        assert!(e.contains("another function of the spec has that name"), "{what}: {e}");
+    }
+}
+
+#[test]
 fn words_no_policy_uses_are_warned_of_and_make_no_function() {
     let unused = spec("", "", ASKED, "@scoped");
     let warned = |src: &str| {

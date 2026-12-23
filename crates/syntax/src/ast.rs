@@ -992,6 +992,12 @@ impl ViaObject {
         }
     }
 
+    /// The function that answers the borrow for every row the setting names, or `None` where the borrow isn't asked together.
+    #[must_use]
+    pub fn named_function_name(&self) -> Option<String> {
+        self.asked_in.as_ref().map(|setting| format!("{}_named_in_{setting}", self.function_name()))
+    }
+
     /// Renders how a policy asks the borrow once a statement, as a spec writes it, or `None` where it asks it of each row.
     #[must_use]
     pub fn asked(&self) -> Option<String> {

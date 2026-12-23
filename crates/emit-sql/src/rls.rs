@@ -405,13 +405,13 @@ impl Sql<'_> {
         let (schema, col) = (self.s.definer_schema(), &vo.col);
         let f = format!("{schema}.{}", vo.function_name());
         let each = format!("{f}({col})");
-        let asked = match (&vo.asked_at, &vo.asked_in) {
+        let asked = match (&vo.asked_at, vo.asked_in.as_ref().zip(vo.named_function_name())) {
             (Some(key), _) => {
                 let claim = self.id_claim(key);
                 format!("(CASE WHEN {col} = {claim} THEN (SELECT {f}({claim})) ELSE {each} END)")
             }
-            (None, Some(name)) => {
-                format!("(CASE WHEN {col} IN ({}) THEN {col} IN (SELECT {schema}.{}()) ELSE {each} END)", self.named_in(name), named_fn(vo, name))
+            (None, Some((name, together))) => {
+                format!("(CASE WHEN {col} IN ({}) THEN {col} IN (SELECT {schema}.{together}()) ELSE {each} END)", self.named_in(name))
             }
             (None, None) => return None,
         };
@@ -2319,8 +2319,4 @@ pub(crate) fn composition_probe(obj: &Object, vc: &ViaComposition) -> String {
     }
     conds.push(format!("hop.{} IS NOT NULL", vc.parent_col));
     format!("EXISTS (SELECT 1 FROM {} hop WHERE {})", vc.table, conds.join(" AND "))
-}
-
-pub(crate) fn named_fn(vo: &ViaObject, setting: &str) -> String {
-    format!("{}_named_in_{setting}", vo.function_name())
 }

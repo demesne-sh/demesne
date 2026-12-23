@@ -1492,8 +1492,8 @@ impl Sql<'_> {
             _ => None,
         });
         for vo in related.chain(&proofs) {
-            if let Some(setting) = &vo.asked_in {
-                self.def_emit_named(defs, &stops, vo, setting, virt)?;
+            if let Some((setting, name)) = vo.asked_in.as_ref().zip(vo.named_function_name()) {
+                self.def_emit_named(defs, &stops, vo, (setting, name), virt)?;
             }
             let name = vo.function_name();
             if !defs.claim(&name) {
@@ -1522,8 +1522,7 @@ impl Sql<'_> {
         Ok(())
     }
 
-    fn def_emit_named(&self, defs: &mut Definers, stops: &Stops<'_>, vo: &ViaObject, setting: &str, virt: &Virtual) -> R<()> {
-        let name = crate::rls::named_fn(vo, setting);
+    fn def_emit_named(&self, defs: &mut Definers, stops: &Stops<'_>, vo: &ViaObject, (setting, name): (&str, String), virt: &Virtual) -> R<()> {
         let Some(other) = self.s.object_by_name(&vo.object).filter(|_| defs.claim(&name)) else { return Ok(()) };
         let call = self.per_call();
         let rule = match &vo.admits {

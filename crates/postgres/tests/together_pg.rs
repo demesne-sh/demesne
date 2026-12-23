@@ -15,7 +15,7 @@ object shelf {
   scoped estate
   relation keeper: member via keeper_id
   permission view = @scoped @rls maps select
-  permission keeping = (@scoped and keeper) or (@scoped and @row(state, \"open\")) or (@scoped and @row(state, \"sealed\") and @claim(\"purpose\", \"read\")) @rls predicate
+  permission keeping = (@scoped and keeper) or (@scoped and @row(state, \"open\")) or (@scoped and @row(state, \"sealed\") and @claim(\"purpose\", \"read\")) or (@scoped and some r in tags prefix \"a.\" held tags_held (@row(state, \"tagged\") and @claim(\"purpose\", \"read\"))) @rls predicate
 }
 object page {
   table pages
@@ -35,22 +35,32 @@ object loose {
 
 static SCHEMA: Mutex<()> = Mutex::new(());
 
-const CALLERS: [&str; 6] = [
+const CALLERS: [&str; 7] = [
     r#"{"sub":"ann","estate_id":"e1"}"#,
     r#"{"sub":"bob","estate_id":"e1"}"#,
     r#"{"sub":"ann","estate_id":"e2"}"#,
     r#"{"sub":"cat","estate_id":"e1","purpose":"read"}"#,
+    r#"{"sub":"cat","estate_id":"e1","purpose":"read","tags_held":["a.1"]}"#,
     r#"{"estate_id":"e1"}"#,
     "{}",
 ];
 
-const NAMINGS: [&str; 8] =
-    ["", "[]", r#"["anns"]"#, r#"["anns","bobs","open","sealed","far"]"#, r#"["bobs","bobs"]"#, r#"["nobody's"]"#, r#"[null,"open"]"#, r#"["far","open"]"#];
+const NAMINGS: [&str; 9] = [
+    "",
+    "[]",
+    r#"["anns"]"#,
+    r#"["anns","bobs","open","sealed","far"]"#,
+    r#"["bobs","bobs"]"#,
+    r#"["nobody's"]"#,
+    r#"[null,"open"]"#,
+    r#"["far","open"]"#,
+    r#"["gone","anns","tagged","crossed"]"#,
+];
 
 const READS: [&str; 4] =
     ["SELECT id FROM pages", "SELECT id FROM loose_pages", "UPDATE pages SET id = id RETURNING id", "SELECT id FROM pages WHERE shelf_id = 'bobs'"];
 
-const SHELVES: [&str; 6] = ["anns", "bobs", "open", "sealed", "far", "gone"];
+const SHELVES: [&str; 8] = ["anns", "bobs", "open", "sealed", "far", "gone", "tagged", "crossed"];
 
 fn install(db: &mut Client, words: &str) {
     let s =
@@ -59,16 +69,19 @@ fn install(db: &mut Client, words: &str) {
     let sql = demesne_emit_sql::Sql::new(&s);
     let (defs, rls) = (sql.emit_definers().expect("the definers compile"), sql.emit_rls().expect("the policies compile"));
     assert_eq!(rls.unsupported, [] as [String; 0]);
+    let one = defs.iter().find(|f| f.name == "shelf_can_keeping").expect("the question of one shelf");
+    assert!(one.body.contains("CASE demesne_present"), "one shelf is asked by the tags it has, and the named ones by the whole rule: {}", one.body);
     db.batch_execute(&format!(
         "DROP SCHEMA IF EXISTS {ROWS} CASCADE; DROP SCHEMA IF EXISTS {AUTH} CASCADE; CREATE SCHEMA {ROWS}; CREATE SCHEMA {AUTH};
          DO $$ BEGIN CREATE ROLE {CALLER} NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$;
          SET search_path = {ROWS};
-         CREATE TABLE shelves (id text PRIMARY KEY, estate_id text, keeper_id text, state text);
+         CREATE TABLE shelves (id text PRIMARY KEY, estate_id text, keeper_id text, state text, tags text[]);
          CREATE TABLE pages (id text PRIMARY KEY, estate_id text, shelf_id text);
          CREATE TABLE loose_pages (id text PRIMARY KEY, estate_id text, shelf_id text);
-         INSERT INTO shelves VALUES ('anns', 'e1', 'ann', 'shut'), ('bobs', 'e1', 'bob', 'shut'), ('open', 'e1', NULL, 'open'),
-           ('sealed', 'e1', 'dan', 'sealed'), ('far', 'e2', 'bob', 'open');
-         INSERT INTO pages SELECT concat(s, n, 'e', e), 'e' || e, s FROM unnest(ARRAY['anns', 'bobs', 'open', 'sealed', 'far', 'gone', NULL]) s, generate_series(1, 2) n, generate_series(1, 2) e;
+         INSERT INTO shelves VALUES ('anns', 'e1', 'ann', 'shut', NULL), ('bobs', 'e1', 'bob', 'shut', '{{b.1}}'), ('open', 'e1', NULL, 'open', '{{}}'),
+           ('sealed', 'e1', 'dan', 'sealed', NULL), ('far', 'e2', 'bob', 'open', NULL),
+           ('tagged', 'e1', NULL, 'tagged', '{{a.1}}'), ('crossed', 'e1', NULL, 'tagged', '{{b.1,a.2,a.1}}');
+         INSERT INTO pages SELECT concat(s, n, 'e', e), 'e' || e, s FROM unnest(ARRAY['anns', 'bobs', 'open', 'sealed', 'far', 'gone', 'tagged', 'crossed', NULL]) s, generate_series(1, 2) n, generate_series(1, 2) e;
          INSERT INTO loose_pages SELECT * FROM pages;
          RESET search_path;"
     ))
