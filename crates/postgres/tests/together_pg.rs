@@ -150,6 +150,7 @@ fn the_named_rows_are_asked_once_a_statement_and_follow_the_claims() {
     let mut tx = as_caller(&mut db, CALLERS[0], r#"["anns","bobs"]"#);
     assert_eq!(read(&mut tx, count).len(), 100, "ann keeps one of the two shelves");
     assert_eq!((calls(&mut tx, NAMED), calls(&mut tx, "shelf_can_keeping")), (1, 0), "both shelves are named");
+    assert_eq!(read(&mut tx, &format!("SELECT {AUTH}.{NAMED}()")), BTreeSet::from(["anns".to_string()]), "ann may read the open shelf too, and didn't name it");
     tx.execute("SELECT set_config('request.jwt.claims', $1, true)", &[&CALLERS[2]]).expect("other claims");
     assert_eq!(read(&mut tx, count).len(), 0, "the same ids named by a caller of another estate");
     tx.execute("SELECT set_config('request.jwt.claims', $1, true), set_config('request.shelves_named', '[\"anns\"]', true)", &[&CALLERS[0]])
