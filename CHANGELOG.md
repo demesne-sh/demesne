@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v18.2.0
 
 ### A proven claim under a `not`
 
