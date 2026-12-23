@@ -60,7 +60,7 @@ exit: 0
   "digests": [
     {
       "object": "function auth.member_has_perm(text, text, text, text)",
-      "digest": "a2d6ccfacadac5191dbb32d0efac0763cb120a21b8d8fade1b932989dfdb04cd"
+      "digest": "d815c2cb69013207db1c6d1985c49e048e22c33953bef4933785e1dbf8378b6d"
     },
     {
       "object": "function auth.member_perm_implied_by(text)",
@@ -68,11 +68,11 @@ exit: 0
     },
     {
       "object": "policy records_select on public.records",
-      "digest": "c0761fad48828d4904538ecd2c6538c346292d278314a0ecef7bbdac3f64ea5d"
+      "digest": "89eac9c53ffc786fb40a11817e6a326eb5a71ccec5e43a5266d12fb838634649"
     },
     {
       "object": "policy records_update on public.records",
-      "digest": "4b24f0812359463c22d106fa3bef6c33666cdb1ff379bd3c9b921c0423cf6eb5"
+      "digest": "ac0e1c1e6490e9db0064a301b814ae4a76f09e1796bef6b13e48c0b3102961d6"
     },
     {
       "object": "rls public.records",

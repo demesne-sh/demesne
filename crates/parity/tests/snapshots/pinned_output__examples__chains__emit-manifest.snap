@@ -279,7 +279,7 @@ exit: 0
     },
     {
       "object": "function auth.keeper_memberin_space(text, text)",
-      "digest": "eeb4f2297bf967e04be83844926fc3db3c88d74dd2f752eb43df7497dde5b7b3"
+      "digest": "23740fd13352881825c583edab6790ae398a2d719288d1c32c12d0265a5d3394"
     },
     {
       "object": "function auth.live_skin(text)",

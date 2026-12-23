@@ -243,27 +243,27 @@ exit: 0
   "digests": [
     {
       "object": "function auth.acl_grants_doc(text, text, text)",
-      "digest": "c1cbe032c0eb57653518dd915989b8cb71873ce3fb0ff99bdf7a5d2f75f259b7"
+      "digest": "d03860afdc9e166fa75cc7715ed696f263137ef08d448aee0b6cbf31956873b2"
     },
     {
       "object": "function auth.acl_grants_note(text, text, text)",
-      "digest": "7567de4cde07c20e1fe95d8761ce4d2f4783dff3d099c6a90f17293e3c1bde40"
+      "digest": "fee573bba7142dccc8edfa4f565c66f08c380ec1046f05d311366aaf043d243d"
     },
     {
       "object": "function auth.acl_manage(text, text)",
-      "digest": "1098a9e2c2f0ec6c5a4090f1244469756465819a72be669edba1569e0bd8fdcc"
+      "digest": "6b393873dc341986a6d28258af741aae575ef27b4d87304c8442b6a2273dad44"
     },
     {
       "object": "function auth.doc_can_edit(text)",
-      "digest": "4f25e4c6e7a3c8996780e6e481d67b6513b61d917673a3c535908a15eee28120"
+      "digest": "7e9f113c195b28b278f6c1e669fe9b6c65c87d5b2f9864e375d3a876e6d4b73b"
     },
     {
       "object": "function auth.doc_can_view(text)",
-      "digest": "e16752b9b285eb97e6bb8795071ff2990176d9757c1eb946e17cce8258432d4d"
+      "digest": "aee01b969f857fac0e96a1da085288a16bfc7174c5e674837259d2ca775740f4"
     },
     {
       "object": "function auth.doc_readable(text, text, text, text)",
-      "digest": "a75a024e82e8ec16ac717469ba1372d7f72b47f91711c63a4fa047f1377731e4"
+      "digest": "830830f42c6697450fedb68983eef327d6a8b831431c73d2c5d5b3ce9b750a64"
     },
     {
       "object": "function auth.docs_accessors(text)",
@@ -271,15 +271,15 @@ exit: 0
     },
     {
       "object": "function auth.docs_accessors_shown(text)",
-      "digest": "c1c4a6314ef88b0e528e927565e1f6a0c95343534be2ccdb2434902186b45add"
+      "digest": "b20b514570fc2dec4f326040a196416f573e7ba2ba5672098abccf60440e9f2b"
     },
     {
       "object": "function auth.docs_admits(text, jsonb)",
-      "digest": "8e037482dd4a5fde7ec14f3cafdff3a905282c5e5d6d843716d3e223378aac5c"
+      "digest": "377a95259a75f277c781f74a53d5a95f31b314aa69ee7be193e3c4aa20de2572"
     },
     {
       "object": "function auth.note_can_edit(text)",
-      "digest": "ae68ef4ab35b10d52498661a409bb5365429c1387560d3bca327df12a8ff8222"
+      "digest": "231bff22e0b35a7462d1521cfe14df331cbb000d39246301fb04aad97b7456e3"
     },
     {
       "object": "function auth.notes_accessors(text)",
@@ -287,11 +287,11 @@ exit: 0
     },
     {
       "object": "function auth.notes_accessors_shown(text)",
-      "digest": "14366e763c57f540c95f4e87d85756e0e887ecbf742add3755d555c3255d05a2"
+      "digest": "21aa11ad2a04eedd61a2b7686df36da11e628406a7b3aa366cb58f5a9d3cb57f"
     },
     {
       "object": "function auth.notes_admits(text, jsonb)",
-      "digest": "b5c0b0cd34adbac192074d25b79863a050348ef0892c80360b3aaf39c7db72f3"
+      "digest": "d106f4065144064b762d44744c2a619e3624d595be7c0365421a9b39708fe536"
     },
     {
       "object": "function auth.support_grants_reach_set(text)",
@@ -299,35 +299,35 @@ exit: 0
     },
     {
       "object": "policy acl_delete on public.acl",
-      "digest": "f37e372e51ff811287a967ad05b9fdde4420fca2c35be2816dfebdc30e172d95"
+      "digest": "8a67e27a09f601cba44d94a93bc23a225a5c013e0c3c14631fa17792b2df493f"
     },
     {
       "object": "policy acl_insert on public.acl",
-      "digest": "3fbcf912df8eb6ecd0b92b588d84d8eeb131381c73148b1a1aedc13df6b5e887"
+      "digest": "02d4494003f0eb1381ec3ae7e936ab99285d4812d41cf5d2b489f1a7b6df6ed4"
     },
     {
       "object": "policy acl_select on public.acl",
-      "digest": "70e62475624efe40f0a315c8f5dd74525efac2e9b6017cb7eaa63fade6b2859e"
+      "digest": "a1add364971029ad2552afd2ec84f3e2eb75165eded891e287fb9c1e7137154c"
     },
     {
       "object": "policy acl_update on public.acl",
-      "digest": "620a88392407156f27a3ab348014071b733b786caaede93da5c3484ca848e198"
+      "digest": "154ab0865c168d09d6ec575204677c0e7eb659cfc0cc76e85339049568cd5149"
     },
     {
       "object": "policy docs_select on public.docs",
-      "digest": "419a3bee7649eb75f011090e08f5a27ce9a175ec6ae7cb2160784d55aaea013e"
+      "digest": "bf163e7bd2bf0fdd8d99f13a0898fb2f8b0a4e35bdf0be45bb4e2c35d6adba17"
     },
     {
       "object": "policy docs_update on public.docs",
-      "digest": "f247b87c8d00eaf94f20406e27d64dfb789749de9f67578af5b45b016fe221d1"
+      "digest": "b97123a7a7ce5977a9403e35977c765ec1d46ecd6b944f12532eb5875788bcb0"
     },
     {
       "object": "policy notes_select on public.notes",
-      "digest": "2935a0e660ea9c73208912fa317a8afe82585f8900c05dfe51164ef5a9ac848e"
+      "digest": "d1352bf3520d8bccddbf05d5e02ab76e692fa48645c5ead584eee24753c21d9b"
     },
     {
       "object": "policy notes_update on public.notes",
-      "digest": "6a17f2802716551c2b28bb403be6dabdd6e6ebfdb913fead6682e9683b17bf26"
+      "digest": "97083d3b98ab4312d2d4db4ab072bf1a0928669b5653dcaf195169d7886f1e74"
     },
     {
       "object": "rls public.acl",

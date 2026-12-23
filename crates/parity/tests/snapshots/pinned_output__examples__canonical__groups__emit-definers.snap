@@ -6,12 +6,16 @@ exit: 0
 --- stdout ---
 CREATE OR REPLACE FUNCTION auth.group_closure_member(p_group text, p_member text)
 RETURNS boolean
-LANGUAGE sql
+LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
 SET search_path = public, pg_temp
+SET plan_cache_mode = force_generic_plan
 AS $$
-  SELECT p_member = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'member_id') AND (EXISTS (SELECT 1 FROM group_closure WHERE grp = p_group AND mem = p_member));
+#variable_conflict use_column
+BEGIN
+  RETURN p_member = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'member_id') AND (EXISTS (SELECT 1 FROM group_closure WHERE grp = p_group AND mem = p_member));
+END
 $$;
 GRANT EXECUTE ON FUNCTION auth.group_closure_member(text, text) TO PUBLIC;
 

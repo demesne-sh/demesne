@@ -94,7 +94,7 @@ exit: 0
   "digests": [
     {
       "object": "function auth.operator_has_perm(text, text, text, text)",
-      "digest": "1e92b3664c4174ef4edf9f590d98b7c85300e38bf2d51223f47b3e57f8b86da7"
+      "digest": "77d405a684f7b2f5f233fed2690648554e1aa13d402affd97299f493ec68e351"
     },
     {
       "object": "function auth.operator_perm_implied_by(text)",
@@ -102,15 +102,15 @@ exit: 0
     },
     {
       "object": "function auth.platform_has_perm(text, text)",
-      "digest": "08c7cb2d7875638b5a1b9ce5d5c97418ae4157abd48cc26d4585292931010255"
+      "digest": "fd725449382bdd83b52d86f18dc12ed362eb9e41668e4835f0f693bc9a577954"
     },
     {
       "object": "policy documents_select on public.documents",
-      "digest": "e8ed4535562f09e7e90158ecaf43c280c80e7930b0be7bcee276cf27c4f7d938"
+      "digest": "cd5d53891005ca4e8b8a9099407624f183a69e00fa48ea5deef826058d6458f5"
     },
     {
       "object": "policy documents_update on public.documents",
-      "digest": "4de49366a23f05a2c3b7fffaa62dda6f77aaa5e2ff002df8bf51303e98e48523"
+      "digest": "e3352b588f2f6943c53f87a6b10abaa4ae18b2832e5f9224e2aca70a82b59a4f"
     },
     {
       "object": "policy tenants_delete on public.tenants",
