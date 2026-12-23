@@ -193,6 +193,9 @@ pub(crate) fn check_object_refs(s: &Spec, b: &mut Binder, o: &Object) {
             if !t.row_col().is_empty() {
                 b.req_col(&o.table, t.row_col(), &format!("{oc} @row term"));
             }
+            if let Some((_, col)) = t.listed() {
+                b.req_col(&o.table, col, &format!("{oc} @listed term"));
+            }
             for col in t.kept_cols() {
                 b.req_col(&o.table, col, &format!("{oc} @kept term"));
             }

@@ -18,7 +18,7 @@ use demesne_syntax::{
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const KNOWN_LAYERS: [&str; 4] = ["rls", "pdp", "kernel", "check"];
-const KNOWN_BUILTINS: [&str; 26] = [
+const KNOWN_BUILTINS: [&str; 27] = [
     "row_holds",
     "unexcluded",
     "excluded",
@@ -38,6 +38,7 @@ const KNOWN_BUILTINS: [&str; 26] = [
     "claim",
     "row",
     "kept",
+    "listed",
     "some",
     "element",
     "element_held",
@@ -92,6 +93,7 @@ pub fn validate_structure(s: &Spec) -> Structure {
     errs.extend(validate_probes(s));
     errs.extend(validate_nearests(s));
     errs.extend(validate_projections(s));
+    errs.extend(crate::listed::validate_listed(s));
     errs.extend(validate_point_checks(s));
     errs.extend(validate_markers(s));
     errs.extend(validate_marker_lends(s));
@@ -2107,12 +2109,21 @@ fn borrowed_nameless(s: &Spec, vo: &ViaObject, depth: usize, bound: Option<&Boun
     asked.into_iter().find_map(|tree| unbound_branch_held(tree, &[], &|t: &Term, held: &[&str]| names_the_caller(s, &theirs, t, held, depth, bound)))
 }
 
+fn listed_nameless(s: &Spec, name: &str, depth: usize) -> Option<String> {
+    let Some((obj, p)) = crate::listed::projection(s, name) else { return Some(name.to_owned()) };
+    let rels = crate::analysis::rels_of(obj);
+    unbound_branch_held(&p.tree, &[], &|t: &Term, held: &[&str]| names_the_caller(s, &rels, t, held, depth, None))
+}
+
 fn names_the_caller(s: &Spec, rels: &Rels, t: &Term, held: &[&str], depth: usize, bound: Option<&BoundLevel>) -> bool {
     if matches!(t.builtin(), "self" | "holds" | "holds_every") || !t.grant_ref().is_empty() || grant_selector(t.ident(), rels).is_some() {
         return true;
     }
     if !t.walk_verb().is_empty() {
         return false;
+    }
+    if let Some((name, _)) = t.listed() {
+        return depth < MAX_BORROW_DEPTH && listed_nameless(s, name, depth + 1).is_none();
     }
     rels.get(t.ident()).is_some_and(|r| match &r.repr {
         Repr::Closure(c) => (c.claim.is_none() && c.from_column.is_none()) || bound.is_some_and(|b| b.bound_by(s, c, held)),

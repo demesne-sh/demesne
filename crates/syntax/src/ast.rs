@@ -1397,6 +1397,11 @@ pub enum Builtin {
     RowNull(String),
     /// `@kept(<column>, …)`: true of a written row whose columns hold what the stored row holds.
     Kept(Vec<String>),
+    /// `@listed(<projection>, <column>)`: true of a row whose column holds the key of a row the projection answers.
+    Listed {
+        projection: String,
+        col: String,
+    },
     /// `@claim("<key>", null)`: true of a request that carries no value for the claim.
     ClaimAbsent(String),
     /// `@within(<level> exact)`: true when the row's column at the level is not distinct from the request's claim.
@@ -1483,6 +1488,7 @@ impl Builtin {
             Builtin::Row { col, val } => format!("@row({col}, {})", quote(val)),
             Builtin::RowNull(col) => format!("@row({col}, null)"),
             Builtin::Kept(cols) => format!("@kept({})", cols.join(", ")),
+            Builtin::Listed { projection, col } => format!("@listed({projection}, {col})"),
             Builtin::RowHolds { col, claim } => format!("@row({col} holds claim {claim})"),
             Builtin::ClaimAbsent(key) => format!("@claim({}, null)", quote(key)),
             Builtin::WithinExact(level) => format!("@within({level} exact)"),
@@ -1515,6 +1521,7 @@ impl Builtin {
             Builtin::HoldsEvery { .. } => "holds_every",
             Builtin::Row { .. } | Builtin::RowNull(_) => "row",
             Builtin::Kept(_) => "kept",
+            Builtin::Listed { .. } => "listed",
             Builtin::Nearest { .. } => "nearest",
             Builtin::Excluded { .. } => "excluded",
             Builtin::Unexcluded { .. } => "unexcluded",
@@ -1566,6 +1573,15 @@ impl Term {
         match self.builtin_ref() {
             Some(Builtin::Kept(cols)) => cols,
             _ => &[],
+        }
+    }
+
+    /// Returns the projection a `@listed` term asks and the column it looks for, `None` for any other term.
+    #[must_use]
+    pub fn listed(&self) -> Option<(&str, &str)> {
+        match self.builtin_ref() {
+            Some(Builtin::Listed { projection, col }) => Some((projection, col)),
+            _ => None,
         }
     }
 

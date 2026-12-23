@@ -96,6 +96,7 @@ const LONGEST_RULE_BESIDE_A_QUERY: usize = 6000;
 
 pub(crate) const CALL: &str = "demesne_call";
 pub(crate) const BORROWED: &str = "demesne_borrowed";
+pub(crate) const LISTED: &str = "demesne_listed";
 
 impl<'a> Sql<'a> {
     #[must_use]

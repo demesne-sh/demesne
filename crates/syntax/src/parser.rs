@@ -1691,6 +1691,14 @@ impl Parser {
                 self.expect(Tok::RParen)?;
                 Builtin::Kept(cols)
             }
+            "listed" => {
+                self.expect(Tok::LParen)?;
+                let projection = self.ident()?;
+                self.expect(Tok::Comma)?;
+                let col = self.ident()?;
+                self.expect(Tok::RParen)?;
+                Builtin::Listed { projection, col }
+            }
             "slot" => self.parse_term_slot()?,
             "holds_at" => self.parse_term_holds_at()?,
             "element" => {

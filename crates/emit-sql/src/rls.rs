@@ -2,7 +2,7 @@ use crate::chains::HOP;
 use crate::error::Error;
 use crate::genfn::{Arg, GenFn, definer_call};
 use crate::stops::Stops;
-use crate::{Asks, BORROWED, Binds, Borrow, CALL, Reads, Sql};
+use crate::{Asks, BORROWED, Binds, Borrow, CALL, LISTED, Reads, Sql};
 use demesne_gocompat::{fmt_slice, quote};
 use demesne_model::SpecExt;
 use demesne_model::analysis::{
@@ -1017,6 +1017,13 @@ impl Sql<'_> {
         Ok(definer_call(&format!("{}.is_{}_{}", schema, level, self.s.admin_name()), &args))
     }
 
+    fn listed_sql(&self, obj: &Object, t: &Term) -> R<String> {
+        let (name, col) = t.listed().expect("a listed term carries its projection and column");
+        let (other, p) = demesne_model::listed::projection(self.s, name).ok_or_else(|| format!("{} names no projection", t.display()))?;
+        let key = demesne_model::listed::key_returned(other, p).ok_or_else(|| format!("{} asks a projection that returns no key", t.display()))?;
+        Ok(format!("{}.{col} IN (SELECT {LISTED}.{key} FROM {}.{name}() AS {LISTED})", obj.table, self.s.definer_schema()))
+    }
+
     fn rls_emit_builtin(&self, obj: &Object, pm: &Perm, t: &Term, rels: &Rels, cust_claim: &str) -> Option<R<Vec<String>>> {
         let b = t.builtin();
         Some(match b {
@@ -1027,6 +1034,7 @@ impl Sql<'_> {
             "kind" => Ok(vec![format!("{} = {}", self.claim("kind"), quote_literal(t.kind_val()))]),
             "claim" if t.claim_absent() => Ok(vec![format!("{} IS NULL", self.claim(t.claim_key()))]),
             "claim" => Ok(vec![self.claim_is(t.claim_key(), t.claim_val())]),
+            "listed" => self.listed_sql(obj, t).map(|sql| vec![sql]),
             "excluded" => self.excluded_sql(obj, t).map(|sql| vec![sql]),
             "unexcluded" => Ok(Vec::new()),
             "row_holds" => {
