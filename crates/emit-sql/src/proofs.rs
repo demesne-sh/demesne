@@ -159,6 +159,14 @@ fn asks_a_condition(opened: &mut [Open], sql: &str, when: usize) {
     }
 }
 
+/// What starts and doesn't end before `close` tells no side for anything in it.
+fn never_closed(opened: &Open, close: usize) -> Option<Part> {
+    match *opened {
+        Open::Bracket(open) | Open::If(open) | Open::Case { at: open, .. } | Open::Except { at: open, .. } => Some(Part { open, close, turn: Turn::Untold }),
+        Open::Block => None,
+    }
+}
+
 /// The parts of a statement: its brackets, each `CASE` and each condition in one, the condition of an `IF`, and what an `EXCEPT` takes away.
 fn parts_of(sql: &str) -> Vec<Part> {
     let (mut opened, mut quoted, mut out) = (Vec::new(), false, Vec::new());
@@ -177,8 +185,9 @@ fn parts_of(sql: &str) -> Vec<Part> {
             b'(' => opened.push(Open::Bracket(i)),
             b')' => {
                 taken_away(&mut opened, &mut out, i);
-                if let Some(&Open::Bracket(open)) = opened.last() {
-                    opened.pop();
+                let inside = opened.iter().rposition(|o| matches!(o, Open::Bracket(_))).map_or(0, |bracket| bracket + 1);
+                out.extend(opened.drain(inside..).filter_map(|o| never_closed(&o, i)));
+                if let Some(Open::Bracket(open)) = opened.pop() {
                     out.push(Part { open, close: i, turn: turn_of(sql, (open, i), &out) });
                 }
             }
@@ -221,6 +230,7 @@ fn parts_of(sql: &str) -> Vec<Part> {
         }
     }
     taken_away(&mut opened, &mut out, sql.len());
+    out.extend(opened.iter().filter_map(|o| never_closed(o, sql.len())));
     out.sort_by_key(|p| p.open);
     out
 }
@@ -610,6 +620,9 @@ mod tests {
             ("x IN (SELECT a WHERE (@) EXCEPT (SELECT b WHERE (@))) AND (@)", vec![admits, keeps_out, admits]),
             ("x IN (SELECT a EXCEPT SELECT b WHERE (@) EXCEPT SELECT c WHERE (@))", vec![keeps_out, keeps_out]),
             ("x IN (SELECT a EXCEPT SELECT b UNION SELECT c WHERE (@))", vec![None]),
+            ("(CASE WHEN a THEN (@)) AND (@)", vec![None, admits]),
+            ("IF (@) AND b", vec![None]),
+            ("(a OR (@)", vec![None]),
             ("(@) IS NULL OR x <> (@)", vec![None, None]),
             ("NOT EXISTS (SELECT 1 FROM t WHERE (CASE WHEN s.r = 'must' THEN (@) ELSE (@) END) IS NOT DISTINCT FROM (s.r = 'must'))", vec![None, None]),
             ("NOT EXISTS (SELECT 1 FROM t WHERE (CASE WHEN s.r = 'must' THEN (@) ELSE (@) END) IS DISTINCT FROM (s.r <> 'must'))", vec![None, None]),
