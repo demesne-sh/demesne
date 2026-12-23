@@ -116,7 +116,7 @@ fn a_listing_names_through_a_rule_as_it_would_without_the_term() {
         defs.into_iter().filter(|d| d.name.contains("accessors")).map(|d| (d.name.clone(), d.body)).collect()
     };
     let one = |gone: &str| {
-        format!("some r in rules_live held rules_held (every s in rule_slots(rule) where role = \"require\" ((@slot(kind, \"edge\") and shared){gone}))")
+        format!("some r in rules_live held rules_held (every s in rule_slots(rule) where role = \"require\" ((@slot(kind, \"grant\") and grantee:read){gone}))")
     };
     let parts = |view: &str| -> (String, Vec<(String, String)>) {
         let mut gates = String::new();
@@ -132,11 +132,17 @@ fn a_listing_names_through_a_rule_as_it_would_without_the_term() {
             .collect();
         (gates, names)
     };
-    let (gate, names) = parts(&one(&format!(" + {GONE}")));
     let (gate_without, names_without) = parts(&one(""));
-    assert!(gate.contains("doc_gone_named(") && !gate_without.contains("doc_gone_named("), "{gate}");
-    assert!(names_without.iter().any(|(_, body)| body.contains("doc_shares")), "{names_without:?}");
-    assert_eq!(names, names_without);
+    assert!(!gate_without.contains("doc_gone_named("), "{gate_without}");
+    assert!(
+        names_without.iter().any(|(_, body)| body.contains("unnest(rules_live)") || body.contains("rule_slots_declared")),
+        "it names through the rule: {names_without:?}"
+    );
+    for term in [GONE.to_string(), GONE.replace("@gone(named))", "@gone(named) and grantee:read)")] {
+        let (gate, names) = parts(&one(&format!(" + {term}")));
+        assert!(gate.contains("doc_gone_named("), "{term}: {gate}");
+        assert_eq!(names, names_without, "{term}");
+    }
 }
 
 #[test]
