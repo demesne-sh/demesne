@@ -122,9 +122,38 @@ impl<'a> Stops<'a> {
     }
 
     pub(crate) fn before_calls(&self, sql: &Sql<'_>, rule: &str) -> String {
+        self.rewrite(sql).rule(rule, &Known::default())
+    }
+
+    fn rewrite<'r>(&'r self, sql: &'r Sql<'r>) -> Rewrite<'r> {
         let claims = ClaimText::of(sql);
         let once = claims.before.starts_with("(SELECT ");
-        Rewrite { stops: self, sql, claims, once, schema: format!("{}.", self.s.definer_schema()) }.rule(rule, &Known::default())
+        Rewrite { stops: self, sql, claims, once, schema: format!("{}.", self.s.definer_schema()) }
+    }
+
+    /// The columns the conditions hold equal to a claim, by name.
+    pub(crate) fn columns_of(&self, sql: &Sql<'_>, parts: &[&str], columns: &mut BTreeMap<String, String>) {
+        let rewrite = self.rewrite(sql);
+        parts.iter().for_each(|part| rewrite.columns_of_the_request(part, columns));
+    }
+
+    /// Takes a way in apart into the calls asked once a statement, each written so, and the conditions left.
+    pub(crate) fn settled<'t>(&self, sql: &Sql<'_>, way: &'t str, columns: &BTreeMap<String, String>) -> (BTreeSet<String>, Vec<&'t str>) {
+        let mut parts = Vec::new();
+        joined(way, &mut parts);
+        let rewrite = self.rewrite(sql);
+        let mut known = Known { columns: columns.clone(), ..Known::default() };
+        parts.iter().for_each(|part| rewrite.columns_of_the_request(part, &mut known.columns));
+        let (mut settled, mut rest) = (BTreeSet::new(), Vec::new());
+        for part in parts {
+            let asked = rewrite.asked_once(part, &known);
+            if rewrite.once && rewrite.asks_the_request_alone(&asked) {
+                settled.insert(asked);
+            } else {
+                rest.push(part);
+            }
+        }
+        (settled, rest)
     }
 
     pub(crate) fn needed_by(&self, claims: &ClaimText, rule: &str) -> Needs {
@@ -177,6 +206,14 @@ impl<'a> Stops<'a> {
                 None => self.function(atom).map_or_else(Needs::new, |name| self.needs_of_call(name, hops)),
             },
         }
+    }
+}
+
+fn joined<'t>(way: &'t str, parts: &mut Vec<&'t str>) {
+    match shape(way) {
+        Shape::All(all) => all.into_iter().for_each(|part| joined(part, parts)),
+        Shape::Within(inner) if !matches!(shape(inner), Shape::Any(_)) => joined(inner, parts),
+        Shape::Within(_) | Shape::Any(_) | Shape::Atom(_) => parts.push(way),
     }
 }
 

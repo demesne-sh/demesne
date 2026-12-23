@@ -18,7 +18,7 @@ use demesne_syntax::{
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const KNOWN_LAYERS: [&str; 4] = ["rls", "pdp", "kernel", "check"];
-const KNOWN_BUILTINS: [&str; 25] = [
+const KNOWN_BUILTINS: [&str; 26] = [
     "row_holds",
     "unexcluded",
     "excluded",

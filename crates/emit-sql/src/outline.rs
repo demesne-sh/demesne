@@ -5,7 +5,7 @@ use crate::stops::{ClaimText, Shape, Stops, shape};
 use crate::{CALL, Sql};
 use demesne_runtime::quote_literal;
 use demesne_syntax::{Finding, Outline};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const ROW: &str = "demesne_row";
 const CLAIMS: &str = "demesne_claims";
@@ -14,6 +14,14 @@ const NAME_BYTES: usize = 63;
 // Postgres sets up every claim's sub-select of a policy each time a statement starts, about four microseconds each,
 // and a call costs a few when it is reached.
 const WORTH_A_CALL: usize = 5;
+
+type Columns = BTreeMap<String, String>;
+
+struct Apart<'t> {
+    arm: &'t str,
+    rest: String,
+    values: BTreeSet<String>,
+}
 
 struct Outliner<'o> {
     sql: &'o Sql<'o>,
@@ -27,29 +35,48 @@ struct Outliner<'o> {
 impl Outliner<'_> {
     fn policy(&mut self, p: &mut Policy) {
         let same = p.using == p.check;
-        p.using = self.rule(&p.using, p);
-        p.check = if same { p.using.clone() } else { self.rule(&p.check, p) };
+        p.using = self.rule(&p.using, p, &Columns::new());
+        p.check = if same { p.using.clone() } else { self.rule(&p.check, p, &Columns::new()) };
     }
 
-    fn rule(&mut self, rule: &str, p: &Policy) -> String {
+    fn rule(&mut self, rule: &str, p: &Policy, columns: &Columns) -> String {
         match shape(rule) {
             Shape::Atom(atom) => atom.to_owned(),
-            Shape::Within(inner) => format!("({})", self.rule(inner, p)),
-            Shape::All(parts) => parts.into_iter().map(|part| self.rule(part, p)).collect::<Vec<_>>().join(" AND "),
-            Shape::Any(arms) => self.arms(arms, p).join(" OR "),
+            Shape::Within(inner) => format!("({})", self.rule(inner, p, columns)),
+            Shape::All(parts) => {
+                let mut columns = columns.clone();
+                self.stops.columns_of(self.sql, &parts, &mut columns);
+                parts.into_iter().map(|part| self.rule(part, p, &columns)).collect::<Vec<_>>().join(" AND ")
+            }
+            Shape::Any(arms) => self.arms(arms, p, columns).join(" OR "),
         }
     }
 
-    fn arms(&mut self, arms: Vec<&str>, p: &Policy) -> Vec<String> {
-        let (apart, kept): (Vec<&str>, Vec<&str>) = arms.iter().copied().partition(|arm| self.opened_by(arm).is_some());
-        let call = Some(&apart).filter(|apart| apart.iter().map(|arm| self.claims.reads(arm)).sum::<usize>() >= WORTH_A_CALL).and_then(|apart| {
-            let values: BTreeSet<String> = apart.iter().filter_map(|arm| self.opened_by(arm)).flatten().collect();
-            self.call(&apart.join(" OR "), &values, p)
-        });
-        match call {
-            Some(call) => std::iter::once(call).chain(kept.into_iter().map(|arm| self.rule(arm, p))).collect(),
-            None => arms.into_iter().map(|arm| self.rule(arm, p)).collect(),
+    /// The ways in, those only the outlined values open first and through a call. What such a way asks of the claims
+    /// alone stays in the policy, where Postgres asks it once a statement; the function would ask it of every row.
+    fn arms(&mut self, arms: Vec<&str>, p: &Policy, columns: &Columns) -> Vec<String> {
+        let mut apart: BTreeMap<BTreeSet<String>, Vec<Apart<'_>>> = BTreeMap::new();
+        for arm in &arms {
+            if let Some(values) = self.opened_by(arm) {
+                let (settled, rest) = self.stops.settled(self.sql, arm, columns);
+                let rest = if settled.is_empty() { (*arm).to_owned() } else { rest.join(" AND ") };
+                apart.entry(settled).or_default().push(Apart { arm, rest, values });
+            }
         }
+        let (mut calls, mut moved) = (Vec::new(), BTreeSet::new());
+        for (settled, ways) in apart {
+            if ways.iter().map(|way| self.claims.reads(&way.rest)).sum::<usize>() < WORTH_A_CALL {
+                continue;
+            }
+            let values: BTreeSet<String> = ways.iter().flat_map(|way| way.values.iter().cloned()).collect();
+            let rest: Vec<String> = ways.iter().map(|way| if ways.len() > 1 { format!("({})", way.rest) } else { way.rest.clone() }).collect();
+            if let Some(call) = self.call(&rest.join(" OR "), &values, &settled, p) {
+                calls.push(call);
+                moved.extend(ways.iter().map(|way| way.arm));
+            }
+        }
+        calls.extend(arms.into_iter().filter(|arm| !moved.contains(arm)).map(|arm| self.rule(arm, p, columns)));
+        calls
     }
 
     fn opened_by(&self, arm: &str) -> Option<BTreeSet<String>> {
@@ -69,7 +96,7 @@ impl Outliner<'_> {
             || self.sql.s.externals.iter().any(|e| external(&e.name))
     }
 
-    fn call(&mut self, ways: &str, values: &BTreeSet<String>, p: &Policy) -> Option<String> {
+    fn call(&mut self, ways: &str, values: &BTreeSet<String>, settled: &BTreeSet<String>, p: &Policy) -> Option<String> {
         let ways = self.claims.read_as(&ClaimText::in_a_column(CALL, CLAIMS), &self.stops.before_calls(self.sql, ways));
         let setting = quote_literal(self.sql.claims_setting().0);
         let body = format!(
@@ -100,7 +127,8 @@ impl Outliner<'_> {
         };
         let listed: Vec<String> = values.iter().map(|v| quote_literal(v)).collect();
         let claim = self.sql.claim(&self.line.claim);
-        Some(format!("(({claim} = ANY (ARRAY[{}])) IS TRUE AND {}.{name}({}.*))", listed.join(", "), self.sql.s.definer_schema(), p.table))
+        let settled: String = settled.iter().map(|asked| format!("{asked} AND ")).collect();
+        Some(format!("(({claim} = ANY (ARRAY[{}])) IS TRUE AND {settled}{}.{name}({}.*))", listed.join(", "), self.sql.s.definer_schema(), p.table))
     }
 }
 
