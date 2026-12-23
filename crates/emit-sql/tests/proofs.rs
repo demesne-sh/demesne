@@ -117,6 +117,17 @@ fn a_borrow_has_a_twin_only_where_a_not_asks_it() {
 }
 
 #[test]
+fn a_borrow_asked_once_and_only_under_a_not_asks_its_twin_once() {
+    let once = "relation once: shelf via object shelf->across on spare_id asked once at claim shown_shelf\n  permission view = @scoped and";
+    let s = spec(PROVE, &format!("{once} shelf and not once @rls maps select"));
+    assert_eq!(refusals(&s), "");
+    assert!(whole(&s).contains("THEN (SELECT auth.shelf_can_across_upper("), "{}", whole(&s));
+    let warned = |s: &Spec| demesne_emit_sql::validate_warnings(s).iter().any(|w| w.to_string().contains("so the words change nothing"));
+    assert!(!warned(&s), "the twin is asked by the column");
+    assert!(warned(&spec(PROVE, &format!("{once} shelf @rls maps select"))), "nothing asks it");
+}
+
+#[test]
 fn a_proof_that_reads_its_own_claim_is_refused_with_the_way_there() {
     for (what, spans, extra) in [
         ("itself", "@claim(\"span\", \"estate\") and @row(state, \"open\")", ""),

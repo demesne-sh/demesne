@@ -444,7 +444,7 @@ impl Sql<'_> {
             })
             .filter(|(o, _, vo, _)| {
                 let asks = |function: &str| called(o, &format!("{}.{function}({})", self.s.definer_schema(), vo.col));
-                !asks(&vo.function_name()) && !(vo.asked_at.is_some() && asks(&crate::proofs::twin_of(&vo.function_name())))
+                !(asks(&vo.function_name()) || vo.asked_at.is_some() && asks(&crate::proofs::twin_of(&vo.function_name())))
             })
             .map(|(o, r, _, asked)| {
                 demesne_syntax::Finding::at(
