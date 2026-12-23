@@ -101,7 +101,8 @@ fn a_kept_column_stays_as_the_stored_row_has_it_also_where_the_write_waited_for_
     for (ours, want, grade) in
         [("UPDATE badges SET note = 'ours' WHERE id = 'b5'", Some(1), "gold"), ("UPDATE badges SET note = 'ours', grade = 'tin' WHERE id = 'b5'", None, "gold")]
     {
-        owner.batch_execute("UPDATE badges SET grade = 'tin' WHERE id = 'b5'; BEGIN; UPDATE badges SET grade = 'gold' WHERE id = 'b5'").expect("theirs");
+        owner.batch_execute("UPDATE badges SET grade = 'tin' WHERE id = 'b5'").expect("the row as it was");
+        owner.batch_execute("BEGIN; UPDATE badges SET grade = 'gold' WHERE id = 'b5'").expect("theirs");
         let waiting = std::thread::spawn(move || {
             let mut other = connect();
             as_caller(&mut other, "edit");
