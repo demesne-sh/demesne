@@ -1678,27 +1678,9 @@ impl Parser {
                 self.expect(Tok::RParen)?;
                 Builtin::Claim { key, val }
             }
-            "clock" => {
-                self.expect(Tok::LParen)?;
-                let col = self.ident()?;
-                self.expect_kw("reached")?;
-                self.expect(Tok::RParen)?;
-                Builtin::Clock(col)
-            }
-            "kept" => {
-                self.expect(Tok::LParen)?;
-                let cols = self.ident_list()?;
-                self.expect(Tok::RParen)?;
-                Builtin::Kept(cols)
-            }
-            "listed" => {
-                self.expect(Tok::LParen)?;
-                let projection = self.ident()?;
-                self.expect(Tok::Comma)?;
-                let col = self.ident()?;
-                self.expect(Tok::RParen)?;
-                Builtin::Listed { projection, col }
-            }
+            "clock" => self.parse_term_clock()?,
+            "kept" => self.parse_term_kept()?,
+            "listed" => self.parse_term_listed()?,
             "slot" => self.parse_term_slot()?,
             "holds_at" => self.parse_term_holds_at()?,
             "element" => {
@@ -1818,6 +1800,30 @@ impl Parser {
         }
         self.expect(Tok::RParen)?;
         Ok(Builtin::Holds(perm))
+    }
+
+    fn parse_term_clock(&mut self) -> PResult<Builtin> {
+        self.expect(Tok::LParen)?;
+        let col = self.ident()?;
+        self.expect_kw("reached")?;
+        self.expect(Tok::RParen)?;
+        Ok(Builtin::Clock(col))
+    }
+
+    fn parse_term_kept(&mut self) -> PResult<Builtin> {
+        self.expect(Tok::LParen)?;
+        let cols = self.ident_list()?;
+        self.expect(Tok::RParen)?;
+        Ok(Builtin::Kept(cols))
+    }
+
+    fn parse_term_listed(&mut self) -> PResult<Builtin> {
+        self.expect(Tok::LParen)?;
+        let projection = self.ident()?;
+        self.expect(Tok::Comma)?;
+        let col = self.ident()?;
+        self.expect(Tok::RParen)?;
+        Ok(Builtin::Listed { projection, col })
     }
 
     fn parse_term_row(&mut self) -> PResult<Builtin> {
