@@ -2,12 +2,13 @@ use crate::chains::STATEMENT;
 use crate::genfn::{GenFn, Language, Param, Security};
 use crate::rls::{Policy, RlsResult};
 use crate::stops::{ClaimText, Shape, Stops, shape};
-use crate::{Reads, Sql};
+use crate::{CALL, Sql};
 use demesne_runtime::quote_literal;
 use demesne_syntax::{Finding, Outline};
 use std::collections::BTreeSet;
 
 const ROW: &str = "demesne_row";
+const CLAIMS: &str = "demesne_claims";
 const SYSTEM_COLUMNS: [&str; 6] = ["ctid", "tableoid", "xmin", "xmax", "cmin", "cmax"];
 const NAME_BYTES: usize = 63;
 // Postgres sets up every claim's sub-select of a policy each time a statement starts, about four microseconds each,
@@ -64,10 +65,12 @@ impl Outliner<'_> {
     }
 
     fn call(&mut self, ways: &str, values: &BTreeSet<String>, p: &Policy) -> Option<String> {
-        let of_the_call = Sql { reads: Reads::PerCall, definer_body: true, ..*self.sql };
-        let ways = self.claims.read_as(&ClaimText::of(&of_the_call), &self.stops.before_calls(self.sql, ways));
-        let from = format!("(SELECT ({ROW}).*) AS {}", p.table);
-        let body = format!("#variable_conflict use_column\nBEGIN\n  RETURN ({});\nEND", of_the_call.call_body(&format!("SELECT ({ways})"), Some(&from)));
+        let ways = self.claims.read_as(&ClaimText::in_a_column(CALL, CLAIMS), &self.stops.before_calls(self.sql, ways));
+        let setting = quote_literal(self.sql.claims_setting().0);
+        let body = format!(
+            "#variable_conflict use_column\nBEGIN\n  RETURN (SELECT ({ways}) FROM (SELECT ({ROW}).*) AS {}, (SELECT NULLIF(current_setting({setting}, true), '')::jsonb AS {CLAIMS} OFFSET 0) AS {CALL});\nEND",
+            p.table
+        );
         let name = match self.fns.iter().find(|f| f.body == body && f.name.starts_with(&format!("{}_apart_", p.name))) {
             Some(made) => made.name.clone(),
             None => {

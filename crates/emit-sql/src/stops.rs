@@ -58,6 +58,10 @@ impl ClaimText {
 }
 
 impl ClaimText {
+    pub(crate) fn in_a_column(table: &str, column: &str) -> Self {
+        ClaimText { before: format!("({table}.{column} ->> "), after: ")".to_owned() }
+    }
+
     pub(crate) fn reads(&self, text: &str) -> usize {
         text.matches(self.before.as_str()).count()
     }

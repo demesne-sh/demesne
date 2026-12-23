@@ -109,7 +109,8 @@ of a job that reads many large rows after `except` too, and its ways in stay in
 the policy.
 
 The function takes the table's row type, so Postgres refuses to drop the table
-while the function stands.
+while the function stands. It does not refuse to drop or retype a column that only
+such a function names, as it does for one a policy names: the next call fails.
 
 Refused: a claim that names a level, a subject or the caller's kind; an empty
 value or one named twice; and a line that takes nothing out.

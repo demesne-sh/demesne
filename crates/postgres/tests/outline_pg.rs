@@ -32,7 +32,14 @@ fn schemas(side: &str) -> (String, String) {
     (format!("demesne_outline_{side}_rows"), format!("demesne_outline_{side}_auth"))
 }
 
-fn install(db: &mut Client, side: &str, line: &str) -> String {
+const SHELVES: &str = "CREATE TABLE shelves (id text PRIMARY KEY, estate_id text, keeper_id text, room_id text, state text, claims text);";
+const SHELVES_IN_PARTS: &str =
+    "CREATE TABLE shelves (id text, estate_id text, keeper_id text, room_id text, state text, claims text) PARTITION BY LIST (estate_id);
+     CREATE TABLE shelves_e1 (state text, gone int, claims text, id text, room_id text, estate_id text, keeper_id text);
+     ALTER TABLE shelves_e1 DROP COLUMN gone; ALTER TABLE shelves ATTACH PARTITION shelves_e1 FOR VALUES IN ('e1');
+     CREATE TABLE shelves_rest PARTITION OF shelves DEFAULT;";
+
+fn install(db: &mut Client, side: &str, line: &str, shelves: &str) -> String {
     let (rows, auth) = schemas(side);
     let s = demesne_syntax::parse(&format!("definers schema \"{auth}\"\ntables schema \"{rows}\"\n{line}{RULES}")).expect("the spec parses");
     demesne_emit_sql::validate(&s).expect("the spec validates");
@@ -43,7 +50,7 @@ fn install(db: &mut Client, side: &str, line: &str) -> String {
          DO $$ BEGIN CREATE ROLE {CALLER} NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$;
          SET search_path = {rows};
          CREATE TABLE rooms (id text PRIMARY KEY, estate_id text, state text);
-         CREATE TABLE shelves (id text PRIMARY KEY, estate_id text, keeper_id text, room_id text, state text, claims text);
+         {shelves}
          INSERT INTO rooms VALUES ('r1', 'e1', 'open'), ('r2', 'e1', 'shut'), ('r3', 'e2', 'open');
          INSERT INTO shelves SELECT concat_ws('/', e, k, r, s, c), e, k, r, s, c
            FROM unnest(ARRAY['e1', 'e2', NULL]) e, unnest(ARRAY['ann', NULL]) k, unnest(ARRAY['r1', 'r2', 'r3', NULL]) r,
@@ -91,12 +98,11 @@ fn asked(db: &mut Client, side: &str, claims: &str) -> String {
     out
 }
 
-#[test]
-#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
-fn every_caller_reads_and_writes_the_same_rows_with_the_ways_in_kept_apart() {
+fn the_same_rows(kind: &str, shelves: &str) {
     let mut db = connect();
-    let whole = install(&mut db, "whole", "");
-    let apart = install(&mut db, "apart", "outline claim act except \"plain\"\n");
+    let (whole_side, apart_side) = (format!("{kind}_whole"), format!("{kind}_apart"));
+    let whole = install(&mut db, &whole_side, "", shelves);
+    let apart = install(&mut db, &apart_side, "outline claim act except \"plain\"\n", shelves);
     assert!(!whole.contains("_apart_1(") && apart.matches("_apart_1(").count() >= 4, "{apart}");
     let (mut callers, mut admitted) = (0, 0);
     for act in [
@@ -113,7 +119,7 @@ fn every_caller_reads_and_writes_the_same_rows_with_the_ways_in_kept_apart() {
         for desk in ["", r#","desk":"front""#, r#","desk":"back""#, r#","desk":null"#] {
             for who in [r#""sub":"ann","estate_id":"e1""#, r#""sub":"bob","estate_id":"e1""#, r#""sub":"ann""#, r#""estate_id":"e2""#] {
                 let claims = format!("{{{who}{act}{desk}}}");
-                let (before, after) = (asked(&mut db, "whole", &claims), asked(&mut db, "apart", &claims));
+                let (before, after) = (asked(&mut db, &whole_side, &claims), asked(&mut db, &apart_side, &claims));
                 assert_eq!(before, after, "{claims}");
                 callers += 1;
                 admitted += i32::from(before.contains("Ok(1)"));
@@ -125,9 +131,21 @@ fn every_caller_reads_and_writes_the_same_rows_with_the_ways_in_kept_apart() {
 
 #[test]
 #[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn every_caller_reads_and_writes_the_same_rows_with_the_ways_in_kept_apart() {
+    the_same_rows("table", SHELVES);
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_table_in_parts_answers_the_same_where_a_part_orders_its_columns_otherwise() {
+    the_same_rows("parts", SHELVES_IN_PARTS);
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
 fn a_function_called_by_hand_says_no_to_a_caller_without_one_of_its_values() {
     let mut db = connect();
-    install(&mut db, "hand", "outline claim act except \"plain\"\n");
+    install(&mut db, "hand", "outline claim act except \"plain\"\n", SHELVES);
     let (rows, auth) = schemas("hand");
     let mut say = |claims: &str| -> Option<bool> {
         let mut tx = db.transaction().expect("a transaction");
