@@ -143,7 +143,7 @@ impl<'a> Stops<'a> {
     }
 
     fn names_a_purpose(&self, key: &str) -> bool {
-        key != "kind" && !self.s.levels.iter().any(|l| l.claim_key() == key) && !self.s.subjects.iter().any(|sub| sub.identifies() == key)
+        key != "kind" && !self.s.levels().iter().any(|l| l.claim_key() == key) && !self.s.subjects.iter().any(|sub| sub.identifies() == key)
     }
 
     fn needs_of_call(&self, name: &str, hops: usize) -> Needs {
