@@ -17,13 +17,17 @@ object address {
   scoped estate
   permission view = @scoped @rls maps select
   require select = @listed(people_here, person_id)
+  projection addresses_noting(id text) = @within(estate) and @row(note contains claim thing)
   projection addresses_here(id text) = @within(estate) and @listed(people_here, person_id)
 }
 "#;
 
+/// Both tests make the same schemas, so each holds the lock until its connection ends.
 fn connect() -> Client {
     let url = std::env::var("DEMESNE_PG_URL").expect("DEMESNE_PG_URL names a scratch database");
-    Client::connect(&url, NoTls).expect("connect")
+    let mut db = Client::connect(&url, NoTls).expect("connect");
+    db.batch_execute("SELECT pg_advisory_lock(55941)").expect("one test at a time");
+    db
 }
 
 fn install(db: &mut Client) {
@@ -38,9 +42,9 @@ fn install(db: &mut Client) {
          DO $$ BEGIN CREATE ROLE authenticated NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$;
          SET search_path = demesne_listed_rows;
          CREATE TABLE people (id text PRIMARY KEY, estate_id text, hidden text);
-         CREATE TABLE addresses (id text PRIMARY KEY, estate_id text, person_id text);
+         CREATE TABLE addresses (id text PRIMARY KEY, estate_id text, person_id text, note jsonb);
          INSERT INTO people VALUES ('ann', 'e1', 'no'), ('bob', 'e1', 'yes'), ('cid', 'e2', 'no');
-         INSERT INTO addresses VALUES ('a1', 'e1', 'ann'), ('a2', 'e1', 'bob'), ('a3', 'e1', 'cid'), ('a4', 'e1', NULL), ('a5', 'e2', 'cid');"
+         INSERT INTO addresses VALUES ('a1', 'e1', 'ann', '{{"in": [{{"of": "thing_1"}}]}}'), ('a2', 'e1', 'bob', '"%"'), ('a3', 'e1', 'cid', NULL), ('a4', 'e1', NULL, '"see thing_1 here"'), ('a5', 'e2', 'cid', '"thing_1"');"
     ))
     .expect("fresh schemas and tables");
     for stmt in [demesne_emit_sql::definers_sql(&defs), rls.enablement_sql(), rls.policy_sql(CALLER)] {
@@ -67,5 +71,23 @@ fn a_row_is_shown_only_where_the_other_projection_lists_what_it_belongs_to() {
             let got: Vec<String> = db.query(sql, &[]).expect("the rows read").iter().map(|r| r.get(0)).collect();
             assert_eq!(got, want, "{claims}: {sql}");
         }
+    }
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_column_is_searched_for_the_claim_and_an_empty_claim_finds_nothing() {
+    let mut db = connect();
+    install(&mut db);
+    for (thing, want) in
+        [(r#","thing":"thing_1""#, vec!["a1", "a4"]), (r#","thing":"%""#, vec!["a2"]), (r#","thing":"thing_2""#, vec![]), (r#","thing":"""#, vec![]), ("", vec![])]
+    {
+        db.batch_execute(&format!(
+            "RESET ROLE; SELECT set_config('request.jwt.claims', '{{\"sub\":\"ann\",\"estate_id\":\"e1\"{thing}}}', false); SET ROLE {CALLER};"
+        ))
+        .expect("the caller stands");
+        let rows = db.query("SELECT id FROM demesne_listed_auth.addresses_noting() ORDER BY id", &[]).expect("the rows read");
+        let got: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
+        assert_eq!(got, want, "{thing}");
     }
 }

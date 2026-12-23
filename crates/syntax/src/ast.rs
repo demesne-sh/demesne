@@ -1417,6 +1417,11 @@ pub enum Builtin {
         col: String,
         claim: String,
     },
+    /// `@row(<column> contains claim <key>)`: the row's text or jsonb column has the claim's value somewhere in its text.
+    RowContains {
+        col: String,
+        claim: String,
+    },
     /// `@unexcluded(<exclusion>, "<why>")`: the alternative it stands in does not ask the exclusion, and why.
     Unexcluded {
         exclusion: String,
@@ -1490,6 +1495,7 @@ impl Builtin {
             Builtin::Kept(cols) => format!("@kept({})", cols.join(", ")),
             Builtin::Listed { projection, col } => format!("@listed({projection}, {col})"),
             Builtin::RowHolds { col, claim } => format!("@row({col} holds claim {claim})"),
+            Builtin::RowContains { col, claim } => format!("@row({col} contains claim {claim})"),
             Builtin::ClaimAbsent(key) => format!("@claim({}, null)", quote(key)),
             Builtin::WithinExact(level) => format!("@within({level} exact)"),
             Builtin::Nearest { lookup, col, claim } => format!("@nearest({lookup}, {col} from claim {claim})"),
@@ -1526,6 +1532,7 @@ impl Builtin {
             Builtin::Excluded { .. } => "excluded",
             Builtin::Unexcluded { .. } => "unexcluded",
             Builtin::RowHolds { .. } => "row_holds",
+            Builtin::RowContains { .. } => "row_contains",
             Builtin::Other(name) => name,
         }
     }
@@ -1831,6 +1838,15 @@ impl Term {
     pub fn row_holds(&self) -> Option<(&str, &str)> {
         match self.builtin_ref() {
             Some(Builtin::RowHolds { col, claim }) => Some((col, claim)),
+            _ => None,
+        }
+    }
+
+    /// Returns the column and the claim key of `@row(<column> contains claim <key>)`.
+    #[must_use]
+    pub fn row_contains(&self) -> Option<(&str, &str)> {
+        match self.builtin_ref() {
+            Some(Builtin::RowContains { col, claim }) => Some((col, claim)),
             _ => None,
         }
     }

@@ -181,7 +181,7 @@ pub(crate) fn check_object_refs(s: &Spec, b: &mut Binder, o: &Object) {
             b.req_col(&o.table, sc, &format!("{oc} selfcheck"));
         }
         for t in pm.tree.leaves().into_iter().chain(in_some_brackets(&pm.tree)) {
-            if let Some((col, _)) = t.row_holds() {
+            if let Some((col, _)) = t.row_holds().or_else(|| t.row_contains()) {
                 b.req_col(&o.table, col, &format!("{oc} @row term"));
             }
             if let Some(m) = t.mode_col() {
@@ -586,6 +586,9 @@ fn requirement_columns(s: &Spec, row: &Object, t: &Term) -> Vec<String> {
     if !t.within_level().is_empty() {
         cols.push(s.scope_col(row, t.within_level()));
     }
+    cols.extend(t.row_contains().map(|(col, _)| col.to_owned()));
+    cols.extend(t.listed().map(|(_, col)| col.to_owned()));
+    cols.extend(t.kept_cols().iter().cloned());
     cols.extend(t.external_args().iter().map(ExternalArg::col).filter(|c| !c.is_empty()).map(str::to_string));
     cols
 }

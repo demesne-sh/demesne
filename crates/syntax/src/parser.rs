@@ -1829,6 +1829,12 @@ impl Parser {
             self.expect(Tok::RParen)?;
             return Ok(Builtin::RowHolds { col, claim });
         }
+        if self.accept_kw("contains") {
+            self.expect_kw("claim")?;
+            let claim = self.ident()?;
+            self.expect(Tok::RParen)?;
+            return Ok(Builtin::RowContains { col, claim });
+        }
         self.expect(Tok::Comma)?;
         if self.accept_kw("null") {
             self.expect(Tok::RParen)?;

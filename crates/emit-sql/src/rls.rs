@@ -1041,6 +1041,10 @@ impl Sql<'_> {
                 let (col, claim) = t.row_holds().expect("a row_holds term carries its column and claim");
                 Ok(vec![format!("{col} @> ARRAY[{}]", self.id_claim(claim))])
             }
+            "row_contains" => {
+                let (col, claim) = t.row_contains().expect("a row_contains term carries its column and claim");
+                Ok(vec![format!("strpos({col}::text, NULLIF({}, '')) > 0", self.claim(claim))])
+            }
             "row" | "element" | "slot" | "clock" => Ok(vec![row_term_sql(t)]),
             "slot_held" => {
                 let (col, claim) = t.slot_held().expect("a slot_held term carries its column and claim");

@@ -33,6 +33,11 @@ before. See `docs/borrowing.md`. In the syntax crate `ViaObject` has the field
 the projection answers, and the list is worked out once a statement. See
 `docs/projections.md`. In the syntax crate `Builtin` has the variant `Listed`.
 
+### `@row(<column> contains claim <key>)`
+
+True of a row whose text or jsonb column has the claim's value somewhere in it. See
+`docs/projections.md`. In the syntax crate `Builtin` has the variant `RowContains`.
+
 ### `@kept`: a column an update leaves as it was
 
 `require written update = @kept(<column>, …)` holds the written row's columns to the

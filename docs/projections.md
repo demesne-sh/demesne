@@ -120,6 +120,14 @@ claim among its elements. It compiles to `column @> ARRAY[<claim>]`, and a
 request without the claim passes no row. Beside an `or` the index may not be
 used, so give such a rule a projection of its own where the table is large.
 
+## A text that contains the caller's claim
+
+`@row(<column> contains claim <key>)` is true of a row whose text or jsonb column has
+the claim's value anywhere in its text. It answers whether anything still names an id,
+without showing the row that does. It compiles to `strpos(column::text, <claim>) > 0`.
+A request without the claim, or with an empty one, passes no row. No index serves it,
+so every row that the rest of the rule admits is searched.
+
 ## Asking whether another projection lists a row
 
 `@listed(<projection>, <column>)` is true of a row whose column holds the key of a

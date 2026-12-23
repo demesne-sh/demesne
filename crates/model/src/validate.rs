@@ -18,8 +18,9 @@ use demesne_syntax::{
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const KNOWN_LAYERS: [&str; 4] = ["rls", "pdp", "kernel", "check"];
-const KNOWN_BUILTINS: [&str; 27] = [
+const KNOWN_BUILTINS: [&str; 28] = [
     "row_holds",
+    "row_contains",
     "unexcluded",
     "excluded",
     "nearest",
@@ -1589,9 +1590,9 @@ fn check_builtin_term(s: &Spec, o: &Object, pm: &Perm, t: &Term, rels: &Rels, ha
             }
         }
         "claim" => errs.extend(claim_term_faults(t, has_rls).iter().map(|e| at(e))),
-        "row_holds" => {
+        "row_holds" | "row_contains" | "listed" => {
             if !has_rls {
-                errs.push(at(&format!("uses {} but is not @rls — it reads an array column of the row", t.display())));
+                errs.push(at(&format!("uses {} but is not @rls — it reads a column of the row", t.display())));
             }
         }
         "self" => {
