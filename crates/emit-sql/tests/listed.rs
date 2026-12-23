@@ -1,7 +1,7 @@
 use demesne_emit_sql::Sql;
 use demesne_syntax::Spec;
 
-const PEOPLE: &str = "object person {\n  table people\n  scoped estate\n  permission view = @scoped @rls maps select\n  projection people_here(id text) = @within(estate) and @self(id)\n  projection people_named(id text) given (word text) where note = word = @within(estate) and @self(id)\n  projection notes_here(note text) = @within(estate) and @self(id)\n}\n";
+const PEOPLE: &str = "object person {\n  table people\n  scoped estate\n  permission view = @scoped @rls maps select\n  projection people_here(id text) = @within(estate) and @self(id)\n  projection people_named(id text) given (word text) where note = word = @within(estate) and @self(id)\n  projection people_known(id text as person, note text) = @within(estate) and @self(id)\n  projection notes_here(note text) = @within(estate) and @self(id)\n}\n";
 
 fn src(rule: &str) -> String {
     format!(
@@ -23,6 +23,14 @@ fn a_listing_is_asked_of_the_projection_as_a_set() {
     let made = Sql::new(&s).emit_definers().expect("the functions compile");
     let body = &made.iter().find(|f| f.name == "addresses_here").expect("the projection's function").body;
     assert!(body.contains(ASKED), "{body}");
+}
+
+#[test]
+fn a_key_returned_under_another_name_is_read_by_that_name() {
+    let s = compile("projection addresses_here(id text) = @within(estate) and @listed(people_known, person_id)").unwrap_or_else(|e| panic!("{e}"));
+    let made = Sql::new(&s).emit_definers().expect("the functions compile");
+    let body = &made.iter().find(|f| f.name == "addresses_here").expect("the projection's function").body;
+    assert!(body.contains("addresses.person_id IN (SELECT demesne_listed.person FROM auth.people_known() AS demesne_listed)"), "{body}");
 }
 
 #[test]
