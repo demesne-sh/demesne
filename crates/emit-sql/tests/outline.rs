@@ -154,6 +154,41 @@ fn a_question_left_in_the_policy_comes_after_the_tests_of_the_claims_it_makes_it
     assert_eq!(using.matches(&asked).count(), 1, "the call isn't made where its own test of the claims fails: {using}");
 }
 
+/// The text inside the brackets that `at` stands in.
+fn enclosed(text: &str, at: usize) -> &str {
+    let mut depth = 0;
+    let open = text[..at].char_indices().rev().find(|(_, c)| {
+        depth += i32::from(*c == ')') - i32::from(*c == '(');
+        depth < 0
+    });
+    &text[open.expect("an open bracket").0 + 1..at]
+}
+
+#[test]
+fn an_or_with_a_some_in_it_keeps_its_brackets_beside_a_question_left_in_the_policy() {
+    let src = shelf(LINE, "@scoped and (keeper + (@claim(\"act\", \"sort\") and estate and (@row(state, \"open\") + some r in tags (@row(kind, \"listed\"))) and @claim(\"desk\", \"front\") and @claim(\"door\", \"shut\") and @claim(\"bell\", \"rung\") and @claim(\"hall\", \"dark\") and @claim(\"lamp\", \"lit\")))")
+        .replace("object shelf {", "object estate_rules {\n  table estates\n  scoped estate\n  permission view = @scoped @rls maps select\n  permission open = @within(estate) and @row(state, \"open\") @rls predicate\n}\nobject shelf {")
+        .replace("  permission view = @scoped and (keeper", "  relation estate: estate_rules via object estate_rules->open on estate_id\n  permission view = @scoped and (keeper");
+    let s = checked(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    let made = Sql::new(&s).emit_definers().expect("the functions compile");
+    let body = &made.iter().find(|f| f.name.contains("_apart_")).expect("the way in has a function").body;
+    let at = body.find(" OR CASE WHEN ").unwrap_or_else(|| panic!("the `or` stands as written: {body}"));
+    assert_eq!(enclosed(body, at).trim_matches(['(', ')']), "state = 'open'", "nothing else is in the brackets of the `or`: {body}");
+}
+
+#[test]
+fn a_way_in_that_asks_the_claims_alone_shares_a_function_that_postgres_takes() {
+    let src = shelf(LINE, "@scoped and (keeper + (@claim(\"act\", \"sort\") and estate and @claim(\"desk\", \"front\") and @claim(\"door\", \"shut\") and @claim(\"bell\", \"rung\") and @claim(\"hall\", \"dark\") and @claim(\"lamp\", \"lit\") and @row(state, \"open\")) + (@claim(\"act\", \"move\") and estate))")
+        .replace("object shelf {", "object estate_rules {\n  table estates\n  scoped estate\n  permission view = @scoped @rls maps select\n  permission open = @within(estate) and @row(state, \"open\") @rls predicate\n}\nobject shelf {")
+        .replace("  permission view = @scoped and (keeper", "  relation estate: estate_rules via object estate_rules->open on estate_id\n  permission view = @scoped and (keeper");
+    let s = checked(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    let made = Sql::new(&s).emit_definers().expect("the functions compile");
+    assert!(
+        made.iter().filter(|f| f.name.contains("_apart_")).all(|f| !f.body.contains("()) OR") && !f.body.contains("(() OR") && !f.body.contains("OR ()")),
+        "{made:?}"
+    );
+}
+
 #[test]
 fn what_a_way_in_asks_of_the_claims_alone_stays_in_the_policy_and_the_rest_is_kept_apart() {
     let src = shelf(LINE, "@scoped and (keeper + (@claim(\"act\", \"sort\") and estate and @claim(\"desk\", \"front\") and @claim(\"door\", \"shut\") and @claim(\"bell\", \"rung\") and @claim(\"hall\", \"dark\") and @row(state, \"open\")) + (@claim(\"act\", \"move\") and estate and @claim(\"desk\", \"back\") and @claim(\"door\", \"shut\") and @claim(\"bell\", \"rung\") and @claim(\"hall\", \"dark\") and @row(state, \"open\")) + (@claim(\"act\", \"tidy\") and @claim(\"desk\", \"front\") and @claim(\"lamp\", \"lit\") and @claim(\"door\", \"shut\") and @claim(\"bell\", \"rung\") and @row(state, \"open\")))")

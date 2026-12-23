@@ -159,6 +159,9 @@ The projection must return its object's key and take no values, and its rule, or
 it borrows, may not ask a listing. `@listed` is refused under a `not`, since a row may be
 missing from a list for more than one reason.
 
+A generated function that asks a listing runs as its owner, so it answers also for a role
+that may not run the listed projection itself.
+
 ## A table with an exclusion
 
 A projection is compiled without its object's `require`. Over a table whose read

@@ -59,7 +59,11 @@ impl Outliner<'_> {
         for arm in &arms {
             if let Some(values) = self.opened_by(arm) {
                 let (settled, rest) = self.stops.settled(self.sql, arm, columns);
-                let rest = if settled.is_empty() { (*arm).to_owned() } else { rest.join(" AND ") };
+                let rest = match (settled.is_empty(), rest.is_empty()) {
+                    (true, _) => (*arm).to_owned(),
+                    (false, true) => "true".to_owned(),
+                    (false, false) => rest.join(" AND "),
+                };
                 apart.entry(settled).or_default().push(Apart { arm, rest, values });
             }
         }

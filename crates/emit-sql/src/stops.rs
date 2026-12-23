@@ -223,9 +223,15 @@ impl<'a> Stops<'a> {
 fn joined<'t>(way: &'t str, parts: &mut Vec<&'t str>) {
     match shape(way) {
         Shape::All(all) => all.into_iter().for_each(|part| joined(part, parts)),
-        Shape::Within(inner) if !matches!(shape(inner), Shape::Any(_)) => joined(inner, parts),
+        Shape::Within(inner) if stands_without_brackets(inner) => joined(inner, parts),
         Shape::Within(_) | Shape::Any(_) | Shape::Atom(_) => parts.push(way),
     }
+}
+
+/// Whether a text means the same beside an ` AND ` without its brackets: not an `or`, nor a text with a `CASE` outside any
+/// brackets, whose own words `shape` doesn't take apart.
+fn stands_without_brackets(inner: &str) -> bool {
+    !matches!(shape(inner), Shape::Any(_)) && split_top(inner, "CASE ").len() == 1
 }
 
 fn is_column(s: &str) -> bool {
@@ -426,6 +432,22 @@ mod tests {
             ("a = ' AND ' AND b", Shape::All(vec!["a = ' AND '", "b"])),
         ] {
             assert_eq!(shape(text), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_part_keeps_the_brackets_it_needs_beside_an_and() {
+        for (way, want) in [
+            ("(a AND (b)) AND ((c AND d))", vec!["a", "b", "c", "d"]),
+            ("(a OR b) AND c", vec!["(a OR b)", "c"]),
+            ("(a OR CASE WHEN x THEN y ELSE false END) AND c", vec!["(a OR CASE WHEN x THEN y ELSE false END)", "c"]),
+            ("((a OR CASE WHEN x THEN y ELSE false END)) AND c", vec!["(a OR CASE WHEN x THEN y ELSE false END)", "c"]),
+            ("(CASE WHEN x THEN y ELSE false END OR a) AND c", vec!["(CASE WHEN x THEN y ELSE false END OR a)", "c"]),
+            ("(a AND CASE WHEN x THEN y ELSE false END) AND c", vec!["(a AND CASE WHEN x THEN y ELSE false END)", "c"]),
+        ] {
+            let mut parts = Vec::new();
+            joined(way, &mut parts);
+            assert_eq!(parts, want, "{way}");
         }
     }
 
