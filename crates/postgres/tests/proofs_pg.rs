@@ -1,7 +1,5 @@
 use postgres::{Client, NoTls};
 
-const ROWS: &str = "demesne_proofs_rows";
-const AUTH: &str = "demesne_proofs_auth";
 const CALLER: &str = "demesne_proofs_caller";
 
 const RULES: &str = r#"topology { level estate level floor parent estate }
@@ -71,15 +69,21 @@ fn connect() -> Client {
     Client::connect(&url, NoTls).expect("connect")
 }
 
-fn install(db: &mut Client) {
-    let s = demesne_syntax::parse(&format!("definers schema \"{AUTH}\"\ntables schema \"{ROWS}\"\n{RULES}")).expect("the spec parses");
+struct Installed {
+    rows: String,
+    auth: String,
+}
+
+fn install(db: &mut Client, tag: &str) -> Installed {
+    let (rows, auth) = (format!("demesne_proofs_{tag}_rows"), format!("demesne_proofs_{tag}_auth"));
+    let s = demesne_syntax::parse(&format!("definers schema \"{auth}\"\ntables schema \"{rows}\"\n{RULES}")).expect("the spec parses");
     demesne_emit_sql::validate(&s).expect("the spec validates");
     let sql = demesne_emit_sql::Sql::new(&s);
     let (defs, rls) = (sql.emit_definers().expect("the definers compile"), sql.emit_rls().expect("the policies compile"));
     db.batch_execute(&format!(
-        "DROP SCHEMA IF EXISTS {ROWS} CASCADE; DROP SCHEMA IF EXISTS {AUTH} CASCADE; CREATE SCHEMA {ROWS}; CREATE SCHEMA {AUTH};
+        "DROP SCHEMA IF EXISTS {rows} CASCADE; DROP SCHEMA IF EXISTS {auth} CASCADE; CREATE SCHEMA {rows}; CREATE SCHEMA {auth};
          DO $$ BEGIN CREATE ROLE {CALLER} NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$;
-         SET search_path = {ROWS};
+         SET search_path = {rows};
          CREATE TABLE estates (id text PRIMARY KEY, estate_id text, keeper_id text, state text);
          CREATE TABLE shelves (id text PRIMARY KEY, estate_id text, state text);
          CREATE TABLE by_a_term (id text PRIMARY KEY, estate_id text, state text);
@@ -103,24 +107,25 @@ fn install(db: &mut Client) {
     for stmt in [demesne_emit_sql::definers_sql(&defs), rls.enablement_sql(), rls.policy_sql(CALLER)] {
         db.batch_execute(&stmt).unwrap_or_else(|e| panic!("apply: {e}\n{stmt}"));
     }
-    db.batch_execute(&format!("GRANT USAGE ON SCHEMA {ROWS}, {AUTH} TO {CALLER}; GRANT SELECT ON ALL TABLES IN SCHEMA {ROWS} TO {CALLER};")).expect("grants");
+    db.batch_execute(&format!("GRANT USAGE ON SCHEMA {rows}, {auth} TO {CALLER}; GRANT SELECT ON ALL TABLES IN SCHEMA {rows} TO {CALLER};")).expect("grants");
+    Installed { rows, auth }
 }
 
-fn read(db: &mut Client, claims: &str, table: &str) -> i64 {
+fn read(db: &mut Client, rows: &str, claims: &str, table: &str) -> i64 {
     let mut tx = db.transaction().expect("a transaction");
     tx.batch_execute(&format!("SET LOCAL ROLE {CALLER};")).expect("the caller");
     tx.execute("SELECT set_config('request.jwt.claims', $1, true)", &[&claims]).expect("its claims");
     tx.execute("SELECT set_config('request.slots', $1, true)", &[&SLOTS]).expect("the slots");
-    let rows = tx.query_one(&format!("SELECT count(*) FROM {ROWS}.{table}"), &[]).expect("the read").get(0);
+    let count = tx.query_one(&format!("SELECT count(*) FROM {rows}.{table}"), &[]).expect("the read").get(0);
     tx.rollback().expect("rollback");
-    rows
+    count
 }
 
 #[test]
 #[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
 fn a_claim_set_by_hand_opens_nothing_that_its_proof_does_not_hold_for() {
     let mut db = connect();
-    install(&mut db);
+    let at = install(&mut db, "by_hand");
     let there = |claims: &str| format!("{{{claims}}}");
     for (who, claims, proven, kept_out) in [
         ("the keeper of an open estate", r#""sub":"ann","estate_id":"e1","span":"estate""#, 1, [0, 0, 0]),
@@ -133,20 +138,20 @@ fn a_claim_set_by_hand_opens_nothing_that_its_proof_does_not_hold_for() {
         ("nobody", r#""estate_id":"e1","span":"estate""#, 0, [0, 0, 0]),
     ] {
         for table in ["by_a_term", "by_a_borrow", "by_a_grant", "by_a_need"] {
-            assert_eq!(read(&mut db, &there(claims), table), proven, "{table} for {who}");
+            assert_eq!(read(&mut db, &at.rows, &there(claims), table), proven, "{table} for {who}");
         }
         for (table, left) in ["by_a_not", "by_a_turned_borrow", "by_an_except"].into_iter().zip(kept_out) {
-            assert_eq!(read(&mut db, &there(claims), table), left, "{table} for {who}: a claim that isn't proven keeps out all the same");
+            assert_eq!(read(&mut db, &at.rows, &there(claims), table), left, "{table} for {who}: a claim that isn't proven keeps out all the same");
         }
     }
-    assert_eq!(read(&mut db, r#"{"sub":"bob","estate_id":"e1","span":"beneath"}"#, "by_a_term"), 1, "a value without a proof is read as it was");
+    assert_eq!(read(&mut db, &at.rows, r#"{"sub":"bob","estate_id":"e1","span":"beneath"}"#, "by_a_term"), 1, "a value without a proof is read as it was");
 }
 
 #[test]
 #[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
 fn the_borrow_that_admits_asks_the_proof_and_its_twin_takes_the_claims_word() {
     let mut db = connect();
-    install(&mut db);
+    let at = install(&mut db, "twin");
     let mut tx = db.transaction().expect("a transaction");
     for (claims, admits, keeps_out) in [
         (r#"{"sub":"ann","estate_id":"e1","span":"estate"}"#, true, true),
@@ -155,7 +160,7 @@ fn the_borrow_that_admits_asks_the_proof_and_its_twin_takes_the_claims_word() {
     ] {
         tx.execute("SELECT set_config('request.jwt.claims', $1, true)", &[&claims]).expect("the claims");
         for (function, want) in [("shelf_can_across", admits), ("shelf_can_across_upper", keeps_out)] {
-            let got: Option<bool> = tx.query_one(&format!("SELECT {AUTH}.{function}('s1')"), &[]).expect("the answer").get(0);
+            let got: Option<bool> = tx.query_one(&format!("SELECT {}.{function}('s1')", at.auth), &[]).expect("the answer").get(0);
             assert_eq!(got.unwrap_or(false), want, "{function} for {claims}");
         }
     }

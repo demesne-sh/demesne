@@ -37,8 +37,8 @@ fn an_exclusion_stands_in_the_restrictive_policy_and_asks_first_whether_one_name
     assert!(policy.restrictive);
     assert_eq!(policy.using, format!("((((SELECT auth.barred_any()) OR {elsewhere}) AND auth.docs_barred('read', estate_id, id))) IS NOT TRUE"));
 
-    let kinds = "  until ends_at\n  kind \"team\" held teams_held\n  kind \"crew\" member via crew_members(person_id, crew_id)\n}\n";
-    let src = spec(&BARRED.replace("}\n", kinds), &format!("{COVERS}{READS}"));
+    let kinds = "  kind \"team\" held teams_held\n  kind \"crew\" member via crew_members(person_id, crew_id)\n}\n";
+    let src = spec(&BARRED.replace("  access read", "  until ends_at\n  access read").replace("}\n", kinds), &format!("{COVERS}{READS}"));
     let s = demesne_syntax::parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
     demesne_emit_sql::validate(&s).unwrap_or_else(|e| panic!("{e}\n{src}"));
     let defs = Sql::new(&s).emit_definers().expect("the definers compile");
@@ -56,7 +56,7 @@ fn an_exclusion_stands_in_the_restrictive_policy_and_asks_first_whether_one_name
 
 #[test]
 fn the_scopes_that_keep_the_caller_out_are_asked_with_the_gates_own_words() {
-    let narrowed = BARRED.replace("  person member\n", "  narrowed topic_id\n  person member\n");
+    let narrowed = BARRED.replace("  access read", "  narrowed topic_id\n  access read");
     let covers =
         "  excluded by barred covers \"doc\" id, \"doc\" root_id, \"space\" space_id through closure paths narrowed topic scopes for read as barred_scopes\n";
     let src = spec(&narrowed, &format!("{covers}{READS}"));
