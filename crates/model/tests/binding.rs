@@ -177,3 +177,39 @@ fn an_exclusion_that_asks_the_wrong_levels_for_the_live_columns_is_named() {
     assert_eq!(by_claims.len(), 1, "{by_claims:?}");
     assert!(by_claims[0].contains("every row of docs is at a level"), "{by_claims:?}");
 }
+
+#[test]
+fn the_place_a_held_grant_is_kept_to_is_a_column_of_the_object_it_is_on() {
+    let s = demesne_syntax::parse(
+        "topology { level estate }\nsubject member { anchor estate; reach self; identifies sub; roles none }\nobject doc { table docs scoped estate relation grantee: member via grant acl(doc_id, kind, who, access) held \"signed_in\" by words within place_id from claim place permission view = grantee:read @rls maps select }\n",
+    )
+    .expect("the spec parses");
+    let mut sc = Schema::new();
+    for (table, col) in [("docs", "id"), ("docs", "estate_id"), ("acl", "doc_id"), ("acl", "kind"), ("acl", "who"), ("acl", "access"), ("acl", "place_id")] {
+        sc.add_column(table, col, "text", Nullability::Nullable);
+    }
+    let lacking = refusals(&s, &sc);
+    assert_eq!(lacking.len(), 1, "{lacking:?}");
+    assert!(lacking[0].contains("docs") && lacking[0].contains("place_id"), "{lacking:?}");
+    sc.add_column("docs", "place_id", "text", Nullability::Nullable);
+    assert!(refusals(&s, &sc).is_empty(), "{:?}", refusals(&s, &sc));
+}
+
+#[test]
+fn a_window_ordered_by_a_column_that_may_be_null_is_named() {
+    let warned = |taken: &str, made: Nullability| {
+        let s = demesne_syntax::parse(&format!(
+            "topology {{ level estate }}\nsubject member {{ anchor estate; reach self; identifies sub; roles none }}\nobject doc {{ table docs scoped estate relation owner: member via owner_id relation lent: member via composition doc_routes(below_id, above_id) permission view = owner @rls maps select projection lent_ids(id text) through lent {taken} = @kind(\"member\") }}\n"
+        ))
+        .expect("the spec parses");
+        let mut sc = Schema::new();
+        sc.add_column("docs", "id", "text", Nullability::NotNull);
+        sc.add_column("docs", "made", "timestamptz", made);
+        demesne_model::window_order_warnings(&s, &sc)
+    };
+    let nullable = warned("window by made timestamptz, id text", Nullability::Nullable);
+    assert_eq!(nullable.len(), 1, "{nullable:?}");
+    assert!(nullable[0].contains("\"lent_ids\" takes its window by docs.made, which may be NULL"), "{nullable:?}");
+    assert_eq!(warned("window by made timestamptz, id text", Nullability::NotNull), [] as [String; 0]);
+    assert_eq!(warned("sample 20", Nullability::Nullable), [] as [String; 0]);
+}

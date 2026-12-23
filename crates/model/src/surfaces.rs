@@ -178,6 +178,7 @@ pub trait SurfaceExt: SpecExt {
             let mut kinds: std::collections::BTreeSet<String> = rel.types.iter().cloned().collect();
             kinds.extend(vg.role.as_ref().map(|role| role.kind.clone()));
             kinds.extend(vg.anyone.as_ref().map(|anyone| anyone.kind.clone()));
+            kinds.extend(vg.held.iter().map(|held| held.kind.clone()));
             r.grant_kinds = rt::owned_list(kinds);
         }
         Ok(r)

@@ -19,7 +19,7 @@ pub mod vocab;
 
 pub use admission::{ClaimMatch, ClaimValue, ConditionalAdmission, ConditionalExt, ListedBorrow, SomeListing};
 pub use error::Error;
-pub use schema::{Column, ForeignKey, Nullability, Schema, TableCoverage, exclusion_scope_warnings, table_coverage, validate_against};
+pub use schema::{Column, ForeignKey, Nullability, Schema, TableCoverage, exclusion_scope_warnings, table_coverage, validate_against, window_order_warnings};
 pub use spec::{Principal, ReachGrantRef, SpecExt};
 pub use surfaces::SurfaceExt;
 pub use validate::{Structure, never_open, unshown_written_requires, validate_structure, written_policy};

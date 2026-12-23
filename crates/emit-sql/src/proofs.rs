@@ -23,7 +23,8 @@ pub(crate) fn chosen_names(o: &Object) -> impl Iterator<Item = &str> {
     let probes = o.probes.iter().map(|p| p.name.as_str());
     let nearests = o.nearests.iter().map(|n| n.name.as_str());
     let checks = o.point_checks.iter().map(|c| c.name.as_str());
-    exports.chain(probes).chain(nearests).chain(checks).chain(o.projections.iter().map(|p| p.name.as_str()))
+    let elements = o.elements.iter().map(|e| e.name.as_str());
+    exports.chain(probes).chain(nearests).chain(checks).chain(elements).chain(o.projections.iter().map(|p| p.name.as_str()))
 }
 
 /// What marks a test that takes the claim's word, so the check can tell it from one that only saves a call.

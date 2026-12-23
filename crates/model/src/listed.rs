@@ -69,6 +69,9 @@ fn fault_of(s: &Spec, name: &str) -> Option<String> {
     if !p.given.is_empty() {
         return Some("whose projection takes values: only one that takes none answers the same for every row".into());
     }
+    if p.through().is_some() {
+        return Some("whose projection goes through a chain: it names rows to look at, and its answer is no list of rows the caller is shown".into());
+    }
     if key_returned(o, p).is_none() {
         return Some(format!("whose projection doesn't return {}, the key of {}", quote(o.pk()), quote(&o.name)));
     }

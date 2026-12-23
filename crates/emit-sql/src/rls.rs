@@ -1519,9 +1519,9 @@ impl Sql<'_> {
                 .into_iter()
                 .map(|(claim, frag)| (all.iter().copied().filter(|t| self.s.subject_by_name(t).is_some_and(|sub| sub.identifies() == claim)).collect(), frag))
                 .collect(),
-            Repr::Grant(vg) if vg.role.is_some() || vg.anyone.is_some() => {
+            Repr::Grant(vg) if vg.goes_beyond_subjects() => {
                 return Err(format!(
-                    "object {}: `@session({rel})` admits through grant relation {}, whose grants to a role or to anyone admit no subject a session names",
+                    "object {}: `@session({rel})` admits through grant relation {}, whose grants to a role, to anyone or to who holds a word admit no subject a session names",
                     quote(&obj.name),
                     quote(rel)
                 ));
@@ -2017,7 +2017,7 @@ impl Sql<'_> {
     }
 
     fn emit_grant_principal_frags(&self, obj: &Object, vg: &ViaGrant, access: &str, row: &str) -> Vec<String> {
-        if vg.role.is_none() && !vg.anyone.as_ref().is_some_and(|anyone| anyone.admits_at(access)) {
+        if vg.role.is_none() && vg.held.is_empty() && !vg.anyone.as_ref().is_some_and(|anyone| anyone.admits_at(access)) {
             return Vec::new();
         }
         vec![format!("{}.{}({row}, {})", self.s.definer_schema(), grant_role_or_anyone_definer_name(obj, vg), quote_literal(access))]

@@ -128,6 +128,51 @@ without showing the row that does. It compiles to `strpos(column::text, <claim>)
 A request without the claim, or with an empty one, passes no row. No index serves it,
 so every row that the rest of the rule admits is searched.
 
+## Taking a window of rows through a chain
+
+A list of rows that a caller reads only through another row is slow: the row's rule
+follows the chain for each row in turn, and most may lead nowhere. `through` asks the
+chain of many rows at once:
+
+```demesne context=estate-spaces
+object doc {
+  table docs
+  scoped estate
+  relation owner: member via owner_id
+  relation lent: member via composition doc_routes(below_id, above_id) where chain = "lent"
+  permission view = @scoped and (owner + lent) @rls maps select
+  projection lent_docs(id text) through lent window by made_at timestamptz descending, id text = @kind("member") and @row(shelved, "no")
+  projection lent_word(id text) through lent sample 200 = @kind("member") and @row(shelved, "no")
+}
+```
+
+A window's function takes a place in the order, or nulls for its start, and how many
+rows to look at: `lent_docs(p_from_made_at, p_from_id, p_most)`. It answers one row:
+
+| Column | |
+|---|---|
+| `ids`, `far_ids` | The rows whose chain reaches a row the caller is shown, each beside that row. A row that reaches two stands twice. |
+| `ended` | Whether the rows ran out before `p_most` of them. |
+| `stopped_made_at`, `stopped_id` | The last row looked at, null where `ended` is true. Pass them on as the next place. |
+
+`lent_docs_back` looks the other way, each column's direction reversed. The order must
+end in the object's key, so that rows alike in the rest are not passed over, and its
+columns must hold no null: a row where one does can be passed over. `validate` with a
+database warns of a column that may be null. Half a place, or a `p_most` below 1, is an error.
+
+**The ids are candidates and not an answer.** The projection's own rule says which rows
+are looked at, and the chain which of them reach something. The object's permission may
+ask more, so read the rows themselves under it, with the ids as a filter. **The place
+it stopped at may be a row the caller isn't shown**: keep it on the server, or seal it.
+
+The rows are taken before the chain is asked, so the work is bounded by `p_most` and not
+by how many the caller is shown. An index that begins with the columns its rule compares
+and goes on in the window's order lets Postgres read no more rows than those.
+
+`sample <rows>` answers one word of the first rows by the key, to choose a query by:
+`few` where there are fewer than that, `all` where every one reaches a row the caller is
+shown, and `some` otherwise.
+
 ## Asking whether another projection lists a row
 
 `@listed(<projection>, <column>)` is true of a row whose column holds the key of a

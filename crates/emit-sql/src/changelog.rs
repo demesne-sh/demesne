@@ -305,8 +305,8 @@ impl Sql<'_> {
         self.s.changelog == Some(Changelog::Checked)
     }
 
-    fn grants_to_anyone_in(&self, table: &str) -> bool {
-        self.s.relations().any(|(_, r)| matches!(&r.repr, Repr::Grant(g) if g.table == table && g.anyone.is_some()))
+    fn grants_name_nobody_in(&self, table: &str) -> bool {
+        self.s.relations().any(|(_, r)| matches!(&r.repr, Repr::Grant(g) if g.table == table && g.may_name_nobody()))
     }
 
     fn changelog_table(&self) -> String {
@@ -349,7 +349,7 @@ impl Sql<'_> {
                 principal_col: g.principal_col.clone(),
                 discrim_col: g.discrim_col.clone().unwrap_or_default(),
                 declared: self.s.changelog,
-                principal_when_none: self.grants_to_anyone_in(&g.table).then(String::new),
+                principal_when_none: self.grants_name_nobody_in(&g.table).then(String::new),
             });
         }
         out.sort_by(|a, b| a.table.cmp(&b.table));

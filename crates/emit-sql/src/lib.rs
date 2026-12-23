@@ -10,6 +10,7 @@ mod closure;
 mod conditions;
 mod definers;
 mod dispatch;
+mod elements;
 mod error;
 mod exclusion;
 mod explain;
@@ -27,6 +28,7 @@ mod shown;
 mod stops;
 mod supabase;
 mod tail;
+mod through;
 mod undecided;
 mod write_reach;
 
@@ -36,7 +38,7 @@ pub use closure::{ClosureTrigger, DeclaredMaintenance, GroupTrigger, Materialize
 pub use error::{Error, ManifestError};
 pub use explain::{BranchProbe, ExplanationPlan, RelationshipProbe};
 pub use files::{file_migration, file_sql, validate_files, validate_files_warnings, validate_files_warnings_carrying};
-pub use genfn::{Before, Bound, DefinerArm, Execute, GenFn, KeptClaim, Language, POLICY_ROLE, Param, ParamKind, Security, definers_sql, render};
+pub use genfn::{Before, Bound, DefinerArm, Execute, GenFn, KeptClaim, Language, POLICY_ROLE, Param, ParamKind, Security, Volatility, definers_sql, render};
 pub use manifest::{ExecuteLists, Head, Manifest, Object, granted_to_public, object_key, objects, revoked_from_public};
 pub use rls::{Policy, RlsResult, scan_definers};
 

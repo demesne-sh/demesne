@@ -1,4 +1,4 @@
-use demesne_emit_sql::Sql;
+use demesne_emit_sql::{Sql, Volatility};
 use demesne_syntax::Spec;
 
 fn src(clause: &str) -> String {
@@ -38,7 +38,7 @@ fn the_function_reads_the_row_as_it_stands_and_not_as_the_statement_found_it() {
     ] {
         assert!(kept.contains(part), "{part}: {kept}");
     }
-    assert!(fns.iter().filter(|f| f.name != "badges_kept_1").all(|f| !f.volatile), "every other function stays STABLE");
+    assert!(fns.iter().filter(|f| f.name != "badges_kept_1").all(|f| f.volatility == Volatility::Stable), "every other function stays STABLE");
 }
 
 #[test]

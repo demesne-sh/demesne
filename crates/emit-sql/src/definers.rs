@@ -1,7 +1,9 @@
 use crate::Sql;
 use crate::chains::asked_by;
 use crate::error::Error;
-use crate::genfn::{Arg, Before, Bound, Calls, Execute, GenFn, Language, Param, binds_every, definer_call, grant_edge_exists, order_by_calls, render};
+use crate::genfn::{
+    Arg, Before, Bound, Calls, Execute, GenFn, Language, Param, Volatility, binds_every, definer_call, grant_edge_exists, order_by_calls, render,
+};
 use crate::rls::{
     Virtual, along_fn, declared_fn, grants_asked_of, held_fn, keyed_edge_fn, membership_fn, nearest_own_fn, owner_col_present_pub, platform_role_fn,
     scopes_its_level,
@@ -23,8 +25,8 @@ use demesne_model::{ClaimMatch, ClaimValue, ConditionalAdmission, ConditionalExt
 use demesne_model::{ListedBorrow, SomeListing, SpecExt};
 use demesne_runtime::quote_literal;
 use demesne_syntax::{
-    ArgSrc, ClaimProof, Closure, DeclaredScope, Grant, MarkerClosure, Matching, Nearest, Object, Perm, PermNode, ProbeAnswer, Relation, Repr, RoleStore,
-    Subject, Term, TextLanguage, ViaClosure, ViaColumn, ViaComposition, ViaGrant, ViaGroup, ViaObject, Vocabulary,
+    ArgSrc, ClaimProof, Closure, DeclaredScope, Grant, GrantHeld, MarkerClosure, Matching, Nearest, Object, Perm, PermNode, ProbeAnswer, Relation, Repr,
+    RoleStore, Subject, Term, TextLanguage, ViaClosure, ViaColumn, ViaComposition, ViaGrant, ViaGroup, ViaObject, Vocabulary,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -195,7 +197,7 @@ fn kept_definers(obj: &Object) -> Vec<GenFn> {
             name: crate::rls::kept_fn(obj, cols),
             params: vec![Param::id("demesne_key".to_string()), Param::typed("demesne_kept", "record")],
             body: format!("EXISTS (SELECT 1 FROM {table} WHERE {table}.{pk} = demesne_key AND ROW({}) *= demesne_kept)", stored.join(", ")),
-            volatile: true,
+            volatility: Volatility::Volatile,
             ..Default::default()
         }
     };
@@ -496,6 +498,7 @@ impl Sql<'_> {
         self.def_emit_nearests(&mut out)?;
         self.def_emit_markers(&mut out)?;
         self.def_emit_projections(&mut out, &virt)?;
+        self.def_emit_elements(&mut out)?;
         out.extend(self.s.objects.iter().flat_map(kept_definers));
         self.def_emit_point_checks(&mut out, &virt)?;
         if self.s.outline.is_some() {
@@ -517,7 +520,8 @@ impl Sql<'_> {
         for obj in &self.s.objects {
             names.extend(obj.exports.iter().map(|e| e.name.clone()));
             names.extend(obj.probes.iter().map(|p| p.name.clone()));
-            names.extend(obj.projections.iter().map(|p| p.name.clone()));
+            names.extend(obj.projections.iter().flat_map(demesne_syntax::Projection::functions));
+            names.extend(obj.elements.iter().map(|e| e.name.clone()));
             names.extend(obj.point_checks.iter().map(|c| c.name.clone()));
             if obj.perms.iter().any(|pm| pm.has_layer("kernel")) {
                 names.insert(format!("{}_can_access_{}", self.s.owner_principal_name(obj), obj.name));
@@ -1073,17 +1077,36 @@ impl Sql<'_> {
                 defs.add_once(grant_relation_definer(name, obj, vg, (&kind, &param, self.s.id_type()), self.identities_of(&r.types[i..=i])));
             }
             let held = vg.role.as_ref().map(|role| self.held_set(&role.claim));
-            if let Some(def) = grant_role_or_anyone_definer(obj, vg, held.as_deref(), self.s.id_type()) {
+            let worded: Vec<String> = vg.held.iter().map(|h| self.held_grant_arm(obj, vg, h)).collect();
+            if let Some(def) = grant_role_or_anyone_definer(obj, vg, held.as_deref(), worded, self.s.id_type()) {
                 defs.add_once(def);
             }
         }
     }
 
+    fn held_grant_arm(&self, obj: &Object, vg: &ViaGrant, held: &GrantHeld) -> String {
+        let kind = quote_literal(&held.kind);
+        format!(
+            "({} = {kind} AND {} IS NULL AND {kind} = ANY({}) AND EXISTS (SELECT 1 FROM {} thing WHERE thing.{} = p_{}_id AND (thing.{col} IS NULL OR thing.{col} = {})))",
+            vg.kind_col,
+            vg.principal_col,
+            self.held_list(&held.claim, ""),
+            obj.table,
+            obj.pk(),
+            obj.name,
+            self.session_claim(&held.within_claim),
+            col = held.within_col,
+        )
+    }
+
     fn held_set(&self, key: &str) -> String {
+        self.held_list(key, &self.s.id_cast())
+    }
+
+    fn held_list(&self, key: &str, cast_to: &str) -> String {
         let (setting, cast) = self.claims_setting();
         format!(
-            "ARRAY(SELECT e{} FROM jsonb_array_elements_text((SELECT (NULLIF(current_setting({}, true), '')::{cast} -> {})::jsonb)) e)",
-            self.s.id_cast(),
+            "ARRAY(SELECT e{cast_to} FROM jsonb_array_elements_text((SELECT (NULLIF(current_setting({}, true), '')::{cast} -> {})::jsonb)) e)",
             quote_literal(setting),
             quote_literal(key)
         )
@@ -2464,6 +2487,13 @@ impl Sql<'_> {
             if !seen.insert(p.name.clone()) {
                 return Err(format!("projection {} collides with a generated function", quote(&p.name)));
             }
+            if let Some(through) = p.through() {
+                let made = self.through_fns(obj, p, through, &self.matched_by_the_values(obj, p), virt)?;
+                let taken = made.iter().skip(1).find(|f| !seen.insert(f.name.clone()));
+                taken.map_or(Ok(()), |f| Err(format!("projection {}: {} collides with a generated function", quote(&p.name), quote(&f.name))))?;
+                out.extend(made);
+                continue;
+            }
             let rules = RulesBeside::default();
             let pred = self.borrowing_beside(&rules).admit_arm_predicate(obj, &p.admit(), "select", self.s.owner_subject(leaf(obj)), virt)?;
             let returned: Vec<String> = p.columns.iter().map(|c| format!("{} {}", c.name.as_deref().unwrap_or(&c.column), c.ty)).collect();
@@ -2706,7 +2736,7 @@ fn grant_relation_definer(name: String, obj: &Object, vg: &ViaGrant, (kind, para
     GenFn { name, strict: binds_every(&sig, &refs), params, body, principal: Some(format!("p_{param}_id")), principal_claims, ..Default::default() }
 }
 
-fn grant_role_or_anyone_definer(obj: &Object, vg: &ViaGrant, held: Option<&str>, id_t: &str) -> Option<GenFn> {
+fn grant_role_or_anyone_definer(obj: &Object, vg: &ViaGrant, held: Option<&str>, worded: Vec<String>, id_t: &str) -> Option<GenFn> {
     let mut arms = Vec::new();
     if let (Some(role), Some(held)) = (&vg.role, held) {
         arms.push(format!("({} = {} AND {} = ANY({held}))", vg.kind_col, quote_literal(&role.kind), vg.principal_col));
@@ -2720,6 +2750,7 @@ fn grant_role_or_anyone_definer(obj: &Object, vg: &ViaGrant, held: Option<&str>,
         arm.push(')');
         arms.push(arm);
     }
+    arms.extend(worded);
     if arms.is_empty() {
         return None;
     }

@@ -220,7 +220,7 @@ fn admission_implications(s: &Spec, other: &Object, vo: &ViaObject, op: &str) ->
 fn grant_admissions(s: &Spec, obj: &Object, r: &Relation, vg: &ViaGrant) -> Vec<(String, String, String)> {
     let mut out = Vec::new();
     let mut names: Vec<String> = (0..r.types.len()).map(|i| s.grant_rel_binding(obj, vg, r, i).0).collect();
-    if vg.role.is_some() || vg.anyone.is_some() {
+    if vg.goes_beyond_subjects() {
         names.push(grant_role_or_anyone_definer_name(obj, vg));
     }
     for name in names {

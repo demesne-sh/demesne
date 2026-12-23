@@ -171,6 +171,9 @@ permission may_pass_read = @within(estate) and some r in rules_live … next_len
   the one the `require` follows over the same table, columns and `slot`, and which
   rows its `where` picks is not compared: keep those rows to the first step of the
   chain they stand for.
+- The two are compared way by way, up to 512 of them. Past that they are compared as
+  they are written: a permission that is one of the `require`'s alternatives, word for
+  word but for the compositions above, is taken however long both are.
 - An operation `asks` doesn't name asks the `require`. Name each operation the
   composition is followed for, a write's reading included: a write's far end is
   shown to read only where what it is asked shows what reading asks.
