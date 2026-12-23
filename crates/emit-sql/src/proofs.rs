@@ -347,12 +347,13 @@ impl Sql<'_> {
 
     /// The twins that Postgres could not keep apart from another function: by a name it cuts, or one already given.
     fn unnamed_twins(&self) -> BTreeSet<String> {
-        let borrows = self.s.relations().filter_map(|(_, r)| if let Repr::Object(vo) = &r.repr { Some(vo) } else { None });
+        let borrow = |r: &'_ demesne_syntax::Relation| if let Repr::Object(vo) = &r.repr { Some(vo.clone()) } else { None };
+        let borrows: Vec<ViaObject> = self.s.relations().filter_map(|(_, r)| borrow(r)).collect();
         let proofs: Vec<ViaObject> = self.s.proofs.iter().map(ClaimProof::borrow).collect();
-        let functions: BTreeSet<String> = borrows.clone().chain(&proofs).map(ViaObject::function_name).collect();
+        let functions: BTreeSet<String> = borrows.iter().chain(&proofs).map(ViaObject::function_name).collect();
         let chosen: BTreeSet<&str> = self.s.objects.iter().flat_map(chosen_names).collect();
         let mut out = BTreeSet::new();
-        for vo in borrows.filter(|vo| self.takes_the_claims_word(vo)) {
+        for vo in borrows.iter().filter(|vo| self.takes_the_claims_word(vo)) {
             let (borrow, twin) = (vo.function_name(), twin_of(&vo.function_name()));
             if twin.len() > NAME_BYTES {
                 out.insert(format!("{borrow} needs a second function, {twin}, whose name is {} bytes, and Postgres cuts a name at {NAME_BYTES}: shorten the object's or the permission's name", twin.len()));
