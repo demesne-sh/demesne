@@ -97,8 +97,6 @@ A claim that a spec proves can now be read under a `not`, in a `none`, and in th
 whoever carries it is kept out, proven or not. It was refused before. See
 `docs/claims.md`. A spec with no `prove` line compiles to the same SQL.
 
-## v18.1.0
-
 ### A borrow asked together for the rows a setting names
 
 `via object <object>-><verb> on <column> asked together in setting <name>` asks the
