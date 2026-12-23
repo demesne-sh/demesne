@@ -253,7 +253,7 @@ slots for ancestors, `.memo_0` to `.memo_7`, and, where a route has a path,
 eight for paths, `.memo_p0` to `.memo_p7`, beside `.memo_once`, which notes the
 tokens asked once in at most 512 bytes. That is a fixed set of names however
 many statements run, which matters because a session never frees a setting's
-name. Each slot holds one token's answers, at most 256. A new token takes the
+name. Each slot holds one token's answers, at most 1,024. A new token takes the
 next slot in turn, so the eight cover the call sites one statement asks: an
 update asks its edit rule's composition and its read rule's, in its check as
 well as its filter. A full slot drops the older half of its answers if any of

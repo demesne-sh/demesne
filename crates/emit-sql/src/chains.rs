@@ -18,7 +18,7 @@ const MEMO_HEAD_CHANGED: &str = "__demesne_memo_head_changed__";
 const MEMO_HEAD_KEPT: &str = "__demesne_memo_head_kept__";
 const NAME_BYTES: usize = 63;
 const MEMO_SLOTS: usize = 8;
-const MEMO_ENTRIES: usize = 256;
+const MEMO_ENTRIES: usize = 1024;
 const MEMO_ONCE_BYTES: usize = 512;
 const ROUTE: &str = "demesne_route";
 use demesne_runtime::quote_literal;

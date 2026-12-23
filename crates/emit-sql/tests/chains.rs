@@ -723,7 +723,7 @@ fn a_full_memo_drops_its_older_half_while_answers_are_asked_twice() {
         holds(
             body,
             &[
-                &format!("IF length({slot}) - length(replace({slot}, chr(4), '')) < 256 THEN"),
+                &format!("IF length({slot}) - length(replace({slot}, chr(4), '')) < 1024 THEN"),
                 &format!("ELSIF left({slot}, 1) = 'h' THEN"),
                 &format!("{slot} := substr({slot}, demesne_found + strpos(substr({slot}, demesne_found), chr(4)) - 1) || demesne_entry"),
             ],

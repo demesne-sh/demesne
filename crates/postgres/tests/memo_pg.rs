@@ -263,14 +263,14 @@ fn a_change_between_statements_counts_after_every_slot_has_been_taken_and_given_
 #[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
 fn a_statement_stops_keeping_ancestors_or_paths_that_are_never_asked_twice_and_keeps_those_that_are() {
     let mut db = connect();
-    for (tag, ancestors, shared_paths, state) in [("shares", 3, false, 'p'), ("never", 500, false, '-'), ("paths_shared", 500, true, 'a')] {
-        let at = install(&mut db, tag, 500, ancestors);
+    for (tag, ancestors, shared_paths, state) in [("shares", 3, false, 'p'), ("never", 3000, false, '-'), ("paths_shared", 3000, true, 'a')] {
+        let at = install(&mut db, tag, 3000, ancestors);
         if shared_paths {
             db.batch_execute(&format!("UPDATE {}.doc_lends SET trail = 'p' || (substr(borrower_id, 2)::integer % 3)", at.rows)).expect("three paths");
         }
         let mut tx = db.transaction().expect("a transaction");
         as_caller(&mut tx, ANN, SLOTS);
-        assert_eq!(borrowers_read(&mut tx, &at), 500);
+        assert_eq!(borrowers_read(&mut tx, &at), 3000);
         let dir: String = tx.query_one(&format!("SELECT coalesce(current_setting('{}', true), '')", at.memo()), &[]).expect("the directory").get(0);
         let marks: Vec<(char, char)> = dir
             .split('\u{2}')
@@ -301,21 +301,21 @@ fn a_statement_stops_keeping_ancestors_or_paths_that_are_never_asked_twice_and_k
 #[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
 fn a_statement_that_goes_on_asking_twice_goes_on_remembering() {
     let mut db = connect();
-    let at = install(&mut db, "goes_on", 2400, 3);
+    let at = install(&mut db, "goes_on", 9600, 3);
     db.batch_execute(&format!("UPDATE {}.doc_lends SET trail = 'p' || ((substr(borrower_id, 2)::integer - 1) / 4)", at.rows))
-        .expect("600 paths, four rows each");
+        .expect("2,400 paths, four rows each");
     db.batch_execute(&format!("ANALYZE {}.doc_lends", at.rows)).expect("analyze");
     let mut tx = db.transaction().expect("a transaction");
     as_caller(&mut tx, ANN, SLOTS);
-    assert_eq!(borrowers_read(&mut tx, &at), 2400);
+    assert_eq!(borrowers_read(&mut tx, &at), 9600);
     let kept = (0..8).map(|slot| format!("coalesce(current_setting('{}_p{slot}', true), '')", at.memo())).collect::<Vec<_>>().join(" || ");
     let kept: String = tx.query_one(&format!("SELECT {kept}"), &[]).expect("the paths kept").get(0);
     tx.rollback().expect("rollback");
     at.remove(&mut db);
     let entry = |path: &str| format!("\u{7}{}\u{6}t", path.bytes().map(|b| format!("{b:02x}")).collect::<String>());
-    assert!(kept.contains(&entry("p599")), "the last path read is remembered: {} bytes", kept.len());
+    assert!(kept.contains(&entry("p2399")), "the last path read is remembered: {} bytes", kept.len());
     assert!(!kept.contains(&entry("p0")), "and the first has made room");
-    assert!(kept.matches('\u{4}').count() <= 256, "within the cap: {}", kept.matches('\u{4}').count());
+    assert!(kept.matches('\u{4}').count() <= 1024, "within the cap: {}", kept.matches('\u{4}').count());
 }
 
 #[test]
