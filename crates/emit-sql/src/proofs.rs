@@ -133,14 +133,14 @@ struct Texts {
     functions: BTreeMap<String, String>,
 }
 
+/// Whether the function bounds a rule from above and something asks it, so its callers' places are what counts.
+fn answers_its_callers(name: &str, called: &BTreeSet<String>) -> bool {
+    name.contains("_upper") && called.contains(name)
+}
+
 impl Texts {
     fn all(&self) -> impl Iterator<Item = (&str, &str)> {
         self.policies.iter().map(|(n, t)| (n.as_str(), t.as_str())).chain(self.functions.iter().map(|(n, t)| (n.as_str(), t.as_str())))
-    }
-
-    /// Whether the function is only ever asked where its answer keeps out, so its callers' places are what counts.
-    fn answers_a_turned_question(&self, name: &str, called: &BTreeSet<String>) -> bool {
-        name.contains("_upper") && called.contains(name)
     }
 
     /// The way from a function to one whose text reads the claim, by the calls between them.
@@ -219,16 +219,16 @@ fn fault_of(places: &[Place], base: Side, faults: &Faults) -> Option<Fault> {
 /// Each function that can't be asked on a side. A fault only ever names one found before it, so the way to its cause ends.
 fn faults(places: &BTreeMap<&str, Vec<Place>>) -> Faults {
     let mut out = Faults::new();
+    let keys: Vec<(&str, Side)> = places.keys().flat_map(|name| [(*name, Side::Admits), (*name, Side::KeepsOut)]).collect();
     loop {
         let before = out.len();
-        for (name, at) in places {
-            for side in [Side::Admits, Side::KeepsOut] {
-                let key = ((*name).to_owned(), side);
-                if !out.contains_key(&key)
-                    && let Some(fault) = fault_of(at, side, &out)
-                {
-                    out.insert(key, fault);
-                }
+        for (name, side) in &keys {
+            let key = ((*name).to_owned(), *side);
+            if out.contains_key(&key) {
+                continue;
+            }
+            if let Some(fault) = fault_of(&places[name], *side, &out) {
+                out.insert(key, fault);
             }
         }
         if out.len() == before {
@@ -291,8 +291,12 @@ impl Sql<'_> {
         })
     }
 
+    pub(crate) fn asks_the_twin(&self, vo: &ViaObject) -> bool {
+        self.bounds_above() && self.takes_the_claims_word(vo)
+    }
+
     pub(crate) fn borrow_fn(&self, vo: &ViaObject) -> String {
-        if self.bounds_above() && self.takes_the_claims_word(vo) {
+        if self.asks_the_twin(vo) {
             twin_of(&vo.function_name())
         } else {
             vo.function_name()
@@ -350,7 +354,7 @@ impl Sql<'_> {
         for (site, text) in &texts.policies {
             out.extend(fault_of(&proven.places(text, schema), Side::Admits, &faults).map(|fault| format!("{site} {}", told(&fault, &faults))));
         }
-        for site in texts.functions.keys().filter(|name| !texts.answers_a_turned_question(name, &called)) {
+        for site in texts.functions.keys().filter(|name| !answers_its_callers(name, &called)) {
             out.extend(faults.get(&(site.clone(), Side::Admits)).map(|fault| format!("{site} {}", told(fault, &faults))));
         }
         out.into_iter().map(refuse).collect()
