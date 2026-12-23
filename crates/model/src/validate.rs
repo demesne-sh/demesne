@@ -1765,6 +1765,34 @@ fn asked_empty<'a>(n: &'a PermNode, out: &mut Vec<&'a Term>) {
     }
 }
 
+fn pins_every_row(s: &Spec, o: &Object, l: &Level) -> bool {
+    let own_level = o.is_level_entity() && o.level() == l.name;
+    let opened = l.is_virtual || own_level || o.scope_is_wildcard(&l.name) || s.grants.iter().any(|g| g.level == l.name);
+    !opened
+}
+
+fn shut_by(s: &Spec, o: &Object, l: &Level, t: &Term) -> bool {
+    if t.row_null() {
+        return t.row_col() == s.scope_col(o, &l.name);
+    }
+    t.claim_key() == l.claim_key()
+}
+
+fn shut_terms(s: &Spec, o: &Object, levels: &[&Level], rule: &str, tree: &PermNode) -> Vec<Finding> {
+    let mut empty = Vec::new();
+    asked_empty(tree, &mut empty);
+    let shut = empty.into_iter().filter_map(|t| levels.iter().find(|l| shut_by(s, o, l, t)).map(|l| (t, *l)));
+    shut.map(|(t, l)| {
+        let (object, term, scoped) = (quote(&o.name), t.display(), o.scoped.join(" > "));
+        let (level, column, claim) = (&l.name, s.scope_col(o, &l.name), l.claim_key());
+        let what = format!(
+            "object {object} {rule}: {term} never holds: `scoped {scoped}` compares {column} with the claim {claim} before every rule of the object, so a row or a request without a {level} is refused first. Leave {level} out of `scoped` and ask @within({level}) where a rule needs it, make the level `wildcard` or `exact`, or take the term out"
+        );
+        Finding::at(t.pos.line, what)
+    })
+    .collect()
+}
+
 /// Returns a warning for each `@row(<column>, null)` and `@claim("<key>", null)` that the object's own scope keeps from ever holding.
 ///
 /// A level of `scoped` that is neither `wildcard` nor `exact`, and that no grant widens, compares its column with the
@@ -1775,36 +1803,22 @@ fn asked_empty<'a>(n: &'a PermNode, out: &mut Vec<&'a Term>) {
 /// A level that is `wildcard` for some operations alone is taken as open for all of them.
 #[must_use]
 pub fn never_open(s: &Spec) -> Vec<Finding> {
+    s.objects.iter().flat_map(|o| never_open_on(s, o)).collect()
+}
+
+fn never_open_on(s: &Spec, o: &Object) -> Vec<Finding> {
+    let levels: Vec<&Level> = o.scoped.iter().filter_map(|name| s.level_by_name(name)).filter(|l| pins_every_row(s, o, l)).collect();
     let mut out = Vec::new();
-    for o in &s.objects {
-        let pinned = |l: &&Level| {
-            !l.is_virtual && !o.scope_is_wildcard(&l.name) && !(o.is_level_entity() && o.level() == l.name) && s.grants.iter().all(|g| g.level != l.name)
-        };
-        let levels: Vec<&Level> = o.scoped.iter().filter_map(|name| s.level_by_name(name)).filter(pinned).collect();
-        let perms = o.perms.iter().filter(|pm| pm.has_layer("rls")).map(|pm| (format!("permission {}", pm.verb), &pm.tree, &[][..]));
-        let arms = o.admits.iter().map(|a| (format!("admit {}", a.ops.join(", ")), &a.tree, a.at.as_deref().map_or(&[][..], |at| o.scope_from(at))));
-        let shown = o.projections.iter().map(|p| (format!("projection {}", p.name), &p.tree, &[][..]));
-        for (rule, tree, dropped) in perms.chain(arms).chain(shown) {
-            let mut empty = Vec::new();
-            asked_empty(tree, &mut empty);
-            for t in empty {
-                let shuts = |l: &&&Level| if t.row_null() { t.row_col() == s.scope_col(o, &l.name) } else { t.claim_key() == l.claim_key() };
-                let Some(l) = levels.iter().filter(|l| !dropped.contains(&l.name)).find(shuts) else { continue };
-                let (column, claim) = (s.scope_col(o, &l.name), l.claim_key());
-                out.push(Finding::at(
-                    t.pos.line,
-                    format!(
-                        "object {} {rule}: {} never holds: `scoped {}` compares {column} with the claim {claim} before every rule of the object, so a row or a request without a {} is refused first. Leave {} out of `scoped` and ask @within({}) where a rule needs it, make the level `wildcard` or `exact`, or take the term out",
-                        quote(&o.name),
-                        t.display(),
-                        o.scoped.join(" > "),
-                        l.name,
-                        l.name,
-                        l.name
-                    ),
-                ));
-            }
-        }
+    for pm in o.perms.iter().filter(|pm| pm.has_layer("rls")) {
+        out.extend(shut_terms(s, o, &levels, &format!("permission {}", pm.verb), &pm.tree));
+    }
+    for a in &o.admits {
+        let dropped = a.at.as_deref().map_or(&[][..], |at| o.scope_from(at));
+        let kept: Vec<&Level> = levels.iter().copied().filter(|l| !dropped.contains(&l.name)).collect();
+        out.extend(shut_terms(s, o, &kept, &format!("admit {}", a.ops.join(", ")), &a.tree));
+    }
+    for p in &o.projections {
+        out.extend(shut_terms(s, o, &levels, &format!("projection {}", p.name), &p.tree));
     }
     out
 }
