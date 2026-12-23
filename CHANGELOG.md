@@ -34,7 +34,8 @@ the emit crate `ChangelogTrigger` and `ObjectChangelogTrigger` have the field
 rule of the object, an `@rls predicate` included. `@row(<column>, null)` and
 `@claim("<key>", null)` for such a level can then never hold, and validate warns of
 each. A level that is `wildcard` or `exact`, one a grant widens and one an `admit`
-arm drops with `at` are left out.
+arm drops with `at` are left out, a level `wildcard` for some operations alone
+counts as open for all, and a `require` is not read.
 
 ### Breaking: a relation names subjects of one claim
 

@@ -1770,6 +1770,9 @@ fn asked_empty<'a>(n: &'a PermNode, out: &mut Vec<&'a Term>) {
 /// A level of `scoped` that is neither `wildcard` nor `exact`, and that no grant widens, compares its column with the
 /// caller's claim before every rule of the object, an `@rls predicate` another object borrows included. Neither a row
 /// without the column nor a caller without the claim gets past it.
+///
+/// A `require` is not read: it is asked of an `admit` arm that drops the level with `at` too, where such a term can hold.
+/// A level that is `wildcard` for some operations alone is taken as open for all of them.
 #[must_use]
 pub fn never_open(s: &Spec) -> Vec<Finding> {
     let mut out = Vec::new();
