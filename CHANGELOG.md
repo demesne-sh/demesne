@@ -20,6 +20,14 @@ claim, instead of believing whoever minted it. The value may not be read under a
 spec that declares no proof compiles to the same SQL. In the syntax crate `Spec`
 has the field `proofs`.
 
+### Breaking: a relation names subjects of one claim
+
+`relation x: a | b via <column>` compared the column with the claim of `a` alone,
+and said nothing of `b`: no `b` was ever admitted by it. Where another claim
+identifies `b` this is now refused, for `via <column>` and for a keyed
+`via edge`. Drop the second subject, which changes no SQL, or give it a relation
+of its own.
+
 ## v17.1.0
 
 ### Text tests in a projection's `where`

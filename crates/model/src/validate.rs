@@ -632,6 +632,7 @@ fn check_object_relations<'a>(s: &Spec, o: &'a Object) -> (Rels<'a>, Vec<Finding
             errs.extend(check_grant_principals(o, r, g));
         }
         errs.extend(check_transient_relation(s, o, r));
+        errs.extend(check_one_claim(s, o, r));
     }
     (rels, errs)
 }
@@ -828,6 +829,26 @@ fn check_closures(s: &Spec) -> Vec<Finding> {
         }
     }
     errs
+}
+
+fn check_one_claim(s: &Spec, o: &Object, r: &Relation) -> Option<Finding> {
+    let compares_one = matches!(&r.repr, Repr::Column(_)) || matches!(&r.repr, Repr::Edge(e) if e.key.is_some());
+    let claim = |t: &String| s.subject_by_name(t).map(Subject::identifies);
+    let first = r.types.first()?;
+    let other = r.types.iter().find(|t| claim(t) != claim(first)).filter(|_| compares_one)?;
+    Some(Finding::at(
+        r.pos.line,
+        format!(
+            "object {} relation {} names {} beside {}, which another claim identifies: the row is compared with {}'s claim alone, so no {} is ever admitted by it. Give {} a relation of its own",
+            quote(&o.name),
+            quote(&r.name),
+            quote(other),
+            quote(first),
+            quote(first),
+            quote(other),
+            quote(other)
+        ),
+    ))
 }
 
 fn check_transient_relation(s: &Spec, o: &Object, r: &Relation) -> Vec<Finding> {
