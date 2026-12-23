@@ -3,7 +3,7 @@ use crate::{GenFn, Sql};
 use demesne_gocompat::quote;
 use demesne_model::SpecExt;
 use demesne_runtime::quote_literal;
-use demesne_syntax::{ClaimProof, Finding, Perm, PermNode, Repr, Spec, ViaObject};
+use demesne_syntax::{ClaimProof, Finding, Object, Perm, PermNode, Repr, Spec, ViaObject};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 fn function(s: &Spec, p: &ClaimProof) -> String {
@@ -12,6 +12,17 @@ fn function(s: &Spec, p: &ClaimProof) -> String {
 
 fn asked(s: &Spec, p: &ClaimProof) -> String {
     format!("(SELECT {}(", function(s, p))
+}
+
+const NAME_BYTES: usize = 63;
+
+/// The names a spec gives its generated functions itself.
+fn chosen_names(o: &Object) -> impl Iterator<Item = &str> {
+    let exports = o.exports.iter().map(|e| e.name.as_str());
+    let probes = o.probes.iter().map(|p| p.name.as_str());
+    let nearests = o.nearests.iter().map(|n| n.name.as_str());
+    let checks = o.point_checks.iter().map(|c| c.name.as_str());
+    exports.chain(probes).chain(nearests).chain(checks).chain(o.projections.iter().map(|p| p.name.as_str()))
 }
 
 /// What marks a test that takes the claim's word, so the check can tell it from one that only saves a call.
@@ -30,24 +41,33 @@ enum Turn {
     ByTheRow(String),
     RequiredRow(String),
     BarredRow(String),
+    /// The text compares or tests the part in a way that tells no side.
+    Untold,
 }
 
-/// A bracketed part of a statement, and how what stands around it turns its truth round.
+/// A part of a statement, and how what stands around it turns its truth round.
 struct Part {
     open: usize,
     close: usize,
     turn: Turn,
 }
 
+const COMPARES: [&str; 8] = ["IS DISTINCT", "IS NOT DISTINCT", "IS NULL", "IS UNKNOWN", "IS NOT UNKNOWN", "=", "<>", "!="];
+
+/// The row whose own column says which way round a part is wanted: it must hold where the column is so, and else must not.
 fn compared_with(after: &str) -> Option<String> {
-    let rest = ["IS DISTINCT FROM (", "IS NOT DISTINCT FROM ("].iter().find_map(|words| after.strip_prefix(words))?;
-    Some(rest[..rest.find(')')?].replacen(" <> ", " = ", 1))
+    let (rest, sign) = [("IS DISTINCT FROM (", " = "), ("IS NOT DISTINCT FROM (", " <> ")].iter().find_map(|(w, sign)| Some((after.strip_prefix(w)?, sign)))?;
+    let row = &rest[..rest.find(')')?];
+    (row.matches(" = ").count() + row.matches(" <> ").count() == 1 && row.contains(sign)).then(|| row.replacen(" <> ", " = ", 1))
 }
 
 fn turn_of(sql: &str, (open, close): (usize, usize), parts: &[Part]) -> Turn {
     let (before, after) = (sql[..open].trim_end(), sql[close + 1..].trim_start());
     if let Some(row) = compared_with(after) {
         return Turn::ByTheRow(row);
+    }
+    if COMPARES.iter().any(|w| after.starts_with(w)) || ["DISTINCT FROM", "WHEN", " =", "<>", "!="].iter().any(|w| before.ends_with(w)) {
+        return Turn::Untold;
     }
     if let Some(row) = before.strip_suffix(" THEN").and_then(|b| b.rsplit_once("CASE WHEN ")).map(|(_, row)| row).filter(|row| !row.contains(" WHEN ")) {
         return Turn::RequiredRow(row.to_owned());
@@ -58,24 +78,49 @@ fn turn_of(sql: &str, (open, close): (usize, usize), parts: &[Part]) -> Turn {
         return Turn::BarredRow(row.clone());
     }
     let kept = before.strip_suffix("EXISTS").map_or(before, str::trim_end);
-    let negated = kept.strip_suffix("NOT IN").or_else(|| kept.strip_suffix("NOT")).map(str::trim_end);
-    let leaves = |earlier: &str| earlier.ends_with("IF");
-    let by_a_not = negated.is_some_and(|earlier| !leaves(earlier));
-    let by_a_test = (after.starts_with("IS NOT TRUE") || after.starts_with("IS FALSE")) && !leaves(before);
+    let by_a_not = kept.ends_with("NOT IN") || kept.ends_with("NOT");
+    let by_a_test = after.starts_with("IS NOT TRUE") || after.starts_with("IS FALSE");
     Turn::Times(usize::from(by_a_not) + usize::from(by_a_test))
 }
 
-/// A statement that leaves the function where a condition isn't met turns nothing round.
+/// What an `IF` does to its condition's truth, by how the function goes on where the condition is met.
+fn turn_of_an_if(then: &str) -> Turn {
+    let left = then.trim_start().strip_prefix("RETURN").and_then(|r| r.split(';').next()).map(|r| r.trim().to_ascii_lowercase());
+    match left.as_deref() {
+        Some("true") => Turn::Times(0),
+        Some("" | "false" | "null") => Turn::Times(1),
+        _ => Turn::Untold,
+    }
+}
+
+/// Whether the word starts at `at`, as a word of its own.
+fn word_at(sql: &str, at: usize, word: &str) -> bool {
+    let part_of_a_name = |b: Option<&u8>| b.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
+    sql.as_bytes()[at..].starts_with(word.as_bytes())
+        && !part_of_a_name(at.checked_sub(1).and_then(|i| sql.as_bytes().get(i)))
+        && !part_of_a_name(sql.as_bytes().get(at + word.len()))
+}
+
+/// The parts of a statement: every pair of brackets, and every condition of an `IF`.
 fn parts_of(sql: &str) -> Vec<Part> {
-    let (mut opened, mut quoted, mut out) = (Vec::new(), false, Vec::new());
+    let (mut opened, mut quoted, mut asked, mut out) = (Vec::new(), false, None, Vec::new());
     for (i, c) in sql.bytes().enumerate() {
         match c {
             b'\'' => quoted = !quoted,
-            b'(' if !quoted => opened.push(i),
-            b')' if !quoted => {
+            _ if quoted => {}
+            b'(' => opened.push(i),
+            b')' => {
                 if let Some(open) = opened.pop() {
                     out.push(Part { open, close: i, turn: turn_of(sql, (open, i), &out) });
                 }
+            }
+            b'I' | b'E' if opened.is_empty() && !sql[..i].ends_with("END ") => {
+                if word_at(sql, i, "IF") || word_at(sql, i, "ELSIF") {
+                    asked = Some(i);
+                }
+            }
+            b'T' if opened.is_empty() && word_at(sql, i, "THEN") => {
+                out.extend(asked.take().map(|open| Part { open, close: i, turn: turn_of_an_if(&sql[i + 4..]) }));
             }
             _ => {}
         }
@@ -101,15 +146,16 @@ impl Side {
     }
 }
 
-fn side_at(parts: &[Part], at: usize) -> Option<Side> {
+fn side_at<'p>(parts: &'p [Part], at: usize, own: Option<&'p Turn>) -> Option<Side> {
     let (mut side, mut awaited) = (Side::Admits, None);
-    for part in parts.iter().filter(|p| p.open <= at && at < p.close) {
-        match &part.turn {
+    for turn in parts.iter().filter(|p| p.open <= at && at < p.close).map(|p| &p.turn).chain(own) {
+        match turn {
             Turn::Times(times) => side = side.turned(*times),
             Turn::ByTheRow(row) => awaited = Some(row),
             Turn::RequiredRow(row) if awaited == Some(row) => (side, awaited) = (side.turned(1), None),
             Turn::BarredRow(row) if awaited == Some(row) => awaited = None,
             Turn::RequiredRow(_) | Turn::BarredRow(_) => {}
+            Turn::Untold => return None,
         }
     }
     awaited.is_none().then_some(side)
@@ -177,12 +223,16 @@ impl Proven {
     fn places(&self, text: &str, schema: &str) -> Vec<Place> {
         let parts = parts_of(text);
         let at = |found: &str, reads: &Reading| -> Vec<Place> {
-            text.match_indices(found).map(|(at, _)| Place { side: side_at(&parts, at), reads: reads.clone() }).collect()
+            text.match_indices(found).map(|(at, _)| Place { side: side_at(&parts, at, None), reads: reads.clone() }).collect()
         };
         let mut out = at(&self.asked, &Reading::AsksTheProof);
         out.extend(at(&self.word, &Reading::TakesItsWord));
-        for name in scan_definers(text, schema) {
-            out.extend(at(&format!("{name}("), &Reading::Calls(name.clone())));
+        for name in scan_definers(text, schema).into_iter().collect::<BTreeSet<_>>() {
+            for (at, _) in text.match_indices(&format!("{name}(")) {
+                let arguments = parts.iter().find(|p| p.open == at + name.len()).map(|p| p.close);
+                let side = arguments.and_then(|close| side_at(&parts, at, Some(&turn_of(text, (at, close), &parts))));
+                out.push(Place { side, reads: Reading::Calls(name.clone()) });
+            }
         }
         out
     }
@@ -295,6 +345,25 @@ impl Sql<'_> {
         })
     }
 
+    /// The twins that Postgres could not keep apart from another function: by a name it cuts, or one already given.
+    fn unnamed_twins(&self) -> BTreeSet<String> {
+        let borrows = self.s.relations().filter_map(|(_, r)| if let Repr::Object(vo) = &r.repr { Some(vo) } else { None });
+        let proofs: Vec<ViaObject> = self.s.proofs.iter().map(ClaimProof::borrow).collect();
+        let functions: BTreeSet<String> = borrows.clone().chain(&proofs).map(ViaObject::function_name).collect();
+        let chosen: BTreeSet<&str> = self.s.objects.iter().flat_map(chosen_names).collect();
+        let mut out = BTreeSet::new();
+        for vo in borrows.filter(|vo| self.takes_the_claims_word(vo)) {
+            let (borrow, twin) = (vo.function_name(), twin_of(&vo.function_name()));
+            if twin.len() > NAME_BYTES {
+                out.insert(format!("{borrow} needs a second function, {twin}, whose name is {} bytes, and Postgres cuts a name at {NAME_BYTES}: shorten the object's or the permission's name", twin.len()));
+            }
+            if functions.contains(&twin) || chosen.contains(twin.as_str()) {
+                out.insert(format!("{borrow} needs a second function, {twin}, and another function of the spec has that name: rename it"));
+            }
+        }
+        out
+    }
+
     pub(crate) fn asks_the_twin(&self, vo: &ViaObject) -> bool {
         self.bounds_above() && self.takes_the_claims_word(vo)
     }
@@ -350,7 +419,7 @@ impl Sql<'_> {
         }
         let places: BTreeMap<&str, Vec<Place>> = texts.functions.iter().map(|(name, text)| (name.as_str(), proven.places(text, schema))).collect();
         let (faults, called) = (faults(&places), texts.called(schema));
-        let mut out = BTreeSet::new();
+        let mut out: BTreeSet<String> = self.unnamed_twins();
         for (site, text) in &texts.policies {
             out.extend(fault_of(&proven.places(text, schema), Side::Admits, &faults).map(|fault| format!("{site} {}", told(&fault, &faults))));
         }
@@ -363,12 +432,30 @@ impl Sql<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Side, Sql, Texts, parts_of, side_at};
+    use super::{Proven, Side, Sql, Texts, parts_of, side_at};
     use demesne_syntax::{Spec, parse};
 
     fn sides(sql: &str) -> Vec<Option<Side>> {
         let parts = parts_of(sql);
-        sql.match_indices('@').map(|(at, _)| side_at(&parts, at)).collect()
+        sql.match_indices('@').map(|(at, _)| side_at(&parts, at, None)).collect()
+    }
+
+    #[test]
+    fn a_call_with_no_brackets_round_it_is_on_the_side_its_not_says() {
+        let (admits, keeps_out) = (Some(Side::Admits), Some(Side::KeepsOut));
+        for (sql, want) in [
+            ("a AND auth.f(x)", vec![admits]),
+            ("NOT auth.f(x) AND auth.f(x)", vec![keeps_out, admits]),
+            ("auth.f(x) IS NOT TRUE", vec![keeps_out]),
+            ("NOT auth.f(x) IS NOT TRUE", vec![admits]),
+            ("auth.f((SELECT b)) = false", vec![None]),
+            ("IF auth.f(x) THEN RETURN false; END IF", vec![keeps_out]),
+            ("IF NOT auth.f(x) THEN RETURN false; END IF", vec![admits]),
+        ] {
+            let proven = Proven { asked: "(SELECT auth.p(".into(), word: "/* p */".into() };
+            let got: Vec<Option<Side>> = proven.places(sql, "auth").into_iter().map(|p| p.side).collect();
+            assert_eq!(got, want, "{sql}");
+        }
     }
 
     #[test]
@@ -386,6 +473,16 @@ mod tests {
             ("IF NOT EXISTS (SELECT 1 FROM t WHERE @) THEN RETURN; END IF", vec![admits]),
             ("IF (@) IS NOT TRUE THEN RETURN NULL; END IF", vec![admits]),
             ("a = '(b) IS NOT TRUE' AND (@)", vec![admits]),
+            ("IF (@) THEN RETURN false; END IF", vec![keeps_out]),
+            ("IF (@) THEN RETURN true; END IF", vec![admits]),
+            ("IF a AND EXISTS (SELECT 1 FROM t WHERE @) THEN RETURN NULL; END IF; RETURN (@)", vec![keeps_out, admits]),
+            ("IF NOT (@) THEN RETURN true; END IF", vec![keeps_out]),
+            ("IF (@) THEN x := 1; END IF", vec![None]),
+            ("IF a THEN RETURN false; END IF; IF b THEN RETURN (@); END IF", vec![admits]),
+            ("CASE WHEN (@) THEN a ELSE b END", vec![None]),
+            ("(@) IS NULL OR x <> (@)", vec![None, None]),
+            ("NOT EXISTS (SELECT 1 FROM t WHERE (CASE WHEN s.r = 'must' THEN (@) ELSE (@) END) IS NOT DISTINCT FROM (s.r = 'must'))", vec![None, None]),
+            ("NOT EXISTS (SELECT 1 FROM t WHERE (CASE WHEN s.r = 'must' THEN (@) ELSE (@) END) IS DISTINCT FROM (s.r <> 'must'))", vec![None, None]),
             ("NOT EXISTS (SELECT 1 FROM t WHERE (a OR CASE WHEN s.r = 'must' THEN (@) ELSE (@) END) IS DISTINCT FROM (s.r = 'must'))", vec![admits, keeps_out]),
             ("NOT EXISTS (SELECT 1 FROM t WHERE (CASE WHEN s.r = 'must' THEN (@) ELSE (@) END) IS NOT DISTINCT FROM (s.r <> 'must'))", vec![admits, keeps_out]),
             ("NOT EXISTS (SELECT 1 FROM t WHERE (@) IS DISTINCT FROM (s.r = 'must'))", vec![None]),
@@ -450,5 +547,20 @@ object book {
             texts.functions.insert("auth.shelf_can_across".into(), twin);
         });
         assert!(bare.contains("policy \"books_select\" on \"books\" takes the claim's word, through auth.shelf_can_across where"), "{bare}");
+    }
+
+    #[test]
+    fn a_twin_that_postgres_would_take_for_another_function_is_refused() {
+        let long = "across_a_very_long_way_from_one_estate_to_another_one";
+        let taken = "  permission across_upper = @scoped and @row(state, \"shut\") @rls predicate\n}\nprove";
+        let lent = "  relation other: shelf via object shelf->across_upper on spare_id\n  permission view";
+        for (src, want) in [
+            (SPEC.replace("across", long), "bytes, and Postgres cuts a name at 63"),
+            (SPEC.replace("}\nprove", taken).replace("  permission view", lent), "another function of the spec has that name"),
+        ] {
+            let s = parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+            let said = Sql::new(&s).unsound_proofs().iter().map(ToString::to_string).collect::<Vec<_>>().join("\n");
+            assert!(said.contains(want), "{said}");
+        }
     }
 }
