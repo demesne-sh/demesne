@@ -75,23 +75,34 @@ fn compares_the_next(before: &str) -> bool {
 
 /// Whether a `NOT` stands ahead of what an `IN` or an `= ANY` looks for in the next bracket: `NOT x IN (…)`.
 fn turned_before_its_operand(before: &str, parts: &[Part]) -> bool {
-    if !(before.ends_with(" IN") && !before.ends_with(" NOT IN") || before.ends_with(" = ANY")) {
-        return false;
-    }
-    let mut at = before.len();
-    while let Some(start) = before[..at].rfind([' ', '\n', '(', ')']) {
-        let word = &before[start + 1..at];
-        match (before.as_bytes()[start], word) {
-            (_, "NOT" | "END") => return true,
+    let Some(operand) = [" NOT IN", " IN", " = ANY"].iter().find_map(|w| before.strip_suffix(w)) else { return false };
+    let operand = without_literals(operand);
+    let (mut at, mut after_an_and) = (operand.len(), false);
+    while let Some(start) = operand[..at].rfind([' ', '\n', '(', ')']) {
+        match (operand.as_bytes()[start], &operand[start + 1..at]) {
+            (_, "BETWEEN") if after_an_and => after_an_and = false,
+            (_, "NOT" | "END") => return !after_an_and,
+            (_, "AND") if !after_an_and => after_an_and = true,
             (_, "AND" | "OR" | "WHERE" | "WHEN" | "THEN" | "ELSE" | "RETURN" | "SELECT") | (b'(', _) => return false,
-            (b')', _) => match parts.iter().find(|p| p.close == start) {
-                Some(bracket) => at = bracket.open,
-                None => return true,
-            },
-            _ => at = start,
+            _ => {}
         }
+        at = match parts.iter().find(|p| p.close == start) {
+            Some(bracket) => bracket.open,
+            None if operand.as_bytes()[start] == b')' => return true,
+            None => start,
+        };
     }
-    &before[..at] == "NOT"
+    !after_an_and && &operand[..at] == "NOT"
+}
+
+/// The text with each character inside a literal made `_`, so that every other one keeps its place.
+fn without_literals(sql: &str) -> String {
+    let mut quoted = false;
+    let kept = |c: char| {
+        quoted ^= c == '\'';
+        if quoted && c != '\'' { "_".repeat(c.len_utf8()) } else { c.to_string() }
+    };
+    sql.chars().map(kept).collect()
 }
 
 fn turn_of(sql: &str, (open, close): (usize, usize), parts: &[Part]) -> Turn {
