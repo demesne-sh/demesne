@@ -1,5 +1,6 @@
 use demesne_postgres::{DriftKind, Grantees, drift};
 use postgres::error::SqlState;
+use postgres::fallible_iterator::FallibleIterator;
 use postgres::{Client, NoTls};
 
 const ROWS: &str = "demesne_cl_rows";
