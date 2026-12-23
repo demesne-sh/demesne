@@ -407,17 +407,17 @@ impl Sql<'_> {
         }
     }
 
-    pub(crate) fn edit_point_check_sql(&self, o: &Object) -> R<String> {
+    pub(crate) fn edit_point_check_sql(&self, stops: &Stops<'_>, o: &Object) -> R<String> {
         match o.perms.iter().find(|pm| pm.has_layer("rls") && pm.maps() == "update") {
-            Some(upd) => self.perm_point_check_sql(o, upd),
+            Some(upd) => self.perm_point_check_sql(stops, o, upd),
             None => Ok(String::new()),
         }
     }
 
-    pub(crate) fn perm_point_check_sql(&self, o: &Object, pm: &Perm) -> R<String> {
+    pub(crate) fn perm_point_check_sql(&self, stops: &Stops<'_>, o: &Object, pm: &Perm) -> R<String> {
         let virt = self.virtual_levels()?;
         let cust = self.s.owner_subject(leaf(o));
-        let pred = self.admission_with_require(o, pm, cust, &virt)?;
+        let pred = stops.before_calls(self, &self.admission_with_require(o, pm, cust, &virt)?);
         if pred.is_empty() {
             return Ok(String::new());
         }

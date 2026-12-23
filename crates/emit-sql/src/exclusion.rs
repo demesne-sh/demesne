@@ -1,6 +1,7 @@
 use crate::Sql;
 use crate::genfn::{Execute, GenFn, Language, Param};
 use crate::rls::leaf;
+use crate::stops::Stops;
 use demesne_gocompat::quote;
 use demesne_model::SpecExt;
 use demesne_model::analysis::object_select_policy_perm;
@@ -253,6 +254,7 @@ impl Sql<'_> {
     }
 
     pub(crate) fn exclusion_definers(&self) -> R<Vec<GenFn>> {
+        let stops = Stops::new(self.s);
         let mut out = Vec::new();
         for x in &self.s.exclusions {
             let uses: Vec<Judged<'_>> = self.s.objects.iter().filter_map(|o| self.excluded_by(o, &x.name)).collect();
@@ -280,7 +282,7 @@ impl Sql<'_> {
             out.extend(of_anyone);
             for judged in uses {
                 out.push(self.exclusion_definer(&judged, &person));
-                out.extend(self.exclusion_listing(&judged)?);
+                out.extend(self.exclusion_listing(&stops, &judged)?);
             }
         }
         let mut kept: Vec<GenFn> = Vec::new();
@@ -378,13 +380,14 @@ impl Sql<'_> {
         out
     }
 
-    fn exclusion_listing(&self, judged: &Judged<'_>) -> R<Option<GenFn>> {
+    fn exclusion_listing(&self, stops: &Stops<'_>, judged: &Judged<'_>) -> R<Option<GenFn>> {
         let obj = judged.object;
         let Some(read) = object_select_policy_perm(obj).filter(|_| obj.point_checkable()) else { return Ok(None) };
         let policy = Sql { definer_body: false, ..self.statement_asking() };
         let virt = policy.virtual_levels()?;
         let reads = policy.admission_with_require(obj, read, self.s.owner_subject(leaf(obj)), &virt)?;
         let Ok(edits) = policy.object_admission_for(obj, "update", &virt) else { return Ok(None) };
+        let (reads, edits) = (stops.before_calls(&policy, &reads), stops.before_calls(&policy, &edits));
         let (kind, id) = &judged.exclusion.principal_cols;
         let accesses: Vec<String> = judged.exclusion.access.iter().map(|(name, col)| format!("({}, x.{col})", quote_literal(name))).collect();
         let row = |col: &str| format!("r.{col}");

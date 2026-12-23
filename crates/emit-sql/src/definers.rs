@@ -1054,6 +1054,7 @@ impl Sql<'_> {
     }
 
     fn def_emit_accessors(&self, defs: &mut Definers) -> R<()> {
+        let stops = Stops::new(self.s);
         for obj in &self.s.objects {
             if grant_relation(obj).is_none() {
                 continue;
@@ -1075,17 +1076,17 @@ impl Sql<'_> {
             }
             defs.named.insert(name);
             defs.fns.extend(self.accessor_definers(obj, !cond.is_empty()));
-            defs.add_each_once(self.admits_definer(obj)?);
-            defs.add_each_once(self.shown_accessors_definer(obj, !cond.is_empty())?);
+            defs.add_each_once(self.admits_definer(&stops, obj)?);
+            defs.add_each_once(self.shown_accessors_definer(&stops, obj, !cond.is_empty())?);
         }
         Ok(())
     }
 
-    fn shown_accessors_definer(&self, obj: &Object, conditional: bool) -> R<Option<GenFn>> {
+    fn shown_accessors_definer(&self, stops: &Stops<'_>, obj: &Object, conditional: bool) -> R<Option<GenFn>> {
         let Some(read) = object_select_policy_perm(obj) else { return Ok(None) };
         let policy = Sql { definer_body: false, ..self.statement_asking() };
         let virt = policy.virtual_levels()?;
-        let row = |pred: &str| format!("EXISTS (SELECT 1 FROM {} WHERE {} = p_id AND ({pred}))", obj.table, obj.pk());
+        let row = |pred: &str| format!("EXISTS (SELECT 1 FROM {} WHERE {} = p_id AND ({}))", obj.table, obj.pk(), stops.before_calls(&policy, pred));
         let reads = row(&policy.admission_with_require(obj, read, self.s.owner_subject(leaf(obj)), &virt)?);
         let edits = policy.object_admission_for(obj, "update", &virt).map_or_else(|_| "false".to_string(), |pred| row(&pred));
         let named: Vec<String> = self
@@ -1117,11 +1118,11 @@ impl Sql<'_> {
         }))
     }
 
-    fn admits_definer(&self, obj: &Object) -> R<Option<GenFn>> {
+    fn admits_definer(&self, stops: &Stops<'_>, obj: &Object) -> R<Option<GenFn>> {
         let Some(sel) = object_select_policy_perm(obj) else { return Ok(None) };
         let policy = Sql { definer_body: false, ..self.statement_asking() };
         let virt = policy.virtual_levels()?;
-        let pred = policy.admission_with_require(obj, sel, self.s.owner_subject(leaf(obj)), &virt)?;
+        let pred = stops.before_calls(&policy, &policy.admission_with_require(obj, sel, self.s.owner_subject(leaf(obj)), &virt)?);
         let setting = quote_literal(self.claims_setting().0);
         Ok(Some(GenFn {
             name: format!("{}_admits", obj.table),
@@ -1231,6 +1232,7 @@ impl Sql<'_> {
     }
 
     fn def_emit_structural_accessors(&self, defs: &mut Definers) -> R<()> {
+        let stops = Stops::new(self.s);
         for obj in self.s.objects.iter().filter(|o| scopes_its_level(o)) {
             let name = format!("{}_accessors", obj.table);
             if defs.named.contains(&name) {
@@ -1249,8 +1251,8 @@ impl Sql<'_> {
             }
             defs.named.insert(name);
             defs.fns.push(d);
-            defs.add_each_once(self.admits_definer(obj)?);
-            defs.add_each_once(self.shown_accessors_definer(obj, false)?);
+            defs.add_each_once(self.admits_definer(&stops, obj)?);
+            defs.add_each_once(self.shown_accessors_definer(&stops, obj, false)?);
         }
         Ok(())
     }

@@ -7,9 +7,9 @@ object shelf {
   table shelves
   scoped estate
   permission view = @scoped @rls maps select
-  permission moving = @claim("act", "move") and @row(state, "open") @rls
-  permission sorting = @claim("act", "sort") + (@claim("act", "tidy") and @claim("desk", "front")) @rls
-  permission lending = @claim("act", "lend") + (@within(estate) and @row(state, "open")) @rls
+  permission moving = @claim("act", "move") and @row(state, "open") @rls predicate
+  permission sorting = @claim("act", "sort") + (@claim("act", "tidy") and @claim("desk", "front")) @rls predicate
+  permission lending = @claim("act", "lend") + (@within(estate) and @row(state, "open")) @rls predicate
 }
 object room {
   table rooms
@@ -17,7 +17,7 @@ object room {
   relation shelf: shelf via object shelf->moving on shelf_id
   relation sorted: shelf via object shelf->sorting on shelf_id
   permission view = @scoped @rls maps select
-  permission clearing = shelf + (sorted and @claim("desk", "front")) @rls
+  permission clearing = shelf + (sorted and @claim("desk", "front")) @rls predicate
 }
 "#;
 
@@ -103,14 +103,14 @@ object left {
   scoped estate
   relation other: right via object right->seen on right_id
   permission view = (@within(estate) and @row(state, "open")) + (@claim("act", "read") and other) @rls maps select
-  permission seen = @claim("act", "read") and other @rls
+  permission seen = @claim("act", "read") and other @rls predicate
 }
 object right {
   table rights
   scoped estate
   relation other: left via object left->seen on left_id
   permission view = @scoped @rls maps select
-  permission seen = @claim("act", "read") + other @rls
+  permission seen = @claim("act", "read") + other @rls predicate
 }
 "#;
     let s = parse(src).expect("parses");
