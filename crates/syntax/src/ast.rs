@@ -974,6 +974,8 @@ pub struct ViaObject {
     pub pinned: bool,
     /// `asked once at claim <key>`: a policy asks the borrow once a statement for the rows whose `col` holds the claim's value.
     pub asked_at: Option<String>,
+    /// `asked together in setting <name>`: a policy asks the borrow once a statement for every row the setting `request.<name>` names.
+    pub asked_in: Option<String>,
     /// `admits <op>`: the borrow asks whether the object's policies for the operation admit the row, its admit arms and its `require` included.
     pub admits: Option<String>,
 }
@@ -987,6 +989,16 @@ impl ViaObject {
         match &self.op {
             Some(op) => format!("{}_can_{}_for_{}", self.object, self.verb, op),
             None => format!("{}_can_{}", self.object, self.verb),
+        }
+    }
+
+    /// Renders how a policy asks the borrow once a statement, as a spec writes it, or `None` where it asks it of each row.
+    #[must_use]
+    pub fn asked(&self) -> Option<String> {
+        match (&self.asked_at, &self.asked_in) {
+            (Some(key), _) => Some(format!("asked once at claim {key}")),
+            (None, Some(name)) => Some(format!("asked together in setting {name}")),
+            (None, None) => None,
         }
     }
 

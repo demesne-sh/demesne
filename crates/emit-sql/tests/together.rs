@@ -1,0 +1,117 @@
+use demesne_emit_sql::{Sql, definers_sql, validate, validate_warnings};
+use demesne_syntax::{Repr, Spec};
+
+fn spec(ids: &str, second: &str, words: &str, rule: &str) -> String {
+    format!(
+        "{ids}topology {{ level estate }}
+subject member {{ anchor estate; reach self; identifies sub; roles none }}
+object shelf {{
+  table shelves
+  scoped estate
+  relation keeper: member via keeper_id
+  permission view = @scoped @rls maps select
+  permission keeping = @scoped and keeper @rls predicate
+}}
+object page {{
+  table pages
+  scoped estate
+  relation shelf: member via object shelf->keeping on shelf_id{words}
+{second}  permission view = {rule} @rls maps select
+}}
+"
+    )
+}
+
+const ASKED: &str = " asked together in setting shelves_named";
+const VIEW: &str = "@scoped and shelf";
+
+fn compile(src: &str) -> Result<Spec, String> {
+    let s = demesne_syntax::parse(src).map_err(|e| e.to_string())?;
+    validate(&s).map_err(|e| e.to_string())?;
+    Ok(s)
+}
+
+fn emitted(src: &str) -> (String, String) {
+    let s = compile(src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    let sql = Sql::new(&s);
+    let policies = sql.emit_rls().expect("the policies compile").policies;
+    let page = policies.iter().find(|p| p.name == "pages_select").expect("a select policy").using.clone();
+    (page, definers_sql(&sql.emit_definers().expect("the definers compile")))
+}
+
+fn case(cast: &str) -> String {
+    format!(
+        "(CASE WHEN shelf_id IN (SELECT demesne_named.id{cast} FROM jsonb_array_elements_text(NULLIF(current_setting('request.shelves_named', true), '')::jsonb) AS demesne_named(id)) THEN shelf_id IN (SELECT auth.shelf_can_keeping_named_in_shelves_named()) ELSE auth.shelf_can_keeping(shelf_id) END)"
+    )
+}
+
+#[test]
+fn the_words_parse_after_the_column_and_after_a_borrowed_operation() {
+    let asked = |words: &str| -> Option<String> {
+        let s = demesne_syntax::parse(&spec("", "", words, VIEW)).unwrap_or_else(|e| panic!("{words:?}: {e}"));
+        let page = s.objects.iter().find(|o| o.name == "page").expect("the page object");
+        match &page.relations[0].repr {
+            Repr::Object(vo) => vo.asked(),
+            other => panic!("not a borrow: {other:?}"),
+        }
+    };
+    assert_eq!(asked(""), None);
+    assert_eq!(asked(ASKED).as_deref(), Some("asked together in setting shelves_named"));
+    assert_eq!(asked(" for select asked together in setting named").as_deref(), Some("asked together in setting named"));
+    for words in [" asked together at claim named", " asked together in named", " asked once in setting named", " asked together in setting"] {
+        assert!(demesne_syntax::parse(&spec("", "", words, VIEW)).is_err(), "{words:?}");
+    }
+}
+
+#[test]
+fn a_policy_asks_the_named_rows_together_and_any_other_row_as_before() {
+    for (ids, cast) in [("", ""), ("identifiers uuid\n", "::uuid")] {
+        let ((plain, before), (asked, now)) = (emitted(&spec(ids, "", "", VIEW)), emitted(&spec(ids, "", ASKED, VIEW)));
+        assert!(asked.contains(&case(cast)), "{asked}");
+        assert_eq!(asked.replace(&case(cast), "auth.shelf_can_keeping(shelf_id)"), plain, "the words change how the borrow is asked and nothing else");
+        assert!(now.contains("auth.shelf_can_keeping_named_in_shelves_named()"), "{now}");
+        assert!(!before.contains("named_in"), "{before}");
+    }
+}
+
+#[test]
+fn the_named_rows_are_judged_by_the_rule_each_row_is_judged_by() {
+    let (_, now) = emitted(&spec("", "", ASKED, VIEW));
+    let function = |name: &str| -> String {
+        let from = now.find(&format!("FUNCTION auth.{name}(")).unwrap_or_else(|| panic!("no {name} in {now}"));
+        now[from..].split("$$;").next().expect("a function's text").to_string()
+    };
+    let one = function("shelf_can_keeping");
+    let judged = one.split("shelves.id = p_shelf_id AND ").nth(1).and_then(|rest| rest.split(')').next()).expect("the rule of one row");
+    let together = function("shelf_can_keeping_named_in_shelves_named");
+    assert!(judged.contains("keeper_id") && together.contains(judged), "{judged}\n{together}");
+    assert!(together.contains("RETURNS SETOF text") && together.contains("SECURITY DEFINER") && together.contains("force_generic_plan"), "{together}");
+}
+
+#[test]
+fn a_borrow_is_asked_in_one_way() {
+    let e = compile(&spec("", "", " asked together in setting named asked once at claim shelf_written", VIEW)).expect_err("two ways at once");
+    assert!(!e.is_empty());
+    let e = compile(&spec("", "", " pinned asked together in setting named", VIEW)).expect_err("pinned");
+    assert!(e.contains("`pinned` asks it at a claim already"), "{e}");
+    let two = |words: &str| {
+        compile(&spec("", &format!("  relation rack: member via object shelf->keeping on shelf_id{words}\n"), ASKED, "@scoped and shelf and rack"))
+    };
+    for words in [" asked once at claim shelf_written", " asked together in setting others"] {
+        let e = two(words).expect_err(words);
+        assert!(e.contains("a borrow on a column is asked in one way"), "{e}");
+    }
+    two(ASKED).expect("the same words twice compile");
+}
+
+#[test]
+fn words_no_policy_uses_are_warned_of_and_make_no_function() {
+    let unused = spec("", "", ASKED, "@scoped");
+    let warned = |src: &str| {
+        let s = compile(src).expect("compiles");
+        validate_warnings(&s).iter().any(|w| w.to_string().contains("`asked together in setting shelves_named`, and no policy"))
+    };
+    assert!(warned(&unused));
+    assert!(!warned(&spec("", "", ASKED, VIEW)));
+    assert!(!emitted(&unused).1.contains("named_in"));
+}

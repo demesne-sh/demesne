@@ -206,7 +206,8 @@ pub fn validate_warnings(s: &Spec) -> Vec<Finding> {
 /// carrying no such claim leaves undecided: where an undecided term counts as holding, which refuses the request, and
 /// under a `not` that widens the rule, which reads it as false and admits the request. A term whose claim is in
 /// `carried` is never undecided, so neither is named for it. A term the object's own scope keeps from ever holding. An `outline` function whose
-/// name Postgres would cut short. A borrow `asked once at claim` that no policy asks by its column.
+/// name Postgres would cut short. A borrow `asked once at claim` or `asked together in setting` that no
+/// policy asks by its column.
 #[must_use]
 pub fn validate_warnings_carrying(s: &Spec, carried: &BTreeSet<String>) -> Vec<Finding> {
     let sql = Sql::new(s);

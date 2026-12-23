@@ -278,11 +278,15 @@ impl Sql<'_> {
     }
 
     pub(crate) fn call_body(&self, select: &str, from: Option<&str>) -> String {
-        let binding = format!("(SELECT NULLIF(current_setting({}, true), '')::jsonb AS {CLAIMS} OFFSET 0) AS {CALL}", quote_literal(self.claims_setting().0));
+        let binding = self.call_claims();
         match from {
             None => format!("{select} FROM {binding}"),
             Some(from) => format!("{select} FROM {from}, {binding}"),
         }
+    }
+
+    pub(crate) fn call_claims(&self) -> String {
+        format!("(SELECT NULLIF(current_setting({}, true), '')::jsonb AS {CLAIMS} OFFSET 0) AS {CALL}", quote_literal(self.claims_setting().0))
     }
 
     fn claims_as_set(&self) -> String {
@@ -386,14 +390,8 @@ impl Sql<'_> {
             let relations = self.s.objects.iter().filter(|o| o.name == policy.object).flat_map(|o| &o.relations);
             let calls: BTreeMap<String, String> = relations
                 .filter_map(|r| match &r.repr {
-                    Repr::Object(vo) => vo.asked_at.as_ref().map(|key| (vo, self.id_claim(key))),
+                    Repr::Object(vo) => self.asked_once_a_statement(vo),
                     _ => None,
-                })
-                .map(|(vo, claim)| {
-                    let (f, col) = (format!("{}.{}", self.s.definer_schema(), vo.function_name()), &vo.col);
-                    let each = format!("{f}({col})");
-                    let asked = format!("(CASE WHEN {col} = {claim} THEN (SELECT {f}({claim})) ELSE {each} END)");
-                    (each, asked)
                 })
                 .collect();
             for (each, asked) in &calls {
@@ -403,21 +401,47 @@ impl Sql<'_> {
         }
     }
 
+    fn asked_once_a_statement(&self, vo: &ViaObject) -> Option<(String, String)> {
+        let (schema, col) = (self.s.definer_schema(), &vo.col);
+        let f = format!("{schema}.{}", vo.function_name());
+        let each = format!("{f}({col})");
+        let asked = match (&vo.asked_at, &vo.asked_in) {
+            (Some(key), _) => {
+                let claim = self.id_claim(key);
+                format!("(CASE WHEN {col} = {claim} THEN (SELECT {f}({claim})) ELSE {each} END)")
+            }
+            (None, Some(name)) => {
+                format!("(CASE WHEN {col} IN ({}) THEN {col} IN (SELECT {schema}.{}()) ELSE {each} END)", self.named_in(name), named_fn(vo, name))
+            }
+            (None, None) => return None,
+        };
+        Some((each, asked))
+    }
+
+    /// Returns the select of the ids a request names in the setting `request.<name>`, a JSON array of strings.
+    pub(crate) fn named_in(&self, name: &str) -> String {
+        format!(
+            "SELECT demesne_named.id{} FROM jsonb_array_elements_text(NULLIF(current_setting({}, true), '')::jsonb) AS demesne_named(id)",
+            self.s.id_cast(),
+            quote_literal(&format!("{DECLARED_SETTINGS}.{name}"))
+        )
+    }
+
     pub(crate) fn idle_asked_once(&self) -> Vec<demesne_syntax::Finding> {
         let Ok(res) = self.of_a_policy().rls_policies() else { return Vec::new() };
         let called = |o: &Object, call: &str| res.policies.iter().any(|p| p.object == o.name && (p.using.contains(call) || p.check.contains(call)));
         let marked = self.s.objects.iter().flat_map(|o| o.relations.iter().map(move |r| (o, r)));
         marked
             .filter_map(|(o, r)| match &r.repr {
-                Repr::Object(vo) => vo.asked_at.as_ref().map(|key| (o, r, vo, key)),
+                Repr::Object(vo) => vo.asked().map(|asked| (o, r, vo, asked)),
                 _ => None,
             })
             .filter(|(o, _, vo, _)| !called(o, &format!("{}.{}({})", self.s.definer_schema(), vo.function_name(), vo.col)))
-            .map(|(o, r, _, key)| {
+            .map(|(o, r, _, asked)| {
                 demesne_syntax::Finding::at(
                     r.pos.line,
                     format!(
-                        "relation {} of object {} is `asked once at claim {key}`, and no policy of the object asks it by its column, so the words change nothing: drop them",
+                        "relation {} of object {} is `{asked}`, and no policy of the object asks it by its column, so the words change nothing: drop them",
                         quote(&r.name),
                         quote(&o.name)
                     ),
@@ -434,6 +458,7 @@ impl Sql<'_> {
         let policy = self.of_a_policy();
         let mut res = policy.rls_policies()?;
         policy.claims_first(&mut res);
+        policy.borrows_asked_once(&mut res);
         Ok(res)
     }
 
@@ -1872,7 +1897,13 @@ impl Sql<'_> {
     }
 
     pub(crate) fn borrowed_by_its_rows(&self, vo: &ViaObject) -> Option<&Object> {
-        if !matches!(self.borrow, Borrow::ByRows) || self.definer_body || self.reads_per_call() || vo.admits.is_some() || vo.asked_at.is_some() {
+        if !matches!(self.borrow, Borrow::ByRows)
+            || self.definer_body
+            || self.reads_per_call()
+            || vo.admits.is_some()
+            || vo.asked_at.is_some()
+            || vo.asked_in.is_some()
+        {
             return None;
         }
         let other = self.s.object_by_name(&vo.object)?;
@@ -2288,4 +2319,8 @@ pub(crate) fn composition_probe(obj: &Object, vc: &ViaComposition) -> String {
     }
     conds.push(format!("hop.{} IS NOT NULL", vc.parent_col));
     format!("EXISTS (SELECT 1 FROM {} hop WHERE {})", vc.table, conds.join(" AND "))
+}
+
+pub(crate) fn named_fn(vo: &ViaObject, setting: &str) -> String {
+    format!("{}_named_in_{setting}", vo.function_name())
 }

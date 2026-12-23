@@ -1492,6 +1492,9 @@ impl Sql<'_> {
             _ => None,
         });
         for vo in related.chain(&proofs) {
+            if let Some(setting) = &vo.asked_in {
+                self.def_emit_named(defs, &stops, vo, setting, virt)?;
+            }
             let name = vo.function_name();
             if !defs.claim(&name) {
                 continue;
@@ -1516,6 +1519,31 @@ impl Sql<'_> {
                 defs.fns.push(GenFn { name, params, body, strict, ..Default::default() });
             }
         }
+        Ok(())
+    }
+
+    fn def_emit_named(&self, defs: &mut Definers, stops: &Stops<'_>, vo: &ViaObject, setting: &str, virt: &Virtual) -> R<()> {
+        let name = crate::rls::named_fn(vo, setting);
+        let Some(other) = self.s.object_by_name(&vo.object).filter(|_| defs.claim(&name)) else { return Ok(()) };
+        let call = self.per_call();
+        let rule = match &vo.admits {
+            Some(op) => call.object_admission_for(other, op, virt)?,
+            None => call.object_verb_predicate_for(other, &vo.verb, vo.op.as_deref().unwrap_or(""), virt)?,
+        };
+        let (table, pk) = (&other.table, other.pk());
+        let rows = format!(
+            "SELECT {table}.{pk} AS id FROM {table} WHERE {table}.{pk} = ANY(ARRAY({})) AND ({}) OFFSET 0",
+            self.named_in(setting),
+            stops.before_calls(&call, &rule)
+        );
+        defs.fns.push(GenFn {
+            name,
+            body: format!("BEGIN\n  RETURN QUERY SELECT demesne_admitted.id FROM {}, LATERAL ({rows}) AS demesne_admitted;\nEND", self.call_claims()),
+            returns: format!("SETOF {}", self.s.id_type()),
+            raw_body: true,
+            language: Language::Plpgsql,
+            ..Default::default()
+        });
         Ok(())
     }
 

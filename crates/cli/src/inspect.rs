@@ -117,6 +117,7 @@ fn relation_details(repr: &Repr) -> Value {
             ("Operation", r.op.clone().unwrap_or_default()),
             ("Pinned", r.pinned.to_string()),
             ("Asked once at", r.asked_at.clone().unwrap_or_default()),
+            ("Asked together in", r.asked_in.clone().unwrap_or_default()),
         ],
         Repr::MemberIn(r) => vec![
             ("Level", r.level.clone()),

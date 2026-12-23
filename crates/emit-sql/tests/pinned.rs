@@ -155,7 +155,7 @@ fn a_borrow_asked_once_at_two_claims_is_refused() {
         )
     };
     let e = compile(&two("rack_written")).expect_err("refused");
-    assert!(e.contains("a borrow is asked at one claim"), "{e}");
+    assert!(e.contains("a borrow on a column is asked in one way"), "{e}");
     compile(&two("shelf_written")).expect("the same claim twice compiles");
 }
 

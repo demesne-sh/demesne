@@ -1280,16 +1280,22 @@ impl Parser {
         };
         self.expect_kw("on")?;
         let col = self.ident()?;
-        let mut v = ViaObject { object, verb, col, op: None, pinned: false, asked_at: None, admits };
+        let mut v = ViaObject { object, verb, col, op: None, pinned: false, asked_at: None, asked_in: None, admits };
         if self.accept_kw("for") {
             v.op = Some(self.ident()?);
         }
         v.pinned = self.accept_kw("pinned");
         if self.accept_kw("asked") {
-            for word in ["once", "at", "claim"] {
+            let together = self.accept_kw("together");
+            for word in if together { ["in", "setting"].as_slice() } else { &["once", "at", "claim"] } {
                 self.expect_kw(word)?;
             }
-            v.asked_at = Some(self.ident()?);
+            let name = Some(self.ident()?);
+            if together {
+                v.asked_in = name;
+            } else {
+                v.asked_at = name;
+            }
         }
         Ok(Repr::Object(v))
     }
