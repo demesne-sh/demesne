@@ -583,7 +583,24 @@ fn terms_now_bind_a_reach(name: &str) -> bool {
     SPECS_WHERE_TERMS_NOW_BIND_A_GRANTS_REACH.contains(&name)
 }
 
-const SPECS_WHOSE_RULES_NOW_ASK_THEIR_CLAIMS_FIRST: [&str; 1] = ["examples/reach.demesne"];
+const SPECS_WHOSE_RULES_NOW_ASK_THEIR_CLAIMS_FIRST: [&str; 14] = [
+    "examples/reach.demesne",
+    "testdata/corpus/fixtures/2321d1d55ef94899.demesne",
+    "testdata/corpus/fixtures/2f4a4b27992963ac.demesne",
+    "testdata/corpus/fixtures/4c2822e405e27ca9.demesne",
+    "testdata/corpus/fixtures/4defb568343b553a.demesne",
+    "testdata/corpus/fixtures/4faddf656faa574d.demesne",
+    "testdata/corpus/fixtures/5694a9bf26f36803.demesne",
+    "testdata/corpus/fixtures/5966e3f5904f0e54.demesne",
+    "testdata/corpus/fixtures/9d92b124904847fd.demesne",
+    "testdata/corpus/fixtures/a1c736b0c0b31197.demesne",
+    "testdata/corpus/fixtures/aa53d054bb70c79f.demesne",
+    "testdata/corpus/fixtures/d3f046a02d4fbf38.demesne",
+    "testdata/corpus/fixtures/ecb283fd9aa3e340.demesne",
+    "testdata/corpus/fixtures/f75e81fcf7db0237.demesne",
+];
+
+const SPECS_THAT_ASK_A_COLUMN_AT_A_CLAIM_OF_ANOTHER_NAME: [&str; 2] = ["examples/agnostic.demesne", "examples/example.demesne"];
 
 fn admits_no_row_more(before: &[Outcome], now: &[Outcome]) -> bool {
     before.len() == now.len()
@@ -1035,6 +1052,72 @@ fn keeping_no_plan(now: &str) -> String {
     now.replace("\nSET plan_cache_mode = force_generic_plan\nAS $$", "\nAS $$")
 }
 
+fn with_yes_or_no_in_sql_as_v1_1_0(now: &str, before: &str) -> String {
+    const OPENS: &str = "AS $$\n#variable_conflict use_column\nBEGIN\n  RETURN ";
+    const ENDS: &str = ";\nEND\n$$";
+    let functions = |sql: &str| -> Vec<(String, String)> {
+        let objects = demesne_emit_sql::objects(sql).expect("the SQL splits into its objects");
+        objects
+            .into_iter()
+            .filter_map(|(object, stmt)| match object {
+                demesne_emit_sql::Object::Function(sig) => Some((sig.split('(').next().unwrap_or_default().to_string(), stmt)),
+                _ => None,
+            })
+            .collect()
+    };
+    let in_sql: BTreeSet<String> = functions(before).into_iter().filter(|(_, stmt)| stmt.contains("\nLANGUAGE sql\n")).map(|(name, _)| name).collect();
+    let mut out = now.to_string();
+    for (_, stmt) in functions(now).into_iter().filter(|(name, stmt)| in_sql.contains(name) && stmt.contains("\nRETURNS boolean\nLANGUAGE plpgsql\n")) {
+        let Some((head, answer)) = stmt.split_once(OPENS).and_then(|(head, rest)| Some((head, rest.strip_suffix(ENDS)?))) else { continue };
+        if answer.contains(";\n") {
+            continue;
+        }
+        let as_sql = format!("{}AS $$\n  SELECT {answer};\n$$", head.replacen("\nLANGUAGE plpgsql\n", "\nLANGUAGE sql\n", 1));
+        out = out.replacen(&stmt, &as_sql, 1);
+    }
+    out
+}
+
+/// The words of each statement in no order, brackets left out, and a claim written as the column that is held to it.
+fn words_of_each_statement(sql: &str) -> Vec<Vec<String>> {
+    let mut read = sql.to_string();
+    for opens in
+        ["(current_setting('request.jwt.claims', true)::json ->> '", "(NULLIF(current_setting('request.jwt.claims', true), '')::jsonb ->> '", "(CLAIM ->> '"]
+    {
+        while let Some(at) = read.find(opens) {
+            let key = at + opens.len();
+            let Some(len) = read[key..].find("')") else { break };
+            let name = read[key..key + len].to_string();
+            read.replace_range(at..key + len + "')".len(), &name);
+        }
+    }
+    let words = |stmt: &str| {
+        let mut words: Vec<String> = stmt.replace(['(', ')', ','], " ").split_whitespace().map(str::to_owned).collect();
+        words.sort_unstable();
+        words
+    };
+    read.split(";\n").map(words).collect()
+}
+
+fn words_more(from: &[Vec<String>], than: &[Vec<String>]) -> BTreeMap<String, usize> {
+    let mut counted: BTreeMap<String, usize> = BTreeMap::new();
+    for word in from.iter().flatten() {
+        *counted.entry(word.clone()).or_default() += 1;
+    }
+    for word in than.iter().flatten() {
+        if let Some(left) = counted.get_mut(word) {
+            *left = left.saturating_sub(1);
+        }
+    }
+    counted.retain(|_, left| *left > 0);
+    counted
+}
+
+fn words_changed(before: &str, now: &str) -> String {
+    let (before, now) = (words_of_each_statement(before), words_of_each_statement(now));
+    format!("{} statements, now {}; words gone {:?}, words new {:?}", before.len(), now.len(), words_more(&before, &now), words_more(&now, &before))
+}
+
 fn with_compositions_as_v1_1_0(now: &str, before: &str) -> (String, String) {
     let name = |sig: &str| sig.split('(').next().unwrap_or_default().to_string();
     let objects = |sql: &str| demesne_emit_sql::objects(sql).expect("the SQL splits into its objects");
@@ -1394,7 +1477,7 @@ fn the_sql_differs_from_v1_1_0_only_in_the_ways_this_release_states() {
         match (ddl_now(&src), ddl_before(&src)) {
             (Some((s, now)), Some(before)) => {
                 let now = without_the_listings_shown_to_a_caller(&now, &s);
-                let (now, before) = with_compositions_as_v1_1_0(&keeping_no_plan(&now), &before);
+                let (now, before) = with_compositions_as_v1_1_0(&with_yes_or_no_in_sql_as_v1_1_0(&keeping_no_plan(&now), &before), &before);
                 let before = with_triggers_searching_the_tables_schema(&before, s.table_schema());
                 let dropped: BTreeSet<String> =
                     demesne_emit_sql::Sql::new(&s).unused_definers().unwrap_or_else(|e| panic!("{name}: {e}")).into_iter().collect();
@@ -1408,10 +1491,13 @@ fn the_sql_differs_from_v1_1_0_only_in_the_ways_this_release_states() {
                 if terms_now_bind_a_reach(&name) {
                     assert_ne!(now_read, before_read, "{name}: no term binds a grant's reach here any more");
                     bound += 1;
-                } else if now_read != before_read {
-                    let at = now_read.bytes().zip(before_read.bytes()).take_while(|(n, b)| n == b).count();
-                    let near = |sql: &str| sql.chars().skip(at.saturating_sub(80)).take(240).collect::<String>();
-                    changed.insert(name, format!("before {:?}, now {:?}", near(&before_read), near(&now_read)));
+                } else if now_read != before_read && words_of_each_statement(&now_read) != words_of_each_statement(&before_read) {
+                    let gone = words_more(&words_of_each_statement(&before_read), &words_of_each_statement(&now_read));
+                    assert!(
+                        gone.is_empty() || SPECS_THAT_ASK_A_COLUMN_AT_A_CLAIM_OF_ANOTHER_NAME.contains(&name.as_str()),
+                        "{name}: a condition is gone: {gone:?}"
+                    );
+                    changed.insert(name, words_changed(&before_read, &now_read));
                 }
                 compared += 1;
                 reads += now.matches("(SELECT current_setting(").count() + now.matches("(SELECT NULLIF(current_setting(").count();
@@ -1421,9 +1507,9 @@ fn the_sql_differs_from_v1_1_0_only_in_the_ways_this_release_states() {
         }
     }
     assert_eq!(
-        changed.keys().map(String::as_str).collect::<Vec<_>>(),
-        SPECS_WHOSE_RULES_NOW_ASK_THEIR_CLAIMS_FIRST,
-        "the SQL changed beyond its claim reads, the callers its sets answer, pg_temp last, the triggers' tables schema, the functions since pruned, the listings shown to a caller, the parameters declared and named as ids retyped to the spec's ids, the store copy's renamed parameter, the claims a definer reads from its call, the compositions that judge each ancestor once a statement, the generic plans a PL/pgSQL function keeps, and the specs listed as asking a rule's claims first:\n{changed:#?}"
+        changed.keys().map(String::as_str).collect::<BTreeSet<_>>(),
+        SPECS_WHOSE_RULES_NOW_ASK_THEIR_CLAIMS_FIRST.into_iter().chain(SPECS_THAT_ASK_A_COLUMN_AT_A_CLAIM_OF_ANOTHER_NAME).collect(),
+        "the SQL changed beyond its claim reads, the callers its sets answer, pg_temp last, the triggers' tables schema, the functions since pruned, the listings shown to a caller, the parameters declared and named as ids retyped to the spec's ids, the store copy's renamed parameter, the claims a definer reads from its call, the compositions that judge each ancestor once a statement, the generic plans a PL/pgSQL function keeps, the yes and no of a function in PL/pgSQL, the order and brackets of conditions, a column asked at the claim it is held to, and the specs listed as asking a rule's claims first or a column at a claim of another name:\n{changed:#?}"
     );
     assert_eq!((compared, refused), (158, 187), "the specs both releases emit, and those both refuse");
     assert_eq!(bound, SPECS_WHERE_TERMS_NOW_BIND_A_GRANTS_REACH.len(), "every spec listed as changed is in the corpus");
