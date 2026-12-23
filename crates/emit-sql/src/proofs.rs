@@ -18,7 +18,7 @@ fn asked(s: &Spec, p: &ClaimProof) -> String {
 const NAME_BYTES: usize = 63;
 
 /// The names a spec gives its generated functions itself.
-fn chosen_names(o: &Object) -> impl Iterator<Item = &str> {
+pub(crate) fn chosen_names(o: &Object) -> impl Iterator<Item = &str> {
     let exports = o.exports.iter().map(|e| e.name.as_str());
     let probes = o.probes.iter().map(|p| p.name.as_str());
     let nearests = o.nearests.iter().map(|n| n.name.as_str());
@@ -82,7 +82,7 @@ fn turned_before_its_operand(before: &str, parts: &[Part]) -> bool {
     while let Some(start) = before[..at].rfind([' ', '\n', '(', ')']) {
         let word = &before[start + 1..at];
         match (before.as_bytes()[start], word) {
-            (_, "NOT") => return true,
+            (_, "NOT" | "END") => return true,
             (_, "AND" | "OR" | "WHERE" | "WHEN" | "THEN" | "ELSE" | "RETURN" | "SELECT") | (b'(', _) => return false,
             (b')', _) => match parts.iter().find(|p| p.close == start) {
                 Some(bracket) => at = bracket.open,
@@ -648,6 +648,7 @@ mod tests {
             ("NOT t.x IN (SELECT a FROM t WHERE (@))", vec![None]),
             ("NOT (a, b) IN (SELECT a, b FROM t WHERE (@))", vec![None]),
             ("NOT a AND x IN (SELECT a FROM t WHERE (@))", vec![admits]),
+            ("NOT CASE WHEN a THEN b ELSE c END IN (SELECT a FROM t WHERE (@))", vec![None]),
             ("NOT (x)::text IN (SELECT a FROM t WHERE (@))", vec![None]),
             ("NOT a ->> 'k' = ANY (SELECT a FROM t WHERE (@))", vec![None]),
             ("(NOT a) = b AND f(x) IN (SELECT a FROM t WHERE (@))", vec![admits]),

@@ -2,6 +2,7 @@ use crate::definers::Definers;
 use crate::genfn::Param;
 use crate::genfn::{Bound, DefinerArm, Execute, GenFn, Language, Security};
 use crate::hoist::Hoist;
+use crate::proofs::chosen_names;
 use crate::rls::{ELEMENT_COLUMN, Virtual, along_fn, leaf};
 use crate::tail::{Tail, rest_fn};
 use crate::{Binds, Sql};
@@ -17,12 +18,12 @@ const MEMO_HEAD_CHANGED: &str = "__demesne_memo_head_changed__";
 const MEMO_HEAD_KEPT: &str = "__demesne_memo_head_kept__";
 const NAME_BYTES: usize = 63;
 const MEMO_SLOTS: usize = 8;
-const MEMO_ENTRIES: usize = 64;
+const MEMO_ENTRIES: usize = 256;
 const MEMO_ONCE_BYTES: usize = 512;
 const ROUTE: &str = "demesne_route";
 use demesne_runtime::quote_literal;
 use demesne_syntax::{CompPath, Object, Perm, PermNode, Quantifier, Relation, Repr, RequiredOf, SomeScope, Subject, Term, ViaComposition};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 type R<T> = Result<T, String>;
@@ -316,7 +317,11 @@ fn remembered(setting: &str, access: &str, (marker, key): (&str, &str), judged: 
 {pad}    IF length({slot}) - length(replace({slot}, chr(4), '')) < {MEMO_ENTRIES} THEN
 {pad}      {slot} := {slot} || demesne_entry || CASE WHEN demesne_ok THEN 't' ELSE 'f' END;
 {pad}      {slot} := set_config({name}, {slot}, true);
-{pad}    ELSIF left({slot}, 1) <> 'h' THEN
+{pad}    ELSIF left({slot}, 1) = 'h' THEN
+{pad}      demesne_found := length({slot}) / 2;
+{pad}      {slot} := substr({slot}, demesne_found + strpos(substr({slot}, demesne_found), chr(4)) - 1) || demesne_entry || CASE WHEN demesne_ok THEN 't' ELSE 'f' END;
+{pad}      {slot} := set_config({name}, {slot}, true);
+{pad}    ELSE
 {pad}      {on} := false;
 {pad}      demesne_dir := overlay(demesne_dir PLACING {off} FROM demesne_at - 1 FOR 1);
 {pad}      demesne_dir := set_config({setting}, demesne_dir, true);
@@ -509,18 +514,25 @@ impl<'a> Sql<'a> {
 
     /// Emits what the paths' `@required_at` terms ask, once as a lower bound and once as an upper one.
     pub(crate) fn def_emit_required(&self, defs: &mut Definers, virt: &Virtual) -> R<()> {
+        let mut named: BTreeMap<String, (&str, &RequiredOf, bool)> = BTreeMap::new();
         for (obj, r) in self.s.relations() {
             let Repr::Composition(vc) = &r.repr else { continue };
-            for (_, asked) in vc.path.iter().flat_map(|path| path.along.leaves_deep()).filter_map(Term::required_at) {
-                self.required_bound(defs, virt, (obj, asked), false)?;
-                self.required_bound(defs, virt, (obj, asked), true)?;
+            let asked = vc.path.iter().flat_map(|path| path.along.leaves_deep()).filter_map(Term::required_at);
+            for (asked, upper) in asked.flat_map(|(_, asked)| [(asked, false), (asked, true)]) {
+                let name = required_fn(obj, asked, upper);
+                let bound = (obj.name.as_str(), asked, upper);
+                if named.get(&name) != Some(&bound) {
+                    self.refuse_the_name(defs, obj, &name)?;
+                    let call = Sql { upper, ..self.per_call() };
+                    defs.fns.push(call.required_definer(obj, asked, name.clone(), virt)?);
+                    named.insert(name, bound);
+                }
             }
         }
         Ok(())
     }
 
-    fn required_bound(&self, defs: &mut Definers, virt: &Virtual, (obj, asked): (&Object, &RequiredOf), upper: bool) -> R<()> {
-        let name = required_fn(obj, asked, upper);
+    fn refuse_the_name(&self, defs: &mut Definers, obj: &Object, name: &str) -> R<()> {
         if name.len() > NAME_BYTES {
             return Err(format!(
                 "object {}: a hop asks {name}, whose name is {} bytes, and Postgres cuts a name at {NAME_BYTES}",
@@ -528,9 +540,8 @@ impl<'a> Sql<'a> {
                 name.len()
             ));
         }
-        if defs.claim(&name) {
-            let call = Sql { upper, ..self.per_call() };
-            defs.fns.push(call.required_definer(obj, asked, name, virt)?);
+        if self.s.objects.iter().flat_map(chosen_names).any(|chosen| chosen == name) || !defs.claim(name) {
+            return Err(format!("object {}: a hop needs a function {name}, and another function of the spec has that name: rename it", quote(&obj.name)));
         }
         Ok(())
     }
@@ -539,7 +550,13 @@ impl<'a> Sql<'a> {
         let rule = match asked {
             RequiredOf::Permission(verb) => self.object_verb_predicate_for(obj, verb, "", virt)?,
             RequiredOf::Operation(op) => match mapped(obj, op) {
-                Some(pm) => self.perm_require_sql(obj, pm, self.s.owner_subject(leaf(obj)))?,
+                Some(pm) => {
+                    let require = self.perm_require_sql(obj, pm, self.s.owner_subject(leaf(obj)))?;
+                    match self.row_scope(obj, op, virt)? {
+                        scope if scope.is_empty() || require.is_empty() => require,
+                        scope => format!("{scope} AND ({require})"),
+                    }
+                }
                 None => String::new(),
             },
         };
@@ -810,6 +827,13 @@ impl<'a> Sql<'a> {
         Ok(())
     }
 
+    /// The caller's containment at a row a hop names, with the subjects that reach the object from above it.
+    fn row_scope(&self, obj: &Object, op: &str, virt: &Virtual) -> R<String> {
+        let obj_leaf = leaf(obj);
+        let branches = self.rls_subject_branches(obj, virt, obj_leaf, virt.contains(obj_leaf), self.s.object_references_staff(obj), op);
+        Ok(branches.beside_the_scope(self.rls_containment_block(obj, obj_leaf, &branches.inject, op)?))
+    }
+
     fn evaluator_body(&self, obj: &Object, pm: &Perm, virt: &Virtual, followed: &[&str]) -> R<String> {
         let rels = rels_of(obj);
         let cust_claim = self.s.owner_subject(leaf(obj)).map_or("", Subject::identifies);
@@ -844,10 +868,8 @@ impl<'a> Sql<'a> {
         if held.is_empty() {
             return Ok("false".into());
         }
-        let obj_leaf = leaf(obj);
-        let branches = self.rls_subject_branches(obj, virt, obj_leaf, virt.contains(obj_leaf), self.s.object_references_staff(obj), pm.maps());
         let mut conds = vec![format!("{}.{} = {}", obj.table, obj.pk(), self.hop_arg("record"))];
-        let block = branches.beside_the_scope(self.rls_containment_block(obj, obj_leaf, &branches.inject, pm.maps())?);
+        let block = self.row_scope(obj, pm.maps(), virt)?;
         if !block.is_empty() {
             conds.push(block);
         }

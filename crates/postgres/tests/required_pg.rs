@@ -99,8 +99,9 @@ fn a_route_holds_only_while_the_caller_passes_the_row_in_its_middle() {
     let shut = "INSERT INTO bars VALUES ('doc', 'mid', 'member', 'ann', 'e1', true, false, false)";
     let stuck = "INSERT INTO bars VALUES ('doc', 'mid', 'member', 'ann', 'e1', false, true, false)";
     let kept = "INSERT INTO bars VALUES ('doc', 'mid', 'member', 'ann', 'e1', false, false, true)";
+    let elsewhere = "UPDATE docs SET estate_id = 'e2' WHERE id = 'mid'";
     let gone = "DELETE FROM docs WHERE id = 'mid'";
-    let cases: [(&str, &str, &str, &str, &[&str]); 16] = [
+    let cases: [(&str, &str, &str, &str, &[&str]); 17] = [
         ("nothing bars the middle", "", "staff", "select", &["leaf", "low", "mid", "top"]),
         ("nothing bars the middle", "", "staff", "update", &["low", "top"]),
         ("nothing bars the middle", "", "staff", "delete", &["low", "top"]),
@@ -115,6 +116,7 @@ fn a_route_holds_only_while_the_caller_passes_the_row_in_its_middle() {
         ("the middle is gone", gone, "staff", "select", &["barred", "low", "top"]),
         ("the middle is gone", gone, "staff", "update", &["top"]),
         ("the middle is gone", gone, "staff", "delete", &["top"]),
+        ("the middle is another estate's", elsewhere, "staff", "select", &["barred", "low", "top"]),
         ("a claim the permission asks is not carried", "", "guest", "update", &["top"]),
         ("a claim the permission asks is not carried", "", "guest", "delete", &["top"]),
     ];

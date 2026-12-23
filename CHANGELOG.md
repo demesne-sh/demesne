@@ -16,7 +16,15 @@ object's `require` for the operation at the row a hop names, and
 `@required_at(<record column>, <permission>)` asks one `@rls predicate` permission
 there. A route then ends at a middle row that bars the caller. See `docs/chains.md`.
 In the syntax crate `Builtin` has the variant `RequiredAt`, with the enum `RequiredOf`
-and the method `Term::required_at`. A spec without the term compiles to the same SQL.
+and the method `Term::required_at`.
+
+### A chain goes on remembering
+
+A chain kept the answers of the first 64 ancestors and 64 paths of a statement, and
+judged every later one for each row. It now keeps 256 and drops the older half when
+they are full, as long as answers are asked twice. A list whose rows come beside
+their siblings judges each route once at any size. See `docs/chains.md`. The function
+of every composition over a closure changes; the answers don't.
 
 ## v18.1.0
 

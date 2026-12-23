@@ -672,9 +672,67 @@ fn a_hop_asks_a_rule_of_the_row_it_names() {
     }
 }
 
+fn with_a_shelf(declared: &str, shelf: &str) -> String {
+    let hops = "(every h in shelf_hops(trail) (@slot(kind, \"live\") and @holds_at(shelf_id, rule)))";
+    let near = format!("  relation near: member via composition shelf_lends(below_id, above_id) path trail along {hops}\n");
+    let view = "some r in rules_live held rules_held (every s in rule_slots(rule) where role = \"require\" (@slot(kind, \"tree\") and near))";
+    let doc = asks_middle("@required_at(doc_id, may_pass)", &format!("  relation over: member via object shelf->reaches on shelf_id\n{declared}"));
+    format!("{doc}object shelf {{\n  table shelves\n  scoped estate\n  nested 0\n{near}  permission view = {view} @rls maps select\n{shelf}}}\n")
+}
+
+fn with_a_marker(term: &str, declared: &str) -> String {
+    let space = "closure paths(anc, des) base spaces(id, parent_id)\nobject space {\n  table spaces\n  level space\n  scoped estate > space\n  marker made_by from claim job_id confines update\n  permission see = @scoped @rls maps select\n}\nobject doc {";
+    asks_middle(term, &format!("  permission edit = {VIEW} @rls maps update\n{declared}"))
+        .replace("level estate }", "level estate level space parent estate }")
+        .replace("object doc {", space)
+        .replace("  scoped estate\n  nested", "  scoped estate > space\n  nested")
+}
+
+#[test]
+fn a_hop_s_operation_holds_the_row_s_scope_and_what_its_markers_are_lent_to() {
+    let (_, defs) = compiled(&asks_middle("@required_at(doc_id for select)", REQUIRED)).unwrap_or_else(|e| panic!("{e}"));
+    let require = "  require view = @claim(\"kind\", \"staff\")\n";
+    let (_, bare) = compiled(&asks_middle("@required_at(doc_id for select)", require)).unwrap_or_else(|e| panic!("{e}"));
+    for defs in [&defs, &bare] {
+        holds(&named(defs, "doc_required_for_select").body, &["docs.id = p_doc_id AND (estate_id = "]);
+    }
+    let lent =
+        "  require edit = @claim(\"kind\", \"staff\")\n  permission past = @claim(\"act\", \"close\") @rls predicate\n  lend markers for update to past\n";
+    let src = with_a_marker("@required_at(doc_id for update)", lent);
+    let (_, defs) = compiled(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    holds(&named(&defs, "doc_required_for_update").body, &["spaces_made_by_marker_admits", "'close'"]);
+}
+
+#[test]
+fn two_rules_of_a_hop_never_share_a_function() {
+    let both = "  permission may_pass = @claim(\"kind\", \"staff\") @rls predicate\n  permission may_pass_upper = @claim(\"kind\", \"guest\") @rls predicate\n";
+    let src = asks_middle("@required_at(doc_id, may_pass) and @required_at(doc_id, may_pass_upper)", both);
+    let err = compiled(&src).map(|(using, _)| using).expect_err("an upper bound and another rule's lower one have one name");
+    assert!(err.contains("needs a function doc_passes_may_pass_upper, and another function of the spec has that name"), "{err}");
+    let named_so = format!("{PASSES}  projection doc_passes_may_pass(id text) = @claim(\"act\", \"find\")\n");
+    let err = compiled(&asks_middle("@required_at(doc_id, may_pass)", &named_so)).map(|(using, _)| using).expect_err("a projection took the name");
+    assert!(err.contains("needs a function doc_passes_may_pass, and another function of the spec has that name"), "{err}");
+    compiled(&asks_middle("@required_at(doc_id, may_pass) and @required_at(doc_id, may_pass)", PASSES)).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn a_full_memo_drops_its_older_half_while_answers_are_asked_twice() {
+    let (_, defs) = emitted("  nested 0");
+    let body = &named(&defs, "doc_composition_lent").body;
+    for slot in ["demesne_slot", "demesne_paths"] {
+        holds(
+            body,
+            &[
+                &format!("IF length({slot}) - length(replace({slot}, chr(4), '')) < 256 THEN"),
+                &format!("ELSIF left({slot}, 1) = 'h' THEN"),
+                &format!("{slot} := substr({slot}, demesne_found + strpos(substr({slot}, demesne_found), chr(4)) - 1) || demesne_entry"),
+            ],
+        );
+    }
+}
+
 #[test]
 fn a_hop_s_rule_is_refused_where_it_would_ask_nothing_or_another_chain() {
-    let borrowed = "  relation over: doc via object doc->reaches on above_id\n  permission reaches = lent @rls predicate\n";
     let cases = [
         ("no permission", asks_middle("@required_at(doc_id, may_pass)", ""), "has no permission \"may_pass\""),
         ("a mapped permission", asks_middle("@required_at(doc_id, view)", ""), "is not marked `@rls predicate`"),
@@ -692,11 +750,27 @@ fn a_hop_s_rule_is_refused_where_it_would_ask_nothing_or_another_chain() {
         ),
         (
             "a chain in the require of a borrowed permission",
+            with_a_shelf(
+                "  permission may_pass = over @rls predicate\n",
+                "  permission reaches = @claim(\"kind\", \"staff\") @rls predicate\n  require reaches = @within(estate) and not near\n",
+            ),
+            "follows a chain itself, through doc.over -> shelf.near",
+        ),
+        (
+            "a chain in what the operation's markers are lent to",
+            with_a_marker(
+                "@required_at(doc_id for update)",
+                "  require edit = @claim(\"kind\", \"staff\")\n  permission past = lent @rls predicate\n  lend markers for update to past\n",
+            ),
+            "follows a chain itself, through doc.lent",
+        ),
+        (
+            "a chain in a listed projection",
             asks_middle(
                 "@required_at(doc_id, may_pass)",
-                "  relation over: doc via object doc->reaches on above_id\n  permission reaches = @claim(\"kind\", \"staff\") @rls predicate\n  require reaches = not lent\n  permission may_pass = over @rls predicate\n",
+                "  projection docs_lent(id text) = lent\n  permission may_pass = @claim(\"kind\", \"staff\") and @listed(docs_lent, id) @rls predicate\n",
             ),
-            "follows a chain itself, through doc.over -> doc.lent",
+            "follows a chain itself, through @listed(docs_lent) -> doc.lent",
         ),
         (
             "a require that follows a chain",
@@ -705,8 +779,8 @@ fn a_hop_s_rule_is_refused_where_it_would_ask_nothing_or_another_chain() {
         ),
         (
             "a chain behind a borrow",
-            asks_middle("@required_at(doc_id, may_pass)", &format!("{borrowed}  permission may_pass = over @rls predicate\n")),
-            "follows a chain itself, through doc.over -> doc.lent",
+            with_a_shelf("  permission may_pass = over @rls predicate\n", "  permission reaches = near @rls predicate\n"),
+            "follows a chain itself, through doc.over -> shelf.near",
         ),
         (
             "outside a path",

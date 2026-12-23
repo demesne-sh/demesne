@@ -3097,14 +3097,14 @@ fn required_at_fault(s: &Spec, o: &Object, asked: &RequiredOf) -> Option<String>
             let Some(require) = require else {
                 return Some(format!("object {} has no `require` for {op}, so the hop would ask nothing", quote(&o.name)));
             };
-            vec![&require.tree]
+            [&require.tree].into_iter().chain(trees_the_markers_are_lent_to(o, op)).collect()
         }
         RequiredOf::Permission(verb) => match o.perms.iter().find(|pm| pm.verb == *verb) {
             None => return Some(format!("object {} has no permission {}", quote(&o.name), quote(verb))),
             Some(pm) if !pm.predicate_only || !pm.has_layer("rls") => {
                 return Some(format!("permission {}.{verb} is not marked `@rls predicate`: a hop is asked one written for it", o.name));
             }
-            Some(pm) => [&pm.tree].into_iter().chain(o.require_for(verb).map(|rq| &rq.tree)).collect(),
+            Some(_) => trees_of_a_permission(o, verb),
         },
     };
     let (mut way, mut seen) = (Vec::new(), HashSet::new());
@@ -3116,23 +3116,52 @@ fn required_at_fault(s: &Spec, o: &Object, asked: &RequiredOf) -> Option<String>
     })
 }
 
-/// Whether the tree asks a composition that has a `path`, itself or through what it borrows, and the relations on the way there.
+fn trees_of_a_permission<'a>(o: &'a Object, verb: &str) -> Vec<&'a PermNode> {
+    let own = o.perms.iter().filter(|pm| pm.verb == verb).map(|pm| &pm.tree);
+    own.chain(o.require_for(verb).map(|rq| &rq.tree)).collect()
+}
+
+fn trees_the_markers_are_lent_to<'a>(o: &'a Object, op: &str) -> Vec<&'a PermNode> {
+    o.marker_lends_for(op).flat_map(|lend| trees_of_a_permission(o, &lend.verb)).collect()
+}
+
+/// Every tree a borrow of the object asks: the permission it names, or all that admits a row for the operation, and what the object's
+/// markers for the operation are lent to.
+fn trees_of_a_borrow<'a>(o: &'a Object, vo: &ViaObject) -> Vec<&'a PermNode> {
+    if let Some(op) = vo.admits.as_deref() {
+        let perms = o.perms.iter().filter(|pm| pm.maps() == op).map(|pm| &pm.tree);
+        let admits = o.admits.iter().filter(|a| a.ops.iter().any(|of| of == op)).map(|a| &a.tree);
+        return perms.chain(admits).chain(o.requires.iter().map(|rq| &rq.tree)).chain(trees_the_markers_are_lent_to(o, op)).collect();
+    }
+    let mapped = o.perms.iter().find(|pm| pm.verb == vo.verb).map_or("", Perm::maps);
+    let op = vo.op.as_deref().unwrap_or(mapped);
+    trees_of_a_permission(o, &vo.verb).into_iter().chain(trees_the_markers_are_lent_to(o, op)).collect()
+}
+
+/// Whether the tree asks a composition that has a `path`, itself or through a borrow or a listed projection, and the way there.
 fn way_to_a_chain<'a>(s: &'a Spec, o: &'a Object, tree: &'a PermNode, way: &mut Vec<String>, seen: &mut HashSet<(&'a str, String)>) -> bool {
     for t in tree.leaves_deep() {
-        let Some(r) = o.relations.iter().find(|r| r.name == t.ident()) else { continue };
-        way.push(format!("{}.{}", o.name, r.name));
-        let follows = match &r.repr {
-            Repr::Composition(vc) => vc.path.is_some(),
-            Repr::Object(vo) => s.object_by_name(&vo.object).filter(|other| seen.insert((&other.name, vo.function_name()))).is_some_and(|other| {
-                let op = vo.admits.as_deref();
-                let perms = other.perms.iter().filter(|pm| op.map_or(pm.verb == vo.verb, |op| pm.maps() == op)).map(|pm| &pm.tree);
-                let requires = other.requires.iter().filter(|rq| op.is_some() || rq.verb == vo.verb).map(|rq| &rq.tree);
-                let admits = other.admits.iter().filter(|a| op.is_some_and(|op| a.ops.iter().any(|o| o == op))).map(|a| &a.tree);
-                perms.chain(requires).chain(admits).any(|tree| way_to_a_chain(s, other, tree, way, seen))
-            }),
-            _ => false,
+        let (step, asked) = if let Some((name, _)) = t.listed() {
+            let listed = s.objects.iter().find_map(|of| of.projections.iter().find(|p| p.name == name).map(|p| (of, p)));
+            (format!("@listed({name})"), listed.map(|(of, p)| (of, p.name.clone(), vec![&p.tree])))
+        } else {
+            let Some(r) = o.relations.iter().find(|r| r.name == t.ident()) else { continue };
+            let step = format!("{}.{}", o.name, r.name);
+            match &r.repr {
+                Repr::Composition(vc) if vc.path.is_some() => {
+                    way.push(step);
+                    return true;
+                }
+                Repr::Object(vo) => (step, s.object_by_name(&vo.object).map(|of| (of, vo.function_name(), trees_of_a_borrow(of, vo)))),
+                _ => continue,
+            }
         };
-        if follows {
+        let Some((of, function, trees)) = asked else { continue };
+        if !seen.insert((&of.name, function)) {
+            continue;
+        }
+        way.push(step);
+        if trees.into_iter().any(|tree| way_to_a_chain(s, of, tree, way, seen)) {
             return true;
         }
         way.pop();

@@ -79,11 +79,13 @@ binds a slot, and only there. Anything else is refused.
 rule in the route names, and the caller may be barred there. `@required_at` asks
 whether the caller passes the row a hop names. It has two forms:
 
-- `@required_at(<record column> for <operation>)` asks the object's whole
-  `require` for the operation.
+- `@required_at(<record column> for <operation>)` asks the object's `require`
+  for the operation, with the markers it holds, and that the row is inside the
+  caller's containment. It does not ask `require written update`, which judges
+  the row a change leaves.
 - `@required_at(<record column>, <permission>)` asks one permission of the
   object, marked `@rls predicate`. Use it where a hop should ask less than the
-  whole `require`: a change whose route passes a row the caller can't read but
+  `require`: a change whose route passes a row the caller can't read but
   isn't barred from changing, say.
 
 ```
@@ -179,13 +181,14 @@ slots for ancestors, `.memo_0` to `.memo_7`, and, where a route has a path,
 eight for paths, `.memo_p0` to `.memo_p7`, beside `.memo_once`, which notes the
 tokens asked once in at most 512 bytes. That is a fixed set of names however
 many statements run, which matters because a session never frees a setting's
-name. Each slot holds one token's answers, at most 64. A new token takes the
+name. Each slot holds one token's answers, at most 256. A new token takes the
 next slot in turn, so the eight cover the call sites one statement asks: an
 update asks its edit rule's composition and its read rule's, in its check as
-well as its filter. A token whose first 64 ancestors are never asked twice stops
-keeping ancestors, and one whose first 64 paths are never asked twice stops
-keeping paths, each for the rest of its statement; one that keeps neither stops
-asking the memo. The answers are kept with the exact text of the claims, of each
+well as its filter. A full slot drops the older half of its answers if any of
+them was asked twice, and starts counting again; so rows that come beside each
+other share an answer however many the statement reads. A token whose answers
+are never asked twice while a slot fills stops keeping ancestors, or paths, for
+the rest of its statement; one that keeps neither stops asking the memo. The answers are kept with the exact text of the claims, of each
 `request.<name>` setting the rule reads, and of the statement's start time: each
 call compares every setting with its copy, and if any of them changes, even
 within a statement, the memo starts again and takes its copies afresh. Postgres
