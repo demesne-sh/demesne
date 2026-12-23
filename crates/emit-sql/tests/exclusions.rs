@@ -294,3 +294,26 @@ fn a_listing_whose_exclusion_only_claims_answer_has_no_empty_group() {
     assert!(all.contains("FROM bars x") || all.contains("JOIN bars x"), "the listing asks the exclusion:\n{all}");
     assert!(all.contains("a.principal_kind IN ('member') AND (false))") && !all.contains("AND ())"), "{all}");
 }
+
+#[test]
+fn a_listing_whose_exclusion_judges_a_passing_person_has_no_empty_list() {
+    let held = BARRED.replace("  kind \"member\" named\n", "  kind \"team\" held teams_held\n").replace("person member", "person caller");
+    let src = spec(&format!("subject caller {{ transient; identifies visitor_id }}\n{held}"), &format!("{COVERS}{READS}"));
+    let s = demesne_syntax::parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    demesne_emit_sql::validate(&s).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    let all = demesne_emit_sql::definers_sql(&Sql::new(&s).emit_definers().expect("the definers compile"));
+    assert!(all.contains("(false AND (false))") && !all.contains("IN ()"), "{all}");
+}
+
+#[test]
+fn a_kind_only_a_claim_answers_is_warned_of_where_a_read_is_listed() {
+    let held = BARRED.replace("named\n", "named\n  kind \"team\" held teams_held\n");
+    let warned = |clauses: &str| -> Vec<String> {
+        let src = spec(&held, clauses);
+        let s = demesne_syntax::parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        demesne_emit_sql::validate_warnings(&s).iter().map(ToString::to_string).filter(|w| w.contains("a listing of who may read")).collect()
+    };
+    let asked = warned(&format!("{COVERS}{READS}"));
+    assert_eq!(asked.len(), 1, "{asked:#?}");
+    assert!(asked[0].contains("exclusion \"barred\" kind \"team\": a listing of who may read docs keeps whom it names"), "{asked:#?}");
+}

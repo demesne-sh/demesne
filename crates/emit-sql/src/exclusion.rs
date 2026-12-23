@@ -6,7 +6,7 @@ use demesne_gocompat::quote;
 use demesne_model::SpecExt;
 use demesne_model::analysis::object_select_policy_perm;
 use demesne_runtime::quote_literal;
-use demesne_syntax::{ExcludedBy, ExcludedUse, Exclusion, Object, RoleStore, Term};
+use demesne_syntax::{ExcludedBy, ExcludedUse, Exclusion, Finding, Object, RoleStore, Term};
 use std::fmt::Write as _;
 
 type R<T> = Result<T, String>;
@@ -200,6 +200,9 @@ impl Judged<'_> {
 
     fn a_person(&self, sql: &Sql<'_>, spared: Option<&str>) -> String {
         let kinds: Vec<String> = self.person_kinds(sql).iter().map(|k| quote_literal(k)).collect();
+        if kinds.is_empty() {
+            return "false".into();
+        }
         let not_spared = spared.map(|col| format!(" AND {col} IS DISTINCT FROM a.principal_id")).unwrap_or_default();
         format!("a.principal_kind IN ({}){not_spared}", kinds.join(", "))
     }
@@ -378,6 +381,36 @@ impl Sql<'_> {
                     judged.a_person(self, spared.as_deref())
                 )
                 .expect("fmt::Write for String never fails");
+            }
+        }
+        out
+    }
+
+    /// Each `held` kind with no rolestore whose exclusion a listed read asks: the listing cannot tell who holds it.
+    pub(crate) fn unlisted_holders(&self) -> Vec<Finding> {
+        let mut out = Vec::new();
+        for x in &self.s.exclusions {
+            let asks = |o: &&Object| o.point_checkable() && self.exclusions_of_the_read(o).iter().any(|(j, _)| j.exclusion.name == x.name);
+            let mut tables: Vec<&str> = Vec::new();
+            for o in self.s.objects.iter().filter(asks) {
+                if !tables.contains(&o.table.as_str()) {
+                    tables.push(&o.table);
+                }
+            }
+            if tables.is_empty() {
+                continue;
+            }
+            for k in &x.kinds {
+                let ExcludedBy::Held { claim, store: None } = &k.by else { continue };
+                out.push(Finding::at(
+                    x.pos.line,
+                    format!(
+                        "exclusion {} kind {}: a listing of who may read {} keeps whom it names, though the policy refuses them, because only the claim {claim} says who holds one. Write `held {claim} by <rolestore>` if a rolestore says it too, or tell whoever reads the listing that it is not the last word",
+                        quote(&x.name),
+                        quote(&k.kind),
+                        tables.join(", ")
+                    ),
+                ));
             }
         }
         out

@@ -44,6 +44,11 @@ and earlier wrote `AND ()` into the listing of an object it covers, which
 Postgres refuses to load. It names nobody there now: whom only a claim excludes
 stays listed, as `docs/exclusions.md` says, and the policy refuses them.
 
+The same listing wrote `principal_kind IN ()` where the exclusion's person is a
+`transient` subject and no kind is `named`; that is mended too. `validate` now
+warns of a `held <claim>` kind with no rolestore on an exclusion that a listed
+read asks, since the listing keeps somebody the policy refuses.
+
 ### Breaking: a relation names subjects of one claim
 
 `relation x: a | b via <column>` compared the column with the claim of `a` alone,

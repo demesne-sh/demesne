@@ -210,6 +210,7 @@ pub fn validate_warnings_carrying(s: &Spec, carried: &BTreeSet<String>) -> Vec<F
     out.extend(sql.undecided(carried));
     out.extend(demesne_model::unshown_written_requires(s));
     out.extend(demesne_model::never_open(s));
+    out.extend(sql.unlisted_holders());
     out
 }
 

@@ -94,6 +94,7 @@ The person is the request's `sub`, the identity claim of the `person` subject.
 |---|---|
 | `named` | the id is theirs |
 | `held <claim>` | the claim's JSON array holds the id |
+| `held <claim> by <rolestore>` | the same, and [a listing](#who-is-listed) reads who holds it from the rolestore |
 | `member via <table>(<person>, <group>)` | a row puts them in the id, or beneath it with `through closure` |
 
 **A missing list binds.** For a grant, a request that carries no list of teams
@@ -192,7 +193,8 @@ out stay listed too, though the policy refuses them:
 - one excluded by something only a claim says. Write `held <claim> by
   <rolestore>` for roles, and the listing reads who holds one there. It counts
   only a role held for the exclusion's whole scope, since a narrower one is not
-  held in every request;
+  held in every request. `validate` warns of a `held` kind without one, on an
+  exclusion that a listed read asks;
 - anybody in a level's own listing, which is not filtered.
 
 `<table>_<exclusion>_excluded(<id>)` lists whom the row's exclusions name, with
