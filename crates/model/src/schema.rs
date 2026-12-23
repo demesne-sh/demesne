@@ -187,6 +187,9 @@ pub(crate) fn check_object_refs(s: &Spec, b: &mut Binder, o: &Object) {
             if let Some(m) = t.mode_col() {
                 b.req_col(&o.table, m, &format!("{oc} mode term"));
             }
+            if let Some((col, _)) = t.asked_on() {
+                b.req_col(&o.table, col, &format!("{oc} grant asked by"));
+            }
             if !t.self_col().is_empty() {
                 b.req_col(&o.table, t.self_col(), &format!("{oc} @self term"));
             }

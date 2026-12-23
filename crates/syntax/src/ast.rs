@@ -1381,8 +1381,18 @@ pub struct Term {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TermKind {
-    Ref { ident: String, walk_verb: Option<String> },
-    Mode { col: String, val: String, scope: Option<String> },
+    /// A relation, or a grant relation's access class. `on` holds `on <column> or <key>` after a grant relation: the grants asked are those
+    /// of the row the column names, and the row's own where it is null.
+    Ref {
+        ident: String,
+        walk_verb: Option<String>,
+        on: Option<(String, String)>,
+    },
+    Mode {
+        col: String,
+        val: String,
+        scope: Option<String>,
+    },
     Grant(String),
     Builtin(Builtin),
 }
@@ -1646,6 +1656,15 @@ impl Term {
         match &self.kind {
             TermKind::Ref { ident, .. } => ident,
             _ => "",
+        }
+    }
+
+    /// Returns the column and the key of `<grant relation> on <column> or <key>`.
+    #[must_use]
+    pub fn asked_on(&self) -> Option<(&str, &str)> {
+        match &self.kind {
+            TermKind::Ref { on: Some((column, key)), .. } => Some((column, key)),
+            _ => None,
         }
     }
 
@@ -2019,8 +2038,9 @@ impl Term {
         match &self.kind {
             TermKind::Grant(g) => format!("via grant {g}"),
             TermKind::Builtin(b) => b.display(),
-            TermKind::Ref { ident, walk_verb: Some(v) } => format!("{ident}->{v}"),
-            TermKind::Ref { ident, walk_verb: None } => ident.clone(),
+            TermKind::Ref { ident, walk_verb: Some(v), .. } => format!("{ident}->{v}"),
+            TermKind::Ref { ident, walk_verb: None, on: Some((column, key)) } => format!("{ident} on {column} or {key}"),
+            TermKind::Ref { ident, walk_verb: None, on: None } => ident.clone(),
             TermKind::Mode { col, val, scope: None } => format!("mode {col} = {}", quote(val)),
             TermKind::Mode { col, val, scope: Some(s) } => format!("mode {col} = {} for {s}", quote(val)),
         }

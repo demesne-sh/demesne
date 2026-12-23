@@ -1596,7 +1596,13 @@ impl Parser {
             self.advance();
             walk_verb = Some(self.ident()?);
         }
-        Ok(Term { kind: TermKind::Ref { ident, walk_verb }, pos })
+        let mut on = None;
+        if walk_verb.is_none() && self.accept_kw("on") {
+            let column = self.ident()?;
+            self.expect_kw("or")?;
+            on = Some((column, self.ident()?));
+        }
+        Ok(Term { kind: TermKind::Ref { ident, walk_verb, on }, pos })
     }
 
     fn parse_declared(&mut self) -> PResult<PermNode> {

@@ -464,5 +464,5 @@ fn pruned_branches(n: &PermNode, comp: Pruning<'_>, bound: Bound) -> Pruned {
 
 #[must_use]
 pub fn term_ref(ident: &str) -> Term {
-    Term { kind: TermKind::Ref { ident: ident.to_string(), walk_verb: None }, pos: Pos::default() }
+    Term { kind: TermKind::Ref { ident: ident.to_string(), walk_verb: None, on: None }, pos: Pos::default() }
 }

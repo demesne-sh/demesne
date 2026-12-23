@@ -36,6 +36,7 @@ fn install_spec(db: &mut Client, at: &str, src: &str) {
          CREATE TABLE doc_routes (below_id text REFERENCES docs ON DELETE CASCADE, above_id text REFERENCES docs ON DELETE CASCADE, chain text, field text, trail text);
          CREATE TABLE trail_hops (trail text, doc_id text, rule text, kind text, field text);
          CREATE TABLE doc_names (doc_id text REFERENCES docs ON DELETE CASCADE, field text, named text, named_id text REFERENCES docs ON DELETE SET NULL);
+         CREATE TABLE doc_acl (doc_id text, principal_kind text, principal_id text, access text);
          RESET search_path;"
     ))
     .expect("fresh schemas and tables");
@@ -43,7 +44,7 @@ fn install_spec(db: &mut Client, at: &str, src: &str) {
         db.batch_execute(&stmt).unwrap_or_else(|e| panic!("apply: {:?}", e.as_db_error().map(|d| (d.message(), d.where_()))));
     }
     db.batch_execute(&format!(
-        "GRANT USAGE ON SCHEMA {at}_rows, {at}_auth TO {at}_caller; GRANT SELECT, UPDATE ON {at}_rows.docs TO {at}_caller; SET search_path = {at}_rows;
+        "GRANT USAGE ON SCHEMA {at}_rows, {at}_auth TO {at}_caller; GRANT SELECT, UPDATE, DELETE ON {at}_rows.docs TO {at}_caller; SET search_path = {at}_rows;
          INSERT INTO rule_slots VALUES
            ('read.edge', 'require', 'edge', ''), ('read.lend', 'require', 'lend', 'team'),
            ('read.unless', 'require', 'edge', ''), ('read.unless', 'except', 'lend', 'team'),
@@ -240,4 +241,53 @@ fn a_copy_is_asked_by_the_routes_and_the_names_of_the_record_it_copies() {
     let by_id = reads(&mut db, at, &format!("{copies}; {shares}"), "ann");
     assert!(by_id.contains("unless_one_copy") && !by_id.contains("borrower_copy"), "asked by its own id a copy has no routes: {by_id:?}");
     dropped(&mut db, at);
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_copy_is_asked_by_its_records_grants_in_a_rule_alone() {
+    let mut db = connect();
+    let src = |at: &str, on: &str| {
+        let slot = |access: &str| format!("(@slot(kind, \"edge\") and shared) + (@slot(kind, \"grant\") and grantee:{access}{on})");
+        let rule = |access: &str| {
+            format!("some r in rules_live (every s in rule_slots(rule) where role = \"require\" nonempty and none where role = \"except\" ({}))", slot(access))
+        };
+        format!(
+            "definers schema \"{at}_auth\"\ntables schema \"{at}_rows\"\ntopology {{ level estate }}\nsubject member {{ anchor estate; reach self; identifies sub; roles none }}\nobject doc {{\n  table docs\n  scoped estate\n  relation grantee: member via grant doc_acl(doc_id, principal_kind, principal_id, access)\n  relation shared: member via edge doc_shares(member_id, doc_id) key rule on root_id or id\n  permission view = grantee:read + {} @rls maps select\n  permission edit = grantee:write + {} @rls maps update blind\n  permission delete = grantee:delete + {} @rls maps delete blind\n}}\n",
+            rule("read"),
+            rule("write"),
+            rule("delete")
+        )
+    };
+    let rows = "INSERT INTO rule_slots VALUES ('given', 'require', 'grant', ''), ('unless', 'require', 'edge', ''), ('unless', 'except', 'grant', '');
+        INSERT INTO docs VALUES ('letting', 'e1', '{given}'), ('barring_all', 'e1', '{unless}'), ('plain', 'e1', '{}');
+        INSERT INTO docs SELECT id || '_copy', estate_id, rules_live, id FROM docs WHERE id IN ('letting', 'barring_all', 'plain');
+        INSERT INTO doc_shares SELECT m, 'barring_all', 'unless' FROM unnest(ARRAY['ann', 'bob']) m;
+        INSERT INTO doc_acl SELECT d, 'member', 'ann', a FROM unnest(ARRAY['letting', 'plain']) d, unnest(ARRAY['read', 'write', 'delete']) a;
+        INSERT INTO doc_acl SELECT 'barring_all', 'member', 'cat', a FROM unnest(ARRAY['read', 'write', 'delete']) a;
+        INSERT INTO doc_shares VALUES ('cat', 'barring_all', 'unless')";
+    let change = "UPDATE docs SET estate_id = estate_id RETURNING id";
+    let found = |db: &mut Client, at: &str, who: &str, sql: &str| -> Vec<String> {
+        tried(db, at, rows, who, sql).into_iter().filter(|id| ["letting", "barring_all", "plain"].iter().any(|of| id.starts_with(of))).collect()
+    };
+    let (at, by_id) = ("demesne_granted", "demesne_granted_by_id");
+    install_spec(&mut db, at, &src(at, " on root_id or id"));
+    install_spec(&mut db, by_id, &src(by_id, ""));
+    for sql in ["SELECT id FROM docs", change, "DELETE FROM docs RETURNING id"] {
+        let mut asked = |at: &str, who: &str| {
+            db.batch_execute(&format!("SET search_path = {at}_rows")).expect("the schema");
+            found(&mut db, at, who, sql)
+        };
+        assert_eq!(
+            asked(at, "ann"),
+            ["barring_all", "barring_all_copy", "letting", "letting_copy", "plain"],
+            "{sql}: let in to the copy by the rule, and not by the bare grant"
+        );
+        assert_eq!(asked(at, "bob"), ["barring_all", "barring_all_copy"], "{sql}: whom no grant names");
+        assert_eq!(asked(by_id, "ann"), ["barring_all", "barring_all_copy", "letting", "plain"], "{sql}: by its own id the copy misses whom the rule lets in");
+        assert!(!asked(at, "cat").contains(&"barring_all_copy".to_string()), "{sql}: barred from the record's copy");
+        assert!(asked(by_id, "cat").contains(&"barring_all_copy".to_string()), "{sql}: by its own id the copy misses whom the exception bars");
+    }
+    dropped(&mut db, at);
+    dropped(&mut db, by_id);
 }

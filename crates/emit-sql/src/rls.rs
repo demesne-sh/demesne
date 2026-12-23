@@ -1028,7 +1028,7 @@ impl Sql<'_> {
         if let Some((rel_name, access)) = grant_selector(t.ident(), rels) {
             let r = rels[rel_name];
             let Repr::Grant(vg) = &r.repr else { unreachable!() };
-            return self.emit_grant_relation_frags(obj, r, vg, access, cust_claim);
+            return self.emit_grant_relation_frags(obj, (r, vg), access, &grants_asked_of(obj, t), cust_claim);
         }
         if let Some(res) = self.rls_emit_builtin(obj, pm, t, rels, cust_claim) {
             return res;
@@ -1831,7 +1831,7 @@ impl Sql<'_> {
                 let call = format!("{}.{}({})", schema, self.borrow_fn(vo), vo.col);
                 Ok(vec![self.probed(&self.object_probe(obj, vo), call)])
             }
-            Repr::Grant(vg) => self.emit_grant_relation_frags(obj, r, vg, access_for(pm.maps()), cust_claim),
+            Repr::Grant(vg) => self.emit_grant_relation_frags(obj, (r, vg), access_for(pm.maps()), &grants_asked_of(obj, t), cust_claim),
             Repr::Conditions(c) => {
                 let element = if c.key.is_some() { format!("{ELEMENT}, ") } else { String::new() };
                 Ok(vec![format!("{}.{}({}.{}, {element}{})", schema, conditions_fn(obj, r), obj.table, c.on, self.claim_object(&c.claim))])
@@ -2000,21 +2000,14 @@ impl Sql<'_> {
         vec![definer_call(&format!("{}.{}_has_{}_role", self.s.definer_schema(), self.s.admin_name(), obj.name), &args)]
     }
 
-    fn emit_grant_frags(&self, obj: &Object, r: &Relation, vg: &ViaGrant, access: &str, cust_claim: &str) -> R<Vec<String>> {
+    fn emit_grant_frags(&self, obj: &Object, (r, vg): (&Relation, &ViaGrant), access: &str, row: &str, cust_claim: &str) -> R<Vec<String>> {
         let mut frags = Vec::new();
         for i in 0..r.types.len() {
             let (name, _, _, claim) = self.s.grant_rel_binding(obj, vg, r, i);
             if claim.is_empty() {
                 return Err(format!("grant relation {} kind {}: no subject resolves a claim", quote(&r.name), quote(&r.types[i])));
             }
-            let mut frag = format!(
-                "{}.{}({}, {}, {})",
-                self.s.definer_schema(),
-                name,
-                self.id_claim(&claim),
-                format_args!("{}.{}", obj.table, obj.pk()),
-                quote_literal(access)
-            );
+            let mut frag = format!("{}.{}({}, {}, {})", self.s.definer_schema(), name, self.id_claim(&claim), row, quote_literal(access));
             if !cust_claim.is_empty() && claim != cust_claim {
                 frag = format!("({} AND {} IS NULL)", frag, self.claim(cust_claim));
             }
@@ -2023,16 +2016,16 @@ impl Sql<'_> {
         Ok(frags)
     }
 
-    fn emit_grant_principal_frags(&self, obj: &Object, vg: &ViaGrant, access: &str) -> Vec<String> {
+    fn emit_grant_principal_frags(&self, obj: &Object, vg: &ViaGrant, access: &str, row: &str) -> Vec<String> {
         if vg.role.is_none() && !vg.anyone.as_ref().is_some_and(|anyone| anyone.admits_at(access)) {
             return Vec::new();
         }
-        vec![format!("{}.{}({}.{}, {})", self.s.definer_schema(), grant_role_or_anyone_definer_name(obj, vg), obj.table, obj.pk(), quote_literal(access))]
+        vec![format!("{}.{}({row}, {})", self.s.definer_schema(), grant_role_or_anyone_definer_name(obj, vg), quote_literal(access))]
     }
 
-    fn emit_grant_relation_frags(&self, obj: &Object, r: &Relation, vg: &ViaGrant, access: &str, cust_claim: &str) -> R<Vec<String>> {
-        let mut frags = self.emit_grant_frags(obj, r, vg, access, cust_claim)?;
-        frags.extend(self.emit_grant_principal_frags(obj, vg, access));
+    fn emit_grant_relation_frags(&self, obj: &Object, (r, vg): (&Relation, &ViaGrant), access: &str, row: &str, cust_claim: &str) -> R<Vec<String>> {
+        let mut frags = self.emit_grant_frags(obj, (r, vg), access, row, cust_claim)?;
+        frags.extend(self.emit_grant_principal_frags(obj, vg, access, row));
         Ok(frags)
     }
 
@@ -2357,6 +2350,13 @@ pub(crate) fn along_fn(table: &str, key_col: &str) -> String {
 
 pub(crate) fn keyed_edge_fn(obj: &Object, r: &Relation) -> String {
     format!("{}_{}_keyed", obj.name, r.name)
+}
+
+pub(crate) fn grants_asked_of(obj: &Object, t: &Term) -> String {
+    match t.asked_on() {
+        Some((column, key)) => crate::chains::first_of(&obj.table, column, key),
+        None => format!("{}.{}", obj.table, obj.pk()),
+    }
 }
 
 pub(crate) fn composition_probe(obj: &Object, vc: &ViaComposition) -> String {

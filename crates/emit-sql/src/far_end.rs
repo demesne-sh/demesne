@@ -38,7 +38,7 @@ fn renamed(n: &PermNode, names: &BTreeMap<&str, &str>) -> PermNode {
                 return leaf(t, TermKind::Builtin(Builtin::Declared(Box::new(scope.with_body(renamed(&scope.body, names))))));
             }
             match names.get(t.ident()) {
-                Some(name) => leaf(t, TermKind::Ref { ident: (*name).to_string(), walk_verb: None }),
+                Some(name) => leaf(t, TermKind::Ref { ident: (*name).to_string(), walk_verb: None, on: None }),
                 None => n.clone(),
             }
         }

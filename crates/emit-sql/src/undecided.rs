@@ -169,7 +169,7 @@ impl Walk<'_> {
     fn undecided_without(&self, obj: &Object, t: &Term) -> Option<String> {
         match &t.kind {
             TermKind::Builtin(Builtin::Claim { key, .. }) => Some(key.clone()),
-            TermKind::Ref { ident, walk_verb: None } => {
+            TermKind::Ref { ident, walk_verb: None, .. } => {
                 let r = obj.relations.iter().find(|r| &r.name == ident)?;
                 let Repr::Column(_) = &r.repr else { return None };
                 let sub = self.sql.s.subject_by_name(r.types.first()?)?;

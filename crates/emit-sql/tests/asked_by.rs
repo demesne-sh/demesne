@@ -78,3 +78,82 @@ fn a_keyed_edge_is_asked_by_the_column_and_by_the_key_where_it_is_null() {
         assert!(err.contains("only another column and the object's own key can be written there"), "{on}: {err}");
     }
 }
+
+const SLOT: &str = "@slot(kind, \"grant\") and grantee";
+
+fn granted(on: &str) -> String {
+    let rule = |access: &str| {
+        let slots = |quantifier: &str, role: &str| format!("{quantifier} s in rule_slots(rule) where role = \"{role}\" ({SLOT}{access}{on})");
+        format!("some r in rules_live (shared and {} and {})", slots("every", "require"), slots("none", "except"))
+    };
+    format!(
+        "topology {{ level estate }}\nsubject member {{ anchor estate; reach self; identifies sub; roles none }}\nobject doc {{\n  table docs\n  scoped estate\n  relation grantee: member via grant doc_acl(doc_id, principal_kind, principal_id, access)\n  relation shared: member via edge doc_shares(member_id, doc_id) key rule\n  permission view = grantee:read + {} @rls maps select\n  permission edit = grantee:write + {} @rls maps update blind\n  permission delete = grantee:delete + {} @rls maps delete blind\n  require view = @within(estate) and {}\n  require edit = @within(estate) and {}\n  require delete = @within(estate) and {}\n}}\n",
+        rule(":read"),
+        rule(":write"),
+        rule(":delete"),
+        rule(""),
+        rule(""),
+        rule("")
+    )
+}
+
+#[test]
+fn a_grant_in_a_rules_brackets_is_asked_by_the_record_and_the_bare_one_by_the_row() {
+    let (keyed, _) = compiled(&granted(" on root_id or id")).unwrap_or_else(|e| panic!("{e}"));
+    let (plain, _) = compiled(&granted("")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(keyed.len(), 6, "{keyed:?}");
+    for ((name, using), (_, without)) in keyed.iter().zip(&plain) {
+        let access = [("select", "read"), ("update", "write"), ("delete", "delete")].into_iter().find(|(op, _)| name.contains(op)).expect("an operation").1;
+        let (by_record, by_row) = (format!("COALESCE(docs.root_id, docs.id), '{access}')"), format!("docs.id, '{access}')"));
+        assert_eq!(using.matches(&by_record).count(), 1, "{name}: one pass asks for the rule and its exception: {using}");
+        let bare = usize::from(!name.contains("require"));
+        assert_eq!(using.replace(&by_record, "").matches(&by_row).count(), bare, "{name}: the bare term stays by the row: {using}");
+        assert_eq!(&using.replace("COALESCE(docs.root_id, docs.id)", "docs.id"), without, "{name}: only what the call passes changes");
+    }
+}
+
+#[test]
+fn a_grant_to_a_role_is_asked_by_the_record_too() {
+    let src = granted(" on root_id or id").replace("principal_id, access)\n", "principal_id, access) role \"team\" held teams\n");
+    let (keyed, _) = compiled(&src).unwrap_or_else(|e| panic!("{e}"));
+    let view = &keyed.iter().find(|(name, _)| name == "docs_select").expect("the select policy").1;
+    assert_eq!(view.matches("COALESCE(docs.root_id, docs.id), 'read')").count(), 2, "the caller's and the role's, in the one pass: {view}");
+}
+
+#[test]
+fn a_listing_names_the_grants_a_rules_brackets_ask() {
+    let listing = |on: &str| -> String {
+        let src: Vec<String> = granted("")
+            .lines()
+            .filter(|l| !["require ", "permission edit", "permission delete"].iter().any(|left_out| l.contains(left_out)))
+            .map(|l| {
+                if l.contains("permission view") {
+                    format!("  permission view = grantee:read + some r in rules_live (grantee:read{on}) @rls maps select")
+                } else {
+                    l.to_string()
+                }
+            })
+            .collect();
+        let (_, defs) = compiled(&src.join("\n")).unwrap_or_else(|e| panic!("{e}"));
+        defs.into_iter().filter(|d| d.name.contains("accessors")).map(|d| d.body).collect()
+    };
+    let (keyed, plain) = (listing(" on root_id or id"), listing(""));
+    let by_record = "doc_id = (SELECT COALESCE(docs.root_id, docs.id) FROM docs WHERE docs.id = p_id)";
+    assert!(keyed.contains(by_record), "{keyed}");
+    assert!(plain.contains("FROM doc_acl WHERE doc_id = p_id") && !plain.contains(by_record), "{plain}");
+}
+
+#[test]
+fn a_grant_is_asked_by_another_key_in_a_rules_brackets_alone() {
+    let swapped = |from: &str, to: &str| {
+        let src = granted("");
+        assert!(src.contains(from), "{from}");
+        compiled(&src.replacen(from, to, 1)).map(|_| ()).expect_err(to)
+    };
+    let err = swapped("view = grantee:read +", "view = grantee:read on root_id or id +");
+    assert!(err.contains("outside the brackets of a `some`"), "{err}");
+    let err = swapped("(shared and", "(shared on root_id or id and");
+    assert!(err.contains("\"shared\" is not a `via grant`"), "{err}");
+    let err = compiled(&granted(" on root_id or root_id")).map(|_| ()).expect_err("another key");
+    assert!(err.contains("only another column and the object's own key can be written there"), "{err}");
+}

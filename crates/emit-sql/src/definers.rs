@@ -3,7 +3,8 @@ use crate::chains::asked_by;
 use crate::error::Error;
 use crate::genfn::{Arg, Before, Bound, Calls, Execute, GenFn, Language, Param, binds_every, definer_call, grant_edge_exists, order_by_calls, render};
 use crate::rls::{
-    Virtual, along_fn, declared_fn, held_fn, keyed_edge_fn, membership_fn, nearest_own_fn, owner_col_present_pub, platform_role_fn, scopes_its_level,
+    Virtual, along_fn, declared_fn, grants_asked_of, held_fn, keyed_edge_fn, membership_fn, nearest_own_fn, owner_col_present_pub, platform_role_fn,
+    scopes_its_level,
 };
 use crate::rules_beside::RulesBeside;
 use crate::stops::Stops;
@@ -236,8 +237,8 @@ fn owner_excl_cond(vc: &ViaColumn) -> String {
     }
 }
 
-fn grant_accessor_branch(g: &ViaGrant) -> String {
-    let mut conds = vec![format!("{} = p_id", g.record_col)];
+fn grant_accessor_branch(g: &ViaGrant, row: &str) -> String {
+    let mut conds = vec![format!("{} = {row}", g.record_col)];
     if let Some(d) = &g.discrim_col {
         conds.push(format!("{d} = {}", quote_literal(g.discrim_val.as_deref().unwrap_or(""))));
     }
@@ -1768,7 +1769,7 @@ impl Sql<'_> {
             }
         }
         if !composed_tree && let Some((_, vg)) = grant_relation(obj) {
-            branches.push(grant_accessor_branch(vg));
+            branches.push(grant_accessor_branch(vg, "p_id"));
         }
         if let Some(rb) = self.role_accessor_branch(obj, &admin_excl) {
             branches.push(rb);
@@ -2014,7 +2015,11 @@ impl Sql<'_> {
         let kind = r.types.first().map_or("", String::as_str);
         match &r.repr {
             Repr::Column(vc) => Ok(owner_accessor_branch(&obj.table, obj.pk(), kind, vc, false)),
-            Repr::Grant(vg) => Ok(grant_accessor_branch(vg)),
+            Repr::Grant(vg) => {
+                let row =
+                    t.asked_on().map(|_| format!("(SELECT {} FROM {table} WHERE {table}.{} = p_id)", grants_asked_of(obj, t), obj.pk(), table = obj.table));
+                Ok(grant_accessor_branch(vg, row.as_deref().unwrap_or("p_id")))
+            }
             Repr::Group(g) => Ok(group_accessor_branch(&obj.table, obj.pk(), kind, g, &self.group_flat_name(obj, r, g))),
             Repr::Closure(c) => {
                 if let Some(other) = &c.from_column {

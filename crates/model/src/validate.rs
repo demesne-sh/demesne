@@ -3060,6 +3060,13 @@ fn validate_chains(s: &Spec) -> Vec<Finding> {
             let fault = asked_by_fault(o, r)?;
             Some(Finding::at(r.pos.line, format!("object {}: relation {} {fault}", quote(&o.name), quote(&r.name))))
         }));
+        let rels = rels_of(o);
+        let rules = o.perms.iter().map(|pm| (pm.pos.line, &pm.tree)).chain(o.requires.iter().map(|rq| (rq.pos.line, &rq.tree)));
+        let others = o.admits.iter().map(|a| &a.tree).chain(o.projections.iter().map(|p| &p.tree)).map(|tree| (o.pos.line, tree));
+        for (line, tree) in rules.chain(others) {
+            let faults = grants_asked_on_faults(o, tree, &rels);
+            errs.extend(faults.into_iter().map(|fault| Finding::at(line, format!("object {} {fault}", quote(&o.name)))));
+        }
         for (r, vc) in compositions(o) {
             errs.extend(
                 far_end_faults(s, o, vc)
@@ -3170,14 +3177,40 @@ fn compositions(o: &Object) -> impl Iterator<Item = (&Relation, &ViaComposition)
     })
 }
 
+fn asked_by_column_fault(o: &Object, column: &str, key: &str) -> Option<String> {
+    let holds = key == o.pk() && column != o.pk();
+    let pk = o.pk();
+    let what = "only another column and the object's own key can be written there";
+    (!holds).then(|| format!("is asked `on {column} or {key}`, but {what}: `on <column> or {pk}`"))
+}
+
+fn grants_asked_on_faults(o: &Object, tree: &PermNode, rels: &Rels) -> Vec<String> {
+    let bare = tree.leaves().into_iter().filter(|t| t.asked_on().is_some());
+    let outside = bare.map(|t| {
+        format!(
+            "uses {} outside the brackets of a `some` — a term by itself is asked of the row's own grants, and only a rule's can be asked by another key",
+            t.display()
+        )
+    });
+    let inside = tree.leaves_deep().into_iter().filter_map(|t| {
+        let (column, key) = t.asked_on()?;
+        let name = grant_selector(t.ident(), rels).map_or(t.ident(), |(name, _)| name);
+        let of_a_grant = rels.get(name).is_some_and(|r| matches!(r.repr, Repr::Grant(_)));
+        if !of_a_grant {
+            return Some(format!("uses {}, but {} is not a `via grant`: another relation says `on` where it is declared", t.display(), quote(name)));
+        }
+        asked_by_column_fault(o, column, key).map(|fault| format!("uses {}, which {fault}", t.display()))
+    });
+    outside.chain(inside).collect()
+}
+
 fn asked_by_fault(o: &Object, r: &Relation) -> Option<String> {
     let (column, key) = match &r.repr {
         Repr::Composition(vc) => vc.on.as_ref().map(|(column, key)| (column, key))?,
         Repr::Edge(e) => e.on.as_ref().zip(e.or_key.as_ref())?,
         _ => return None,
     };
-    (key != o.pk() || column == o.pk())
-        .then(|| format!("is asked `on {column} or {key}`, but only another column and the object's own key can be written there: `on <column> or {}`", o.pk()))
+    asked_by_column_fault(o, column, key)
 }
 
 fn far_end_faults(s: &Spec, o: &Object, vc: &ViaComposition) -> Vec<String> {

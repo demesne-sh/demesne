@@ -38,9 +38,11 @@ with the method `Term::gone`.
 ### A copy can be asked by its record's routes
 
 `on <column> or <key>` on a composition or a keyed edge asks it by that column, and by
-the object's key where it is null. A version whose routes are filed by its record alone was
+the object's key where it is null. A grant takes it at the term, inside a rule's
+brackets: `grantee:read on root_id or id`. A version whose routes are filed by its record alone was
 let in by no chain and barred by no exception through one. See `docs/chains.md`. In the
-syntax crate `ViaComposition` has the field `on` and `ViaEdge` the field `or_key`. A spec that doesn't write it compiles
+syntax crate `ViaComposition` has the field `on` and `ViaEdge` the field `or_key`, and `TermKind::Ref` the field
+`on`. A spec that doesn't write it compiles
 to the same SQL.
 
 ### A chain goes on remembering
