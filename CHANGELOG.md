@@ -11,6 +11,28 @@ now ask the claims first and as `IS TRUE`, and ask before a call for the claims
 that every way through the rule it calls needs. Who is admitted doesn't change.
 A policy that calls no generated function compiles to the same SQL.
 
+The ways in of an `or` and the conditions of an `and` are now asked cheapest first:
+tests of the row and the claims, then ways in that one value of a claim opens, then
+calls asked once a statement, then calls asked of each row. A call on a column that
+the same `and` holds equal to a claim is asked at the claim, once a statement. Every
+function that answers yes or no is written in PL/pgSQL, so that Postgres keeps its
+plan for the session where it planned a function in SQL again at each call. The
+policies' SQL changes and their answers don't. In the emit crate `GenFn` has the
+field `volatile`.
+
+### A borrow asked once for the row a request names
+
+`via object <object>-><verb> on <column> asked once at claim <claim>` asks the borrow
+once a statement for the rows whose column holds the claim, and of each other row as
+before. See `docs/borrowing.md`. In the syntax crate `ViaObject` has the field
+`asked_at`.
+
+### `@kept`: a column an update leaves as it was
+
+`require written update = @kept(<column>, …)` holds the written row's columns to the
+stored row's, also where the update waited for another's write. See
+`docs/require.md`. In the syntax crate `Builtin` has the variant `Kept`.
+
 ### A claim can be declared with its proof
 
 `prove claim <claim> = "<value>" by <object>-><permission> at claim <claim>`
@@ -25,7 +47,8 @@ has the field `proofs`.
 `outline claim <claim> except "<value>", ...` keeps the ways in that only other
 values of the claim open in functions, which a policy calls for a caller who
 carries one of them. A statement by anybody else no longer carries their text or
-sets up their claims. Who is admitted doesn't change. See `docs/claims.md`. A spec
+sets up their claims. What such a way in asks of the claims alone stays in the
+policy, where Postgres asks it once a statement. Who is admitted doesn't change. See `docs/claims.md`. A spec
 without the line compiles to the same SQL. In the syntax crate `Spec` has the
 field `outline`.
 

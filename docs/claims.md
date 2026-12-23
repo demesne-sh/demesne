@@ -95,6 +95,9 @@ the function `auth.entries_select_apart_1(entries)`, and the policy keeps one te
 before its call: that the claim holds `import`, `send` or `sweep`. Each way in
 keeps its own test inside the function. Who is admitted doesn't change.
 
+A call that a way in asks of the claims alone stays in the policy too, beside that
+test, where Postgres asks it once a statement and not once a row.
+
 A way in is taken out only where every path through it needs a value that
 `except` doesn't name, through the rules it borrows too. One that any other
 caller could take stays, as does one that calls an `external predicate`, whose
