@@ -38,8 +38,9 @@ fn install(db: &mut Client) {
          INSERT INTO badges SELECT 'b' || n, 'e1', CASE WHEN n % 2 = 0 THEN 'north' END, 'tin', 'old' FROM generate_series(1, 200) n;"
     ))
     .expect("fresh schemas and tables");
-    db.batch_execute(&demesne_emit_sql::definers_sql(&defs)).expect("the functions load");
-    db.batch_execute(&rls.sql()).expect("the policies load");
+    for stmt in [demesne_emit_sql::definers_sql(&defs), rls.enablement_sql(), rls.policy_sql(CALLER)] {
+        db.batch_execute(&stmt).unwrap_or_else(|e| panic!("{e:?}\n{stmt}"));
+    }
     db.batch_execute(&format!(
         "GRANT authenticated TO {CALLER}; GRANT USAGE ON SCHEMA demesne_kept_rows, demesne_kept_auth TO authenticated;
          GRANT SELECT, INSERT, UPDATE ON badges TO authenticated;"
