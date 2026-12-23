@@ -1078,7 +1078,6 @@ fn with_yes_or_no_in_sql_as_v1_1_0(now: &str, before: &str) -> String {
     out
 }
 
-/// The words of each statement in no order, brackets left out, and a claim written as the column that is held to it.
 fn words_of_each_statement(sql: &str) -> Vec<Vec<String>> {
     let mut read = sql.to_string();
     for opens in
