@@ -1142,6 +1142,14 @@ fn words_gone_and_new(name: &str, before: &str, now: &str) -> (Words, Words) {
     (gone, new)
 }
 
+fn words_changed(name: &str, before: &str, now: &str) -> Option<(Words, Words)> {
+    if now == before {
+        return None;
+    }
+    let (gone, new) = words_gone_and_new(name, before, now);
+    (!gone.is_empty() || !new.is_empty()).then_some((gone, new))
+}
+
 #[test]
 fn the_words_of_a_statement_tell_a_claim_from_a_column_of_its_name() {
     let claim = |key: &str| format!("(NULLIF(current_setting('request.jwt.claims', true), '')::jsonb ->> '{key}')");
@@ -1529,11 +1537,8 @@ fn the_sql_differs_from_v1_1_0_only_in_the_ways_this_release_states() {
                 if terms_now_bind_a_reach(&name) {
                     assert_ne!(now_read, before_read, "{name}: no term binds a grant's reach here any more");
                     bound += 1;
-                } else if now_read != before_read {
-                    let (gone, new) = words_gone_and_new(&name, &before_read, &now_read);
-                    if !gone.is_empty() || !new.is_empty() {
-                        changed.insert(name, (gone, new));
-                    }
+                } else if let Some(words) = words_changed(&name, &before_read, &now_read) {
+                    changed.insert(name, words);
                 }
                 compared += 1;
                 reads += now.matches("(SELECT current_setting(").count() + now.matches("(SELECT NULLIF(current_setting(").count();
