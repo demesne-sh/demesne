@@ -145,7 +145,7 @@ fn a_write_that_borrows_another_purpose_than_its_read_still_reaches_it() {
 const ESTATE: &str = "(SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id')";
 const MADE: &str = "(SELECT current_setting('request.jwt.claims', true)::json ->> 'made')";
 
-const ASKED_OF_THE_ESTATE: &str = "subject made { anchor estate; reach self; identifies made; roles none; transient set }
+const ASKED_OF_THE_ESTATE: &str = "subject made { anchor estate; reach self; identifies made; roles none; transient }
 object estate_rules {
   table estates
   scoped estate
@@ -197,7 +197,7 @@ fn a_call_under_a_not_stays_on_its_row() {
 #[test]
 fn a_way_in_costs_no_call_where_a_cheaper_one_opens() {
     let relations = "relation shelf: shelf via object shelf->lending on shelf_id\n  relation moved: shelf via object shelf->moving on shelf_id";
-    let got = policy(relations, "(@claim(\"desk\", null) and @row(state, \"kept\")) + shelf + moved");
+    let got = policy(relations, "(@claim(\"desk\", \"front\") and @row(state, \"kept\")) + shelf + moved");
     let at = |s: &str| got.find(s).unwrap_or_else(|| panic!("{s}: {got}"));
     assert!(at("'kept'") < at("can_moving(") && at("can_moving(") < at("can_lending("), "{got}");
 }
@@ -227,7 +227,7 @@ fn a_yes_or_no_function_another_calls_keeps_its_plan_and_one_only_a_policy_calls
     let s = parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
     let fns = Sql::new(&s).emit_definers().expect("the functions compile");
     let text = |name: &str| fns.iter().find(|f| f.name == name).unwrap_or_else(|| panic!("{name}")).create_sql();
-    let (called, asked) = (text("shelf_can_lending"), text("cupboard_can_open"));
+    let (called, asked) = (text("shelf_can_lending"), text("books_admits"));
     assert!(called.contains("LANGUAGE plpgsql") && called.contains("force_generic_plan") && called.contains("  RETURN EXISTS ("), "{called}");
     assert!(asked.contains("LANGUAGE sql") && asked.contains("auth.shelf_can_lending("), "{asked}");
 }

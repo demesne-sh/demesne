@@ -570,7 +570,7 @@ fn a_copy_public_cannot_run_is_called_only_with_the_callers_own_claim_and_never_
 #[test]
 fn a_function_that_runs_as_the_caller_calls_no_copy_the_caller_may_not_run() {
     let ways = ["sort", "move", "tidy"].map(|act| format!("(@claim(\"act\", \"{act}\") and @claim(\"desk\", \"front\") and some r in rules_live prefix \"read.\" held rules_held (every s in rule_slots(rule) where role = \"require\" (@slot(kind, \"share\") and shared) and terms))")).join(" + ");
-    let edit = format!("  ) @rls maps select\n  permission edit = {ways} @rls maps update\n}}\n\nobject space {{");
+    let edit = format!("  ) @rls maps select\n  permission edit = {ways} @rls maps update blind\n}}\n\nobject space {{");
     let (_, defs) = the_chains_example_with(|example| {
         let outlined =
             example.replace("object doc {", "outline claim act except \"plain\"\n\nobject doc {").replace("  ) @rls maps select\n}\n\nobject space {", &edit);

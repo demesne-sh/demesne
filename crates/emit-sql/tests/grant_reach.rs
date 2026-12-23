@@ -205,7 +205,7 @@ fn a_pinned_borrow_is_emitted_where_the_permission_names_the_grant() {
     let pinned = "(SELECT auth.memo_can_view((SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id')))";
     assert_eq!(
         pred,
-        format!("({STANDS} AND (({pinned}))) OR {REACH}"),
+        format!("{REACH} OR ({STANDS} AND (({pinned})))"),
         "the grant's holders pass by the named grant, and the pinned call binds only callers the scope holds"
     );
 }
