@@ -1,6 +1,6 @@
 use crate::Sql;
 use crate::error::Error;
-use crate::genfn::{Arg, Before, Bound, Execute, GenFn, Language, Param, binds_every, definer_call, grant_edge_exists, order_by_calls, render};
+use crate::genfn::{Arg, Before, Bound, Calls, Execute, GenFn, Language, Param, binds_every, definer_call, grant_edge_exists, order_by_calls, render};
 use crate::rls::{
     Virtual, along_fn, declared_fn, held_fn, keyed_edge_fn, membership_fn, nearest_own_fn, owner_col_present_pub, platform_role_fn, scopes_its_level,
 };
@@ -2778,29 +2778,23 @@ fn grant_group_matched(vg: &ViaGrant, obj: &Object, param: &str) -> Vec<String> 
 
 fn only_what_is_used(fns: Vec<GenFn>, asked: &[(String, &str)], callable: &BTreeSet<String>) -> Vec<GenFn> {
     let texts: Vec<String> = fns.iter().map(GenFn::create_sql).collect();
-    let calls: Vec<String> = fns.iter().map(|f| format!("{}.{}(", f.schema(), f.name)).collect();
-    let mut kept: Vec<bool> = fns
-        .iter()
-        .zip(&calls)
-        .map(|(f, call)| callable.contains(&f.name) || f.execute == Execute::Grantable || asked.iter().any(|(_, text)| text.contains(call.as_str())))
-        .collect();
-    loop {
-        let found: Vec<usize> = (0..fns.len()).filter(|&i| !kept[i] && (0..fns.len()).any(|j| kept[j] && j != i && texts[j].contains(&calls[i]))).collect();
-        if found.is_empty() {
-            break;
-        }
-        for i in found {
-            kept[i] = true;
-        }
-    }
+    let calls = Calls::of(&fns);
+    let from_outside = (0..fns.len()).filter(|&i| callable.contains(&fns[i].name) || fns[i].execute == Execute::Grantable);
+    let kept = calls.reached(&texts, from_outside.chain(asked.iter().flat_map(|(_, text)| calls.within(text))));
     fns.into_iter().zip(kept).filter_map(|(f, keep)| keep.then_some(f)).collect()
 }
 
 fn who_may_run(fns: &mut [GenFn], asked: &[(String, &str)], callable: &BTreeSet<String>) -> R<()> {
-    for f in fns.iter_mut().filter(|f| f.execute != Execute::Revoked && !callable.contains(&f.name)) {
-        let call = format!("{}.{}(", f.schema(), f.name);
-        f.execute = match (asked.iter().find(|(_, text)| text.contains(&call)), f.execute) {
-            (Some((who, _)), Execute::Grantable) => {
+    let calls = Calls::of(fns);
+    let mut first_to_ask: Vec<Option<&str>> = vec![None; fns.len()];
+    for (who, text) in asked {
+        for i in calls.within(text) {
+            first_to_ask[i].get_or_insert(who.as_str());
+        }
+    }
+    for (f, asker) in fns.iter_mut().zip(first_to_ask).filter(|(f, _)| f.execute != Execute::Revoked && !callable.contains(&f.name)) {
+        f.execute = match (asker, f.execute) {
+            (Some(who), Execute::Grantable) => {
                 return Err(format!(
                     "{who} calls {}.{}, which is for a role you grant: PUBLIC may not run it, so no policy or generated check may call it unless a spec line makes it callable",
                     f.schema(),

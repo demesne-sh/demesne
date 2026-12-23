@@ -1,6 +1,6 @@
 use crate::definers::Definers;
 use crate::genfn::Param;
-use crate::genfn::{Bound, DefinerArm, Execute, GenFn, Language, Security};
+use crate::genfn::{Bound, Calls, DefinerArm, Execute, GenFn, Language, Security};
 use crate::hoist::Hoist;
 use crate::proofs::chosen_names;
 use crate::rls::{ELEMENT_COLUMN, Virtual, along_fn, leaf};
@@ -114,19 +114,9 @@ pub(crate) fn memo_setting(schema: &str, name: &str) -> Option<String> {
     (crate::remembered::plain(schema) && crate::remembered::plain(name)).then(|| format!("demesne.{schema}.{name}.memo"))
 }
 
-fn settings_reached<'t>(fns: &[GenFn], texts: &'t [String], from: usize) -> BTreeSet<&'t str> {
-    let calls: Vec<String> = fns.iter().map(|f| format!("{}.{}(", f.schema(), f.name)).collect();
-    let mut reached = vec![false; fns.len()];
-    let mut queue = vec![from];
-    reached[from] = true;
-    while let Some(i) = queue.pop() {
-        let called: Vec<usize> = (0..fns.len()).filter(|&j| !reached[j] && texts[i].contains(&calls[j])).collect();
-        for j in called {
-            reached[j] = true;
-            queue.push(j);
-        }
-    }
-    (0..fns.len()).filter(|&i| reached[i]).flat_map(|i| settings_read(&texts[i])).filter(|name| !name.starts_with("demesne.")).collect()
+fn settings_reached<'t>(calls: &Calls, texts: &'t [String], from: usize) -> BTreeSet<&'t str> {
+    let reached = calls.reached(texts, [from]);
+    (0..texts.len()).filter(|&i| reached[i]).flat_map(|i| settings_read(&texts[i])).filter(|name| !name.starts_with("demesne.")).collect()
 }
 
 fn memo_head(names: &BTreeSet<&str>, head: &str) -> (String, String) {
@@ -141,11 +131,12 @@ fn memo_head(names: &BTreeSet<&str>, head: &str) -> (String, String) {
 
 pub(crate) fn memo_heads(mut fns: Vec<GenFn>, schema: &str) -> Vec<GenFn> {
     let texts: Vec<String> = fns.iter().map(GenFn::create_sql).collect();
+    let calls = Calls::of(&fns);
     let heads: Vec<Option<(String, String)>> = (0..fns.len())
         .map(|i| {
             fns[i].body.contains(MEMO_HEAD_CHANGED).then(|| {
                 let memo = memo_setting(schema, &fns[i].name).expect("a function whose body keeps a memo has a plain memo setting");
-                memo_head(&settings_reached(&fns, &texts, i), &format!("{memo}_head"))
+                memo_head(&settings_reached(&calls, &texts, i), &format!("{memo}_head"))
             })
         })
         .collect();
@@ -401,17 +392,9 @@ pub(crate) fn plans_kept(fns: Vec<GenFn>, chains: &[String]) -> Vec<GenFn> {
 
 fn chain_plans_kept(mut fns: Vec<GenFn>, chains: &[String]) -> Vec<GenFn> {
     let texts: Vec<String> = fns.iter().map(GenFn::create_sql).collect();
-    let calls: Vec<String> = fns.iter().map(|f| format!("{}.{}(", f.schema(), f.name)).collect();
-    let mut inside: Vec<bool> = fns.iter().map(|f| chains.contains(&f.name)).collect();
-    loop {
-        let found: Vec<usize> = (0..fns.len()).filter(|&i| !inside[i] && (0..fns.len()).any(|j| inside[j] && texts[j].contains(&calls[i]))).collect();
-        if found.is_empty() {
-            break;
-        }
-        for i in found {
-            inside[i] = true;
-            kept_plan(&mut fns[i]);
-        }
+    let inside = Calls::of(&fns).reached(&texts, (0..fns.len()).filter(|&i| chains.contains(&fns[i].name)));
+    for (f, _) in fns.iter_mut().zip(&inside).filter(|(f, inside)| **inside && !chains.contains(&f.name)) {
+        kept_plan(f);
     }
     called_inside(fns, &inside)
 }
