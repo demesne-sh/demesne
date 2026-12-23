@@ -82,7 +82,13 @@ fn the_named_rows_are_judged_by_the_rule_each_row_is_judged_by() {
         now[from..].split("$$;").next().expect("a function's text").to_string()
     };
     let one = function("shelf_can_keeping");
-    let judged = one.split("shelves.id = p_shelf_id AND ").nth(1).and_then(|rest| rest.split(')').next()).expect("the rule of one row");
+    let rest = one.split("shelves.id = p_shelf_id AND ").nth(1).expect("the rule of one row");
+    let mut depth = 0;
+    let end = rest.find(|c| {
+        depth += i32::from(c == '(') - i32::from(c == ')');
+        depth == 0
+    });
+    let judged = &rest[..=end.expect("the rule's brackets close")];
     let together = function("shelf_can_keeping_named_in_shelves_named");
     assert!(judged.contains("keeper_id") && together.contains(judged), "{judged}\n{together}");
     assert!(together.contains("RETURNS SETOF text") && together.contains("SECURITY DEFINER") && together.contains("force_generic_plan"), "{together}");
