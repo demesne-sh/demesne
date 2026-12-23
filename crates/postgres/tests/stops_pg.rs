@@ -1,4 +1,4 @@
-use postgres::{Client, NoTls};
+use postgres::{Client, NoTls, Transaction};
 
 const ROWS: &str = "demesne_stops_rows";
 const AUTH: &str = "demesne_stops_auth";
@@ -97,17 +97,21 @@ fn read(db: &mut Client, act: Option<&str>, table: &str) -> (i64, i64) {
     let act = act.map_or_else(String::new, |act| format!(r#","act":"{act}""#));
     tx.batch_execute(&format!("SET LOCAL track_functions = 'all'; SET LOCAL ROLE {CALLER};")).expect("the caller");
     tx.execute("SELECT set_config('request.jwt.claims', $1, true)", &[&format!(r#"{{"sub":"ann","estate_id":"e1"{act}}}"#)]).expect("its claims");
+    let before = calls(&mut tx);
     let rows: i64 = tx.query_one(&format!("SELECT count(*) FROM {ROWS}.{table}"), &[]).expect("the read").get(0);
-    let calls: i64 = tx
-        .query_one(
-            "SELECT coalesce(sum(pg_stat_get_xact_function_calls(p.oid)), 0)::bigint FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-             WHERE n.nspname = $1 AND p.proname ~ '_can_'",
-            &[&AUTH],
-        )
-        .expect("the count of calls")
-        .get(0);
+    let made = calls(&mut tx) - before;
     tx.rollback().expect("rollback");
-    (rows, calls)
+    (rows, made)
+}
+
+fn calls(tx: &mut Transaction<'_>) -> i64 {
+    tx.query_one(
+        "SELECT coalesce(sum(pg_stat_get_xact_function_calls(p.oid)), 0)::bigint FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+             WHERE n.nspname = $1 AND p.proname ~ '_can_'",
+        &[&AUTH],
+    )
+    .expect("the count of calls")
+    .get(0)
 }
 
 #[test]

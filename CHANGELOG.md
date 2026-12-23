@@ -9,7 +9,7 @@ request doesn't carry gives NULL. So a rule went on to call a borrowed rule for
 every row it was about to refuse. A policy, and the function of a borrowed rule,
 now ask the claims first and as `IS TRUE`, and ask before a call for the claims
 that every way through the rule it calls needs. Who is admitted doesn't change.
-A policy without a call to a borrowed rule compiles to the same SQL.
+A policy that calls no generated function compiles to the same SQL.
 
 ### A claim can be declared with its proof
 

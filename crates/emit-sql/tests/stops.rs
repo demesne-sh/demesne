@@ -24,7 +24,7 @@ object hall {
   scoped estate
   relation lent: shelf via object shelf->lending on shelf_id
   relation cleared: room via object room->clearing on room_id
-  permission view = @scoped + lent + cleared @rls maps select
+  permission view = lent + cleared @rls maps select
 }
 "#;
 

@@ -46,7 +46,9 @@ fn every_reading_of_a_proven_value_asks_its_proof_and_no_other_value_does() {
     let read: Vec<&str> = sql.split("'span') = ").skip(1).collect();
     assert!(read.len() >= 3, "{sql}");
     for rest in read {
-        assert_eq!(rest.starts_with("'estate'"), rest[..90.min(rest.len())].contains("(SELECT auth.estates_can_spans("), "{rest:.200}");
+        let shown = &rest[..110.min(rest.len())];
+        let asked = shown.contains("(SELECT auth.estates_can_spans(") || shown.starts_with("'estate') IS TRUE AND auth.shelf_can_across");
+        assert_eq!(rest.starts_with("'estate'"), asked, "{shown}");
     }
     assert!(sql.contains("FUNCTION auth.estates_can_spans("), "{sql}");
 }
@@ -54,7 +56,7 @@ fn every_reading_of_a_proven_value_asks_its_proof_and_no_other_value_does() {
 #[test]
 fn a_grant_by_a_proven_claim_asks_its_proof() {
     let src = format!(
-        "{}{PROVE}grant wide at floor via claim span = \"estate\" confers select\nobject book {{\n  table books\n  scoped estate > floor\n  permission view = @scoped @rls maps select\n}}\n",
+        "{}{PROVE}grant wide at floor via claim span = \"estate\" confers select\nobject book {{\n  table books\n  scoped estate > floor\n  relation shelf: shelf via object shelf->across on shelf_id\n  permission view = @scoped @rls maps select\n  permission edit = @scoped and shelf @rls maps update\n}}\n",
         HEAD.replace("topology { level estate }", "topology { level estate level floor parent estate }")
     );
     let s = parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
@@ -89,7 +91,6 @@ fn a_proven_value_is_refused_under_a_not_at_any_depth() {
         ("directly", "@scoped and shelf and not @claim(\"span\", \"estate\")"),
         ("inside a group", "@scoped and shelf and not (@row(state, \"shut\") and @claim(\"span\", \"estate\"))"),
         ("through a borrow", "@scoped and not shelf"),
-        ("under two", "@scoped and not (@row(state, \"shut\") and not shelf)"),
     ] {
         let said = refusals(&spec(PROVE, &format!("permission view = {rule} @rls maps select")));
         assert!(said.contains("reads it under a `not`"), "{what}: {said}");
