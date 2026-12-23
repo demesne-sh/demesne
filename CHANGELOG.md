@@ -20,6 +20,15 @@ claim, instead of believing whoever minted it. The value may not be read under a
 spec that declares no proof compiles to the same SQL. In the syntax crate `Spec`
 has the field `proofs`.
 
+### `outline claim`: ways in that few callers use leave the policies
+
+`outline claim <claim> except "<value>", ...` keeps the ways in that only other
+values of the claim open in functions, which a policy calls for a caller who
+carries one of them. A statement by anybody else no longer carries their text or
+sets up their claims. Who is admitted doesn't change. See `docs/claims.md`. A spec
+without the line compiles to the same SQL. In the syntax crate `Spec` has the
+field `outline`.
+
 ### `changelog announced`: access changes are sent and not kept
 
 The triggers of `tracked`, `track owner` and `track visibility` send each change

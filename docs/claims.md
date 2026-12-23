@@ -69,6 +69,51 @@ A later file cannot `replace` a proof. `<table>_accessors_conditional` still
 lists the claim a caller must carry and does not ask the proof: take the answer
 from `<table>_admits`.
 
+## Ways in that few callers use
+
+Some claims open a way in for one job at a time: an import, a sweep, a send. An
+ordinary request carries none of them, and still pays for each. Postgres copies a
+policy into every statement on its table, sets up the claims it reads each time
+the statement runs, and keeps all of it with the prepared statement. `outline`
+takes those ways in out of the policies:
+
+```demesne spec
+topology { level estate }
+subject person { anchor estate; reach self; identifies sub; roles none }
+outline claim job except "none"
+
+object entry {
+  table entries
+  scoped estate
+  relation writer: person via writer_id
+  permission view = @scoped and (writer + (@claim("job", "none") and @row(state, "shown")) + (@claim("job", "import") and @claim("batch", "open") and @row(state, "draft")) + (@claim("job", "send") and @claim("batch", "open") and @row(state, "ready")) + (@claim("job", "sweep") and @claim("batch", "open") and @row(state, "gone"))) @rls maps select
+}
+```
+
+`writer` and the way in for `"none"` stay in the policy. The other three go to
+the function `auth.entries_select_apart_1(entries)`, and the policy keeps one test
+before its call: that the claim holds `import`, `send` or `sweep`. Each way in
+keeps its own test inside the function. Who is admitted doesn't change.
+
+A way in is taken out only where every path through it needs a value that
+`except` doesn't name, through the rules it borrows too. One that any other
+caller could take stays, as does one that calls an `external predicate`, whose
+volatility the compiler doesn't know, one under a `not`, and a group that reads
+fewer than five claims. The function runs with the caller's rights, as the policy
+does, and is `STABLE`, so it sees the rows the policy sees.
+
+It has a price for a caller who does carry such a value: a call for each row, and
+the row handed over whole. In one measurement that was 1 microsecond a row for
+small rows and 35 for a row with a 41 KB value stored outside it. Name the value
+of a job that reads many large rows after `except` too, and its ways in stay in
+the policy.
+
+The function takes the table's row type, so Postgres refuses to drop the table
+while the function stands.
+
+Refused: a claim that names a level, a subject or the caller's kind; an empty
+value or one named twice; and a line that takes nothing out.
+
 ## Which side it lands on is the whole story
 
 On a **conjunct** a claim narrows. Beside a relational term, the listing names
