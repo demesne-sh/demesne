@@ -8,6 +8,7 @@ use demesne_syntax::{Finding, Outline};
 use std::collections::BTreeSet;
 
 const ROW: &str = "demesne_row";
+const SYSTEM_COLUMNS: [&str; 6] = ["ctid", "tableoid", "xmin", "xmax", "cmin", "cmax"];
 const NAME_BYTES: usize = 63;
 // Postgres sets up every claim's sub-select of a policy each time a statement starts, about four microseconds each,
 // and a call costs a few when it is reached.
@@ -51,14 +52,15 @@ impl Outliner<'_> {
 
     fn opened_by(&self, arm: &str) -> Option<BTreeSet<String>> {
         let needs = self.stops.needed_by(&self.claims, arm);
-        needs.get(&self.line.claim).filter(|values| values.iter().all(|v| !self.line.except.contains(v)) && !self.may_be_volatile(arm)).cloned()
+        needs.get(&self.line.claim).filter(|values| values.iter().all(|v| !self.line.except.contains(v)) && !self.bound_to_the_policy(arm)).cloned()
     }
 
-    /// Whether the way in calls what the compiler can't tell is stable: a function of the adopter's, or the token of
-    /// a statement, which the caller of a function can't make for it.
-    fn may_be_volatile(&self, arm: &str) -> bool {
-        let externals = &self.sql.s.externals;
-        arm.contains(STATEMENT) || externals.iter().any(|e| arm.contains(&format!("{}.{}(", self.sql.s.definer_schema(), e.name)))
+    /// Whether the way in reads what a function of its own can't be handed: the token of a statement, a system column of
+    /// the row, or the answer of a function of the adopter's, which may be volatile.
+    fn bound_to_the_policy(&self, arm: &str) -> bool {
+        let named = |word: &str| arm.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == word);
+        let external = |name: &str| arm.contains(&format!("{}.{name}(", self.sql.s.definer_schema()));
+        arm.contains(STATEMENT) || SYSTEM_COLUMNS.iter().any(|c| named(c)) || self.sql.s.externals.iter().any(|e| external(&e.name))
     }
 
     fn call(&mut self, ways: &str, values: &BTreeSet<String>, p: &Policy) -> Option<String> {
