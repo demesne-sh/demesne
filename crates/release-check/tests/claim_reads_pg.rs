@@ -583,6 +583,8 @@ fn terms_now_bind_a_reach(name: &str) -> bool {
     SPECS_WHERE_TERMS_NOW_BIND_A_GRANTS_REACH.contains(&name)
 }
 
+const SPECS_WHOSE_RULES_NOW_ASK_THEIR_CLAIMS_FIRST: [&str; 1] = ["examples/reach.demesne"];
+
 fn admits_no_row_more(before: &[Outcome], now: &[Outcome]) -> bool {
     before.len() == now.len()
         && before.iter().zip(now).all(|(b, n)| match (b, n) {
@@ -1387,6 +1389,7 @@ fn answering_any_caller(sql: &str, before: &str) -> String {
 #[test]
 fn the_sql_differs_from_v1_1_0_only_in_the_ways_this_release_states() {
     let (mut compared, mut refused, mut reads, mut bound) = (0, 0, 0, 0);
+    let mut changed: BTreeMap<String, String> = BTreeMap::new();
     for (name, src) in specs() {
         match (ddl_now(&src), ddl_before(&src)) {
             (Some((s, now)), Some(before)) => {
@@ -1405,11 +1408,10 @@ fn the_sql_differs_from_v1_1_0_only_in_the_ways_this_release_states() {
                 if terms_now_bind_a_reach(&name) {
                     assert_ne!(now_read, before_read, "{name}: no term binds a grant's reach here any more");
                     bound += 1;
-                } else {
-                    assert_eq!(
-                        now_read, before_read,
-                        "{name}: the SQL changed beyond its claim reads, the callers its sets answer, pg_temp last, the triggers' tables schema, the functions since pruned, the listings shown to a caller, the parameters declared and named as ids retyped to the spec's ids, the store copy's renamed parameter, the claims a definer reads from its call, the compositions that judge each ancestor once a statement, and the generic plans a PL/pgSQL function keeps"
-                    );
+                } else if now_read != before_read {
+                    let at = now_read.bytes().zip(before_read.bytes()).take_while(|(n, b)| n == b).count();
+                    let near = |sql: &str| sql.chars().skip(at.saturating_sub(80)).take(240).collect::<String>();
+                    changed.insert(name, format!("before {:?}, now {:?}", near(&before_read), near(&now_read)));
                 }
                 compared += 1;
                 reads += now.matches("(SELECT current_setting(").count() + now.matches("(SELECT NULLIF(current_setting(").count();
@@ -1418,6 +1420,11 @@ fn the_sql_differs_from_v1_1_0_only_in_the_ways_this_release_states() {
             (now, before) => panic!("{name}: emitted now {}, by v1.1.0 {}", now.is_some(), before.is_some()),
         }
     }
+    assert_eq!(
+        changed.keys().map(String::as_str).collect::<Vec<_>>(),
+        SPECS_WHOSE_RULES_NOW_ASK_THEIR_CLAIMS_FIRST,
+        "the SQL changed beyond its claim reads, the callers its sets answer, pg_temp last, the triggers' tables schema, the functions since pruned, the listings shown to a caller, the parameters declared and named as ids retyped to the spec's ids, the store copy's renamed parameter, the claims a definer reads from its call, the compositions that judge each ancestor once a statement, the generic plans a PL/pgSQL function keeps, and the specs listed as asking a rule's claims first:\n{changed:#?}"
+    );
     assert_eq!((compared, refused), (158, 187), "the specs both releases emit, and those both refuse");
     assert_eq!(bound, SPECS_WHERE_TERMS_NOW_BIND_A_GRANTS_REACH.len(), "every spec listed as changed is in the corpus");
     assert!(reads > compared, "{reads} claim reads over {compared} specs");
