@@ -16,10 +16,10 @@ object shelf {
   scoped estate
   relation keeper: member via keeper_id
   relation room: room via object room->clearing on room_id
-  permission view = @scoped and (keeper + (@claim("act", "plain") and @row(state, "open")) + room + (@claim("act", "sort") and @claim("desk", "front") and @row(state, "open")) + (@claim("act", "move") and (@claim("desk", "back") + @row(claims, "all"))) + (@claim("act", "tidy") and @claim("desk", null))) @rls maps select
-  permission add = @scoped and ((keeper and @claim("act", "plain")) + (@claim("act", "sort") and @claim("desk", "front") and @row(state, "open")) + (@claim("act", "move") and (@claim("desk", "back") + @row(claims, "all"))) + (@claim("act", "tidy") and @claim("desk", null))) @rls maps insert
-  permission edit = @scoped and ((keeper and @claim("act", "plain")) + (@claim("act", "sort") and @claim("desk", "front") and @row(state, "open")) + (@claim("act", "move") and (@claim("desk", "back") + @row(claims, "all"))) + (@claim("act", "tidy") and @claim("desk", null))) @rls maps update
-  permission drop = @scoped and ((keeper and @claim("act", "plain")) + (@claim("act", "sort") and @claim("desk", "front") and @row(state, "open")) + (@claim("act", "move") and (@claim("desk", "back") + @row(claims, "all"))) + (@claim("act", "tidy") and @claim("desk", null))) @rls maps delete
+  permission view = @scoped and (keeper + (@claim("act", "plain") and @row(state, "open")) + room + (@claim("act", "sort") and @claim("desk", "front") and @row(state, "open")) + (@claim("act", "move") and (@claim("desk", "back") + (@claim("desk", null) and @row(claims, "all")))) + (@claim("act", "tidy") and @claim("desk", null))) @rls maps select
+  permission add = @scoped and ((keeper and @claim("act", "plain")) + (@claim("act", "sort") and @claim("desk", "front") and @row(state, "open")) + (@claim("act", "move") and (@claim("desk", "back") + (@claim("desk", null) and @row(claims, "all")))) + (@claim("act", "tidy") and @claim("desk", null))) @rls maps insert
+  permission edit = @scoped and ((keeper and @claim("act", "plain")) + (@claim("act", "sort") and @claim("desk", "front") and @row(state, "open")) + (@claim("act", "move") and (@claim("desk", "back") + (@claim("desk", null) and @row(claims, "all")))) + (@claim("act", "tidy") and @claim("desk", null))) @rls maps update
+  permission drop = @scoped and ((keeper and @claim("act", "plain")) + (@claim("act", "sort") and @claim("desk", "front") and @row(state, "open")) + (@claim("act", "move") and (@claim("desk", "back") + (@claim("desk", null) and @row(claims, "all")))) + (@claim("act", "tidy") and @claim("desk", null))) @rls maps delete
 }
 "#;
 
