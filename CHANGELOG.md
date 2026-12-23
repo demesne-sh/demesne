@@ -12,8 +12,10 @@ change every row there, whatever the rule says. The paths now stand in one brack
 
 The same text was in the policies and in the functions that ask an object's rule:
 projections, permission exports, admission checks, the listings of who may read a
-row, and the functions of a composition. A `require` still held, as a policy of its
-own.
+row, and the functions of a composition. Where a composition follows a route through
+other rows (`nested`), a caller contained by the last path was let past too: the
+question about one row was answered yes if any other row passed. A `require` still
+held, as a policy of its own.
 
 Every earlier version that takes `parents` can be affected. A spec whose levels
 each have at most one parent is not. If yours has a level with two, generate
