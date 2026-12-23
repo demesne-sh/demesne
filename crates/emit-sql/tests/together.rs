@@ -96,8 +96,7 @@ fn the_named_rows_are_judged_by_the_rule_each_row_is_judged_by() {
 
 #[test]
 fn a_borrow_is_asked_in_one_way() {
-    let e = compile(&spec("", "", " asked together in setting named asked once at claim shelf_written", VIEW)).expect_err("two ways at once");
-    assert!(!e.is_empty());
+    compile(&spec("", "", " asked together in setting named asked once at claim shelf_written", VIEW)).expect_err("two ways at once");
     let e = compile(&spec("", "", " pinned asked together in setting named", VIEW)).expect_err("pinned");
     assert!(e.contains("`pinned` asks it at a claim already"), "{e}");
     let two = |words: &str| {

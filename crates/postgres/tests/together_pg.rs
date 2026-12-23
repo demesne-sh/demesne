@@ -47,6 +47,11 @@ const CALLERS: [&str; 6] = [
 const NAMINGS: [&str; 8] =
     ["", "[]", r#"["anns"]"#, r#"["anns","bobs","open","sealed","far"]"#, r#"["bobs","bobs"]"#, r#"["nobody's"]"#, r#"[null,"open"]"#, r#"["far","open"]"#];
 
+const READS: [&str; 4] =
+    ["SELECT id FROM pages", "SELECT id FROM loose_pages", "UPDATE pages SET id = id RETURNING id", "SELECT id FROM pages WHERE shelf_id = 'bobs'"];
+
+const SHELVES: [&str; 6] = ["anns", "bobs", "open", "sealed", "far", "gone"];
+
 fn install(db: &mut Client, words: &str) {
     let s =
         demesne_syntax::parse(&format!("definers schema \"{AUTH}\"\ntables schema \"{ROWS}\"\n{}", SPEC.replace(" ASKED", words))).expect("the spec parses");
@@ -88,12 +93,12 @@ fn read(tx: &mut Transaction<'_>, sql: &str) -> BTreeSet<String> {
 
 fn answers(db: &mut Client, claims: &str, named: &str) -> Vec<BTreeSet<String>> {
     let mut out = Vec::new();
-    for sql in ["SELECT id FROM pages", "SELECT id FROM loose_pages", "UPDATE pages SET id = id RETURNING id", "SELECT id FROM pages WHERE shelf_id = 'bobs'"] {
+    for sql in READS {
         let mut tx = as_caller(db, claims, named);
         out.push(read(&mut tx, sql));
         tx.rollback().expect("rollback");
     }
-    for shelf in ["anns", "bobs", "open", "sealed", "far", "gone"] {
+    for shelf in SHELVES {
         let mut tx = as_caller(db, claims, named);
         let added = tx.execute("INSERT INTO pages VALUES ('new', 'e1', $1)", &[&shelf]).is_ok();
         tx.rollback().expect("rollback");
@@ -115,12 +120,9 @@ fn connected(words: &str) -> (MutexGuard<'static, ()>, Client) {
 fn every_answer_is_the_one_given_without_the_words() {
     let (_alone, mut db) = connected("");
     let plain: Vec<_> = CALLERS.iter().map(|who| answers(&mut db, who, "")).collect();
-    let questions = plain[0].len();
-    for question in 0..questions {
-        assert!(
-            plain.iter().any(|caller| !caller[question].is_empty()) || question == questions - 1,
-            "question {question} is refused to everybody: {plain:#?}"
-        );
+    let (open, refused): (Vec<usize>, Vec<usize>) = (0..plain[0].len()).partition(|&question| plain.iter().any(|caller| !caller[question].is_empty()));
+    assert_eq!(refused, [READS.len() + 4, READS.len() + 5], "nobody adds a page to another estate's shelf or to one that isn't there: {plain:#?}");
+    for question in open {
         assert!(plain.iter().any(|caller| caller[question] != plain[0][question]), "question {question} tells no caller from another: {plain:#?}");
     }
     install(&mut db, ASKED);
