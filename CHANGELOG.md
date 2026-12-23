@@ -2,6 +2,18 @@
 
 ## v18.0.0
 
+### Security: a level with two parents skipped the rule
+
+Where a level is declared with more than one parent (`level room parents crew,
+club`), a policy wrote the row's containment as one path `OR` the other with no
+bracket around the two, and joined the rule on with `AND`. So the rule was asked on
+the last path alone. A caller contained by an earlier path passed the policy for
+every row there, whatever the rule says. The paths now stand in one bracket.
+
+Every earlier version that takes `parents` can be affected. A spec whose levels
+each have at most one parent is not. If yours has a level with two, generate the
+policies again with this version and apply them.
+
 ### A refused row costs less
 
 Postgres stops an `AND` at false and not at NULL, and a test of a claim the
