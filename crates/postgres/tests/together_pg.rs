@@ -63,9 +63,7 @@ fn install(db: &mut Client, words: &str) {
          CREATE TABLE loose_pages (id text PRIMARY KEY, estate_id text, shelf_id text);
          INSERT INTO shelves VALUES ('anns', 'e1', 'ann', 'shut'), ('bobs', 'e1', 'bob', 'shut'), ('open', 'e1', NULL, 'open'),
            ('sealed', 'e1', 'dan', 'sealed'), ('far', 'e2', 'bob', 'open');
-         INSERT INTO pages SELECT s || n, 'e' || e, s FROM unnest(ARRAY['anns', 'bobs', 'open', 'sealed', 'far', 'gone', NULL]) s, generate_series(1, 2) n, generate_series(1, 2) e
-           ON CONFLICT DO NOTHING;
-         INSERT INTO pages VALUES ('none', 'e1', NULL), ('far-here', 'e1', 'far'), ('open-there', 'e2', 'open');
+         INSERT INTO pages SELECT concat(s, n, 'e', e), 'e' || e, s FROM unnest(ARRAY['anns', 'bobs', 'open', 'sealed', 'far', 'gone', NULL]) s, generate_series(1, 2) n, generate_series(1, 2) e;
          INSERT INTO loose_pages SELECT * FROM pages;
          RESET search_path;"
     ))
