@@ -915,6 +915,7 @@ impl SomeScope {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ViaComposition {
     pub table: String,
     pub child_col: String,
@@ -925,6 +926,25 @@ pub struct ViaComposition {
     pub slot: Option<(String, String)>,
     /// `path <column> along ( <expression> )`: a hop counts only when the expression holds of the rows declared for its path key.
     pub path: Option<CompPath>,
+    /// `asks <permission> for <operation>, …`: what the row at the far end is asked for an operation in place of the object's `require`.
+    pub asks: Vec<FarEndAsk>,
+}
+
+impl ViaComposition {
+    /// Returns the permission the row at the far end is asked for `op` in place of the object's `require`, or `None` where it is asked the
+    /// `require`.
+    #[must_use]
+    pub fn asked_for(&self, op: &str) -> Option<&str> {
+        self.asks.iter().find(|ask| ask.op == op).map(|ask| ask.permission.as_str())
+    }
+}
+
+/// `<permission> for <operation>` in a composition's `asks`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FarEndAsk {
+    pub permission: String,
+    pub op: String,
 }
 
 /// `path <column> along ( <expression> )` on `via composition`.

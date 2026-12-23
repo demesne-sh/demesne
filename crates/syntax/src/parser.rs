@@ -2,7 +2,7 @@ use crate::Error;
 use crate::ast::Outline;
 use crate::ast::{
     Admit, ArgSrc, Beneath, Builtin, Changelog, ClaimProof, ClaimsAccessor, Closure, ClosureBase, CompPath, Comparison, Counted, Covered, DeclaredScope,
-    DeclaredSource, ExcludedBy, ExcludedKind, ExcludedScopes, ExcludedUse, Exclusion, ExportParameter, Extension, External, ExternalArg, FieldRule,
+    DeclaredSource, ExcludedBy, ExcludedKind, ExcludedScopes, ExcludedUse, Exclusion, ExportParameter, Extension, External, ExternalArg, FarEndAsk, FieldRule,
     FieldScopeEntry, FieldScopes, Gate, GivenValue, Grant, GrantAdmits, GrantAnyone, GrantRole, GrantScope, GrantUse, Guard, GuardOp, Implication, Level,
     Marker, MarkerClosure, MarkerLend, Matching, Membership, Nearest, Object, Perm, PermNode, PermissionExport, PointCheck, Pos, Preset, Probe, ProbeAnswer,
     ProcEntry, Procedures, Projection, Quantifier, Relation, RelationKind, Repr, Require, RequiredOf, RoleForm, RoleStore, SessionRel, SomeScope, Spec,
@@ -1178,7 +1178,23 @@ impl Parser {
         if self.accept_kw("path") {
             vc.path = Some(self.parse_comp_path()?);
         }
+        if self.accept_kw("asks") {
+            vc.asks = self.parse_far_end_asks()?;
+        }
         Ok(Repr::Composition(vc))
+    }
+
+    fn parse_far_end_asks(&mut self) -> PResult<Vec<FarEndAsk>> {
+        let mut asks = Vec::new();
+        loop {
+            let permission = self.ident()?;
+            self.expect_kw("for")?;
+            asks.push(FarEndAsk { permission, op: self.ident()? });
+            if self.peek() != Tok::Comma {
+                return Ok(asks);
+            }
+            self.advance();
+        }
     }
 
     fn parse_comp_path(&mut self) -> PResult<CompPath> {

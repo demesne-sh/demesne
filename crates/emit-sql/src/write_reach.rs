@@ -76,7 +76,7 @@ pub(crate) fn split_top<'a>(s: &'a str, kw: &str) -> Vec<&'a str> {
     parts
 }
 
-fn parse(s: &str) -> Expr {
+pub(crate) fn parse(s: &str) -> Expr {
     let s = s.trim();
     let ors = split_top(s, " OR ");
     if ors.len() > 1 {
@@ -146,6 +146,12 @@ pub(crate) struct Implications<'a> {
 }
 
 impl Implications<'_> {
+    fn follow_the_read(&mut self, obj: &Object, rel: &str, reads: impl Fn(&str) -> bool) {
+        let schema = self.s.definer_schema();
+        self.pairs.extend(composition_calls(schema, obj, rel, true, &reads));
+        self.followed.extend(composition_calls(schema, obj, rel, false, &reads));
+    }
+
     pub(crate) fn atom(&self, have: &str, want: &str) -> bool {
         if have == want || want == "true" || self.pairs.contains(&(have.to_string(), want.to_string())) || self.some_followed_for_read(have, want) {
             return true;
@@ -169,7 +175,7 @@ impl Implications<'_> {
     }
 }
 
-fn composition_calls(schema: &str, obj: &Object, rel: &str, whole: bool) -> Vec<(String, String)> {
+fn composition_calls(schema: &str, obj: &Object, rel: &str, whole: bool, reads: impl Fn(&str) -> bool) -> Vec<(String, String)> {
     let name = format!("{}_composition_{rel}", obj.name);
     let call = |access: &str| {
         let args = format!("{}.{}, {}", obj.table, obj.pk(), quote_literal(access));
@@ -177,13 +183,9 @@ fn composition_calls(schema: &str, obj: &Object, rel: &str, whole: bool) -> Vec<
     };
     [("update", "write"), ("delete", "delete")]
         .into_iter()
-        .filter(|(op, _)| obj.perms.iter().find(|p| p.has_layer("rls") && p.maps() == *op).is_some_and(|p| !p.blind))
+        .filter(|(op, _)| obj.perms.iter().find(|p| p.has_layer("rls") && p.maps() == *op).is_some_and(|p| !p.blind) && reads(op))
         .map(|(_, access)| (call(access), call("read")))
         .collect()
-}
-
-fn composition_implications(schema: &str, obj: &Object, rel: &str) -> Vec<(String, String)> {
-    composition_calls(schema, obj, rel, true)
 }
 
 fn borrow_implications(s: &Spec, vo: &ViaObject) -> Vec<(String, String)> {
@@ -226,21 +228,16 @@ fn grant_admissions(s: &Spec, obj: &Object, r: &Relation, vg: &ViaGrant) -> Vec<
 }
 
 pub(crate) fn implications(s: &Spec) -> Implications<'_> {
-    let mut pairs = BTreeSet::new();
-    let mut admitted = BTreeSet::new();
-    let mut followed = Vec::new();
+    let mut imp = Implications { s, pairs: BTreeSet::new(), admitted: BTreeSet::new(), followed: Vec::new() };
     for (obj, r) in s.relations() {
         match &r.repr {
-            Repr::Composition(_) => {
-                pairs.extend(composition_implications(s.definer_schema(), obj, &r.name));
-                followed.extend(composition_calls(s.definer_schema(), obj, &r.name, false));
-            }
-            Repr::Object(vo) => pairs.extend(borrow_implications(s, vo)),
-            Repr::Grant(vg) => admitted.extend(grant_admissions(s, obj, r, vg)),
+            Repr::Composition(vc) if vc.asks.is_empty() => imp.follow_the_read(obj, &r.name, |_| true),
+            Repr::Object(vo) => imp.pairs.extend(borrow_implications(s, vo)),
+            Repr::Grant(vg) => imp.admitted.extend(grant_admissions(s, obj, r, vg)),
             _ => {}
         }
     }
-    Implications { s, pairs, admitted, followed }
+    imp
 }
 
 fn disjunct_node(d: &[(bool, Term)]) -> PermNode {
@@ -489,10 +486,23 @@ impl Sql<'_> {
         asked.write_reach_as_asked()
     }
 
+    fn implications_of_far_ends(&self, virt: &Virtual) -> Implications<'_> {
+        let mut imp = implications(self.s);
+        for (obj, r) in self.s.relations() {
+            let Repr::Composition(vc) = &r.repr else { continue };
+            if vc.asks.is_empty() {
+                continue;
+            }
+            let reads: BTreeSet<&str> = ["update", "delete"].into_iter().filter(|op| self.far_end_reads(&imp, (obj, vc), op, virt)).collect();
+            imp.follow_the_read(obj, &r.name, |op| reads.contains(op));
+        }
+        imp
+    }
+
     fn write_reach_as_asked(&self) -> WriteReach {
         let mut out = WriteReach { errors: self.blind_misuse(), warnings: Vec::new() };
         let Ok(virt) = self.virtual_levels() else { return out };
-        let imp = implications(self.s);
+        let imp = self.implications_of_far_ends(&virt);
         for o in &self.s.objects {
             if let Some(r) = self.object_reach(&imp, o, &virt) {
                 self.check_structural_reach(&r, &virt, &mut out);

@@ -9,7 +9,7 @@ mod parser;
 
 pub use ast::{
     Admit, ArgSrc, Beneath, Builtin, Changelog, ClaimProof, ClaimsAccessor, Closure, ClosureBase, CompPath, Comparison, Counted, Covered, DeclaredScope,
-    DeclaredSource, ExcludedBy, ExcludedKind, ExcludedScopes, ExcludedUse, Exclusion, ExportParameter, Extension, External, ExternalArg, FieldRule,
+    DeclaredSource, ExcludedBy, ExcludedKind, ExcludedScopes, ExcludedUse, Exclusion, ExportParameter, Extension, External, ExternalArg, FarEndAsk, FieldRule,
     FieldScopeEntry, FieldScopes, Gate, GivenValue, Grant, GrantAdmits, GrantAnyone, GrantRole, GrantScope, GrantUse, Guard, GuardOp, Implication, Level,
     Marker, MarkerClosure, MarkerLend, Matching, Membership, Nearest, Object, Outline, OwnerChangelog, OwnerKind, Perm, PermNode, PermissionExport, PointCheck,
     Pos, Preset, Probe, ProbeAnswer, ProcEntry, Procedures, Projection, Quantifier, Relation, RelationKind, Repr, Require, RequiredOf, RoleForm, RoleStore,

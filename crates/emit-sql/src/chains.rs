@@ -30,7 +30,7 @@ type R<T> = Result<T, String>;
 
 const ARMS: [(&str, &str); 3] = [("read", "select"), ("write", "update"), ("delete", "delete")];
 
-fn mapped<'a>(obj: &'a Object, op: &str) -> Option<&'a Perm> {
+pub(crate) fn mapped<'a>(obj: &'a Object, op: &str) -> Option<&'a Perm> {
     obj.perms.iter().find(|pm| pm.has_layer("rls") && pm.maps() == op)
 }
 
@@ -52,9 +52,23 @@ pub(crate) fn followed_at_ancestors<'o>(obj: &'o Object, r: &Relation) -> Vec<&'
     }
 }
 
+fn asked_at_the_far_end<'o>(r: &'o Relation, op: &str) -> Option<&'o str> {
+    match &r.repr {
+        Repr::Composition(vc) => vc.asked_for(op),
+        _ => None,
+    }
+}
+
+fn without_the_requires_it_replaces(obj: &Object, r: &Relation) -> Object {
+    let replaced = |verb: &str| obj.perms.iter().any(|pm| pm.verb == verb && pm.has_layer("rls") && asked_at_the_far_end(r, pm.maps()).is_some());
+    let mut kept = obj.clone();
+    kept.requires.retain(|rq| rq.written || !replaced(&rq.verb));
+    kept
+}
+
 pub(crate) fn ancestor_rule(obj: &Object, r: &Relation, upper: bool, follows: bool) -> Object {
     let cut = Cut { upper, positive: CutAt::Never, negative: if follows { CutAt::Keep } else { CutAt::Unknown }, given: None };
-    reached_through(obj, &r.name, cut, &followed_at_ancestors(obj, r))
+    reached_through(&without_the_requires_it_replaces(obj, r), &r.name, cut, &followed_at_ancestors(obj, r))
 }
 
 fn widening_somes_beside(n: &PermNode) -> Vec<(&SomeScope, Vec<&PermNode>)> {
@@ -349,10 +363,26 @@ pub(crate) fn evaluator_fn(obj: &Object, op: &str) -> String {
     format!("{}_{op}_holds_at", obj.name)
 }
 
-fn required_fn(obj: &Object, asked: &RequiredOf, upper: bool) -> String {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowRule<'a> {
+    Require(&'a str),
+    Passes { verb: &'a str, op: &'a str },
+}
+
+impl<'a> RowRule<'a> {
+    fn of_a_hop(asked: &'a RequiredOf) -> Self {
+        match asked {
+            RequiredOf::Operation(op) => Self::Require(op),
+            RequiredOf::Permission(verb) => Self::Passes { verb, op: "" },
+        }
+    }
+}
+
+fn required_fn(obj: &Object, asked: RowRule<'_>, upper: bool) -> String {
     let what = match asked {
-        RequiredOf::Operation(op) => format!("required_for_{op}"),
-        RequiredOf::Permission(verb) => format!("passes_{verb}"),
+        RowRule::Require(op) => format!("required_for_{op}"),
+        RowRule::Passes { verb, op: "" } => format!("passes_{verb}"),
+        RowRule::Passes { verb, op } => format!("passes_{verb}_for_{op}"),
     };
     format!("{}_{what}{}", obj.name, if upper { "_upper" } else { "" })
 }
@@ -495,13 +525,14 @@ impl<'a> Sql<'a> {
         names
     }
 
-    /// Emits what the paths' `@required_at` terms ask, once as a lower bound and once as an upper one.
+    /// Emits what the paths' `@required_at` terms and the far ends ask, once as a lower bound and once as an upper one.
     pub(crate) fn def_emit_required(&self, defs: &mut Definers, virt: &Virtual) -> R<()> {
-        let mut named: BTreeMap<String, (&str, &RequiredOf, bool)> = BTreeMap::new();
+        let mut named: BTreeMap<String, (&str, RowRule<'_>, bool)> = BTreeMap::new();
         for (obj, r) in self.s.relations() {
             let Repr::Composition(vc) = &r.repr else { continue };
             let asked = vc.path.iter().flat_map(|path| path.along.leaves_deep()).filter_map(Term::required_at);
-            for (asked, upper) in asked.flat_map(|(_, asked)| [(asked, false), (asked, true)]) {
+            let far = vc.asks.iter().map(|ask| RowRule::Passes { verb: &ask.permission, op: &ask.op });
+            for (asked, upper) in asked.map(|(_, asked)| RowRule::of_a_hop(asked)).chain(far).flat_map(|asked| [(asked, false), (asked, true)]) {
                 let name = required_fn(obj, asked, upper);
                 let bound = (obj.name.as_str(), asked, upper);
                 if named.get(&name) == Some(&bound) {
@@ -530,10 +561,10 @@ impl<'a> Sql<'a> {
         Ok(())
     }
 
-    fn required_definer(&self, obj: &Object, asked: &RequiredOf, name: String, virt: &Virtual) -> R<GenFn> {
+    fn required_definer(&self, obj: &Object, asked: RowRule<'_>, name: String, virt: &Virtual) -> R<GenFn> {
         let rule = match asked {
-            RequiredOf::Permission(verb) => self.object_verb_predicate_for(obj, verb, "", virt)?,
-            RequiredOf::Operation(op) => match mapped(obj, op) {
+            RowRule::Passes { verb, op } => self.object_verb_predicate_for(obj, verb, op, virt)?,
+            RowRule::Require(op) => match mapped(obj, op) {
                 Some(pm) => {
                     let require = self.perm_require_sql(obj, pm, self.s.owner_subject(leaf(obj)))?;
                     match self.row_scope(obj, op, virt)? {
@@ -647,8 +678,12 @@ impl<'a> Sql<'a> {
             if pred.is_empty() {
                 continue;
             }
+            let far = vc.asked_for(op).map_or_else(String::new, |verb| {
+                let asked = required_fn(obj, RowRule::Passes { verb, op }, upper);
+                format!(" AND ({}.{asked}({}.{})){possibly}", self.s.definer_schema(), obj.table, obj.pk())
+            });
             let admits_of = |pred: &str, ancestor: &str| {
-                format!("EXISTS (SELECT 1 FROM {} WHERE {}.{} = {ancestor} AND ({pred}){possibly})", obj.table, obj.table, obj.pk())
+                format!("EXISTS (SELECT 1 FROM {} WHERE {}.{} = {ancestor} AND ({pred}){possibly}{far})", obj.table, obj.table, obj.pk())
             };
             let admits = admits_of(&pred, &format!("e.{}", vc.parent_col));
             let path_col = vc.path.as_ref().map(|path| path_col((obj, r), path, op)).transpose()?;
@@ -758,7 +793,12 @@ impl<'a> Sql<'a> {
             return Ok(self.held_sql(&format!("{SLOT}.{col}"), claim));
         }
         if let Some((record, asked)) = t.required_at() {
-            return Ok(format!("{}.{}({SLOT}.{record}{})", self.s.definer_schema(), required_fn(obj, asked, self.bounds_above()), self.s.id_cast()));
+            return Ok(format!(
+                "{}.{}({SLOT}.{record}{})",
+                self.s.definer_schema(),
+                required_fn(obj, RowRule::of_a_hop(asked), self.bounds_above()),
+                self.s.id_cast()
+            ));
         }
         let Some((record, element, hop_op)) = t.holds_at() else {
             return Err(format!(

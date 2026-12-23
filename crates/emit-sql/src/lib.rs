@@ -13,6 +13,7 @@ mod dispatch;
 mod error;
 mod exclusion;
 mod explain;
+mod far_end;
 mod files;
 mod genfn;
 mod hoist;
@@ -194,6 +195,7 @@ pub fn validate(s: &Spec) -> Result<(), Error> {
     if errs.is_empty() {
         errs.extend(Sql::new(s).unsound_proofs());
         errs.extend(Sql::new(s).idle_outline());
+        errs.extend(Sql::new(s).wider_far_ends());
     }
     if errs.is_empty() {
         errs.extend(Sql::new(s).write_reach().errors);

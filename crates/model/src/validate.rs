@@ -434,6 +434,7 @@ fn validate_predicate_only_referenced(s: &Spec) -> Vec<Finding> {
             RequiredOf::Permission(verb) => Some(format!("{}.{verb}", obj.name)),
             RequiredOf::Operation(_) => None,
         }));
+        referenced.extend(compositions(obj).flat_map(|(_, vc)| &vc.asks).map(|ask| format!("{}.{}", obj.name, ask.permission)));
         referenced.extend(obj.point_checks.iter().map(|c| format!("{}.{}", obj.name, c.verb)));
         referenced.extend(obj.marker_lends.iter().map(|l| format!("{}.{}", obj.name, l.verb)));
     }
@@ -2984,6 +2985,13 @@ fn validate_chains(s: &Spec) -> Vec<Finding> {
                 format!("object {} declares `nested`, but no permission of it holds a `some` whose elements could be judged at another row", quote(&o.name)),
             ));
         }
+        for (r, vc) in compositions(o) {
+            errs.extend(
+                far_end_faults(s, o, vc)
+                    .into_iter()
+                    .map(|fault| Finding::at(r.pos.line, format!("object {}: relation {} {fault}", quote(&o.name), quote(&r.name)))),
+            );
+        }
         for (r, vc) in paths {
             let at = |msg: String| Finding::at(r.pos.line, format!("object {}: relation {} {msg}", quote(&o.name), quote(&r.name)));
             if o.nested.is_none() {
@@ -3073,6 +3081,43 @@ fn hop_fault(o: &Object, vc: &ViaComposition, hop: &Term) -> Option<String> {
             )
         }),
     }
+}
+
+fn compositions(o: &Object) -> impl Iterator<Item = (&Relation, &ViaComposition)> {
+    o.relations.iter().filter_map(|r| match &r.repr {
+        Repr::Composition(vc) => Some((r, vc)),
+        _ => None,
+    })
+}
+
+fn far_end_faults(s: &Spec, o: &Object, vc: &ViaComposition) -> Vec<String> {
+    let mut faults = Vec::new();
+    if !vc.asks.is_empty() && vc.path.is_none() {
+        faults.push("has `asks`, but no `path`: only a chain with a `path` asks its far end a permission of its own".into());
+    }
+    let mut ops: HashSet<&str> = HashSet::new();
+    for ask in &vc.asks {
+        let (verb, op) = (&ask.permission, ask.op.as_str());
+        if !ops.insert(op) {
+            faults.push(format!("asks two permissions for {op}"));
+        }
+        let lent = || {
+            let (mut way, mut seen) = (Vec::new(), HashSet::new());
+            let follows = trees_the_markers_are_lent_to(o, op).into_iter().any(|tree| way_to_a_chain(s, o, tree, &mut way, &mut seen));
+            follows.then(|| format!("what the markers for {op} are lent to follows a chain, through {}", way.join(" -> ")))
+        };
+        let fault = far_end_require_fault(o, op).or_else(|| required_at_fault(s, o, &RequiredOf::Permission(verb.clone()))).or_else(lent);
+        faults.extend(fault.map(|fault| format!("asks {verb} for {op}, but {fault}")));
+    }
+    faults
+}
+
+fn far_end_require_fault(o: &Object, op: &str) -> Option<String> {
+    if !CHAIN_OPS.contains(&op) {
+        return Some(format!("{} is not select, update or delete", quote(op)));
+    }
+    let required = o.perms.iter().find(|pm| pm.has_layer("rls") && pm.maps() == op).and_then(|pm| o.require_for(&pm.verb));
+    required.is_none().then(|| format!("object {} has no `require` for {op} for it to stand in place of", quote(&o.name)))
 }
 
 /// Every `@required_at` in the paths of the object's compositions.

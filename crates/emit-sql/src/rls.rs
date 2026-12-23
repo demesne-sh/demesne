@@ -2099,7 +2099,7 @@ impl Sql<'_> {
         self.emit_term(obj, pm, t, rels, cust_claim)
     }
 
-    fn require_predicate(&self, obj: &Object, pm: &Perm, rq: &Require, cust: Option<&Subject>) -> R<String> {
+    pub(crate) fn require_predicate(&self, obj: &Object, pm: &Perm, rq: &Require, cust: Option<&Subject>) -> R<String> {
         let cust_claim = cust.map_or("", demesne_syntax::Subject::identifies);
         let rels = rels_of(obj);
         let frags = self.node_frags_mode(obj, pm, &rq.tree, &rels, cust_claim, true)?;
