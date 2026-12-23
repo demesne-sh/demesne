@@ -407,7 +407,7 @@ impl Sql<'_> {
     pub(crate) fn claim_is(&self, key: &str, value: &str) -> String {
         let test = format!("{} = {}", self.claim(key), quote_literal(value));
         match self.s.proofs.iter().find(|p| p.claim == key && p.value == value) {
-            Some(p) if self.bounds_above() => format!("({} {test})", word(self.s, p)),
+            Some(p) if self.takes_words() => format!("({} {test})", word(self.s, p)),
             Some(p) => format!("({test} AND {}{})))", asked(self.s, p), self.id_claim(&p.at)),
             None => test,
         }
@@ -460,8 +460,13 @@ impl Sql<'_> {
         out
     }
 
+    /// Whether what is written next keeps callers out where it holds, so a proven claim is taken at its word there.
+    fn takes_words(&self) -> bool {
+        self.bounds_above() != self.twin
+    }
+
     pub(crate) fn asks_the_twin(&self, vo: &ViaObject) -> bool {
-        self.bounds_above() && self.takes_the_claims_word(vo)
+        self.takes_words() && self.takes_the_claims_word(vo)
     }
 
     pub(crate) fn borrow_fn(&self, vo: &ViaObject) -> String {

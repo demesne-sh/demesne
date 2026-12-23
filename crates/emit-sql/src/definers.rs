@@ -1492,52 +1492,39 @@ impl Sql<'_> {
             _ => None,
         });
         for vo in related.chain(&proofs) {
-            self.def_emit_twin(defs, vo, virt)?;
+            if self.takes_the_claims_word(vo) {
+                self.def_emit_borrow(defs, &stops, (vo, crate::proofs::twin_of(&vo.function_name())), Sql { twin: true, ..self.per_call() }, virt)?;
+            }
             if let Some((setting, name)) = vo.asked_in.as_ref().zip(vo.named_function_name()) {
                 self.def_emit_named(defs, &stops, vo, (setting, name), virt)?;
             }
-            let name = vo.function_name();
-            if !defs.claim(&name) {
-                continue;
-            }
-            let Some(other) = self.s.object_by_name(&vo.object) else {
-                return Err(format!("{} is borrowed of an unknown object {}", quote(&vo.verb), quote(&vo.object)));
-            };
-            let call = self.per_call();
-            let params = vec![Param::id(format!("p_{}_id", vo.object))];
-            let sig = render(&params, self.s.id_type());
-            let key = format!("{}.{} = p_{}_id", other.table, other.pk(), vo.object);
-            let strict = binds_every(&sig, &[std::slice::from_ref(&key)]);
-            if let Some(op) = &vo.admits {
-                let pred = stops.before_calls(&call, &call.object_admission_for(other, op, virt)?);
-                let body = call.call_body(&grant_edge_exists(&other.table, &[key, format!("({pred})")]), None);
-                defs.fns.push(GenFn { name, params, body, strict, ..Default::default() });
-            } else if let Some(body) = self.dispatched_borrow((&stops, &call), other, (&vo.verb, vo.op.as_deref()), &key, virt)? {
-                defs.fns.push(GenFn { name, params, body, strict, language: Language::Plpgsql, raw_body: true, ..Default::default() });
-            } else {
-                let pred = stops.before_calls(&call, &call.object_verb_predicate_for(other, &vo.verb, vo.op.as_deref().unwrap_or(""), virt)?);
-                let body = call.call_body(&grant_edge_exists(&other.table, &[key, format!("({pred})")]), None);
-                defs.fns.push(GenFn { name, params, body, strict, ..Default::default() });
-            }
+            self.def_emit_borrow(defs, &stops, (vo, vo.function_name()), self.per_call(), virt)?;
         }
         Ok(())
     }
 
-    fn def_emit_twin(&self, defs: &mut Definers, vo: &ViaObject, virt: &Virtual) -> R<()> {
-        let name = crate::proofs::twin_of(&vo.function_name());
-        if !self.takes_the_claims_word(vo) || !defs.claim(&name) {
+    fn def_emit_borrow(&self, defs: &mut Definers, stops: &Stops<'_>, (vo, name): (&ViaObject, String), call: Sql<'_>, virt: &Virtual) -> R<()> {
+        if !defs.claim(&name) {
             return Ok(());
         }
-        let Some(other) = self.s.object_by_name(&vo.object) else { return Ok(()) };
-        let call = Sql { upper: true, ..self.per_call() };
+        let Some(other) = self.s.object_by_name(&vo.object) else {
+            return Err(format!("{} is borrowed of an unknown object {}", quote(&vo.verb), quote(&vo.object)));
+        };
+        let params = vec![Param::id(format!("p_{}_id", vo.object))];
+        let sig = render(&params, self.s.id_type());
+        let key = format!("{}.{} = p_{}_id", other.table, other.pk(), vo.object);
+        let strict = binds_every(&sig, &[std::slice::from_ref(&key)]);
+        if vo.admits.is_none()
+            && let Some(body) = self.dispatched_borrow((stops, &call), other, (&vo.verb, vo.op.as_deref()), &key, virt)?
+        {
+            defs.fns.push(GenFn { name, params, body, strict, language: Language::Plpgsql, raw_body: true, ..Default::default() });
+            return Ok(());
+        }
         let rule = match &vo.admits {
             Some(op) => call.object_admission_for(other, op, virt)?,
             None => call.object_verb_predicate_for(other, &vo.verb, vo.op.as_deref().unwrap_or(""), virt)?,
         };
-        let params = vec![Param::id(format!("p_{}_id", vo.object))];
-        let key = format!("{}.{} = p_{}_id", other.table, other.pk(), vo.object);
-        let strict = binds_every(&render(&params, self.s.id_type()), &[std::slice::from_ref(&key)]);
-        let body = call.call_body(&grant_edge_exists(&other.table, &[key, format!("({rule})")]), None);
+        let body = call.call_body(&grant_edge_exists(&other.table, &[key, format!("({})", stops.before_calls(&call, &rule))]), None);
         defs.fns.push(GenFn { name, params, body, strict, ..Default::default() });
         Ok(())
     }
