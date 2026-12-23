@@ -188,6 +188,15 @@ fn unqualified(column: &str) -> &str {
     column.rsplit('.').next().unwrap_or(column)
 }
 
+/// What a condition costs a row it is asked of, the least first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Cost {
+    Plain,
+    OnePurpose,
+    OnceAStatement,
+    EachRow,
+}
+
 #[derive(Debug, Clone, Default)]
 struct Known {
     needs: Needs,
@@ -214,16 +223,43 @@ impl Rewrite<'_> {
                 }
             }
             Shape::Within(inner) => format!("({})", self.rule(inner, known)),
-            Shape::Any(arms) => self.a_purpose_before_a_call(arms).into_iter().map(|arm| self.rule(arm, known)).collect::<Vec<_>>().join(" OR "),
+            Shape::Any(arms) => self.cheapest_first(arms).into_iter().map(|arm| self.rule(arm, known)).collect::<Vec<_>>().join(" OR "),
             Shape::All(parts) => self.all(rule, &parts, known),
         }
     }
 
-    fn a_purpose_before_a_call<'t>(&self, mut arms: Vec<&'t str>) -> Vec<&'t str> {
-        let purpose = |arm: &str| self.stops.needs(&self.claims, arm, BORROWS_FOLLOWED).keys().any(|key| self.stops.names_a_purpose(key));
-        let Some(from) = arms.iter().position(|arm| arm.contains(&self.schema) && !purpose(arm)) else { return arms };
-        arms[from..].sort_by_key(|arm| !purpose(arm));
-        arms
+    fn cost(&self, part: &str) -> Cost {
+        let whole = match shape(part) {
+            Shape::Within(inner) => return self.cost(inner),
+            Shape::Any(parts) | Shape::All(parts) => parts.into_iter().map(|p| self.cost(p)).max().unwrap_or(Cost::EachRow),
+            Shape::Atom(atom) if self.is_plain(atom) => Cost::Plain,
+            Shape::Atom(atom) if self.asks_the_request_alone(atom) => Cost::OnceAStatement,
+            Shape::Atom(_) => Cost::EachRow,
+        };
+        let purpose = || self.stops.needs(&self.claims, part, BORROWS_FOLLOWED).keys().any(|key| self.stops.names_a_purpose(key));
+        if whole != Cost::Plain && purpose() { Cost::OnePurpose } else { whole }
+    }
+
+    /// Whether the test reads the row and the claims alone and can't raise an error, as a cast of a claim could.
+    fn is_plain(&self, atom: &str) -> bool {
+        let read = self.claims.read_as(&ClaimText::in_a_column("c", "c"), atom);
+        !["SELECT ", "::", self.schema.as_str()].iter().any(|s| read.contains(s))
+    }
+
+    fn asks_the_request_alone(&self, atom: &str) -> bool {
+        let call = atom.strip_prefix("(SELECT ").and_then(|s| s.strip_suffix(')')).unwrap_or(atom);
+        self.stops.call(call).is_some_and(|(_, args)| split_top(args, ", ").into_iter().all(|arg| self.is_settled(arg)))
+    }
+
+    fn is_settled(&self, arg: &str) -> bool {
+        arg == "NULL" || self.is_a_claim(arg) || plain_literal(arg).is_some_and(|(_, rest)| rest.is_empty())
+    }
+
+    fn cheapest_first<'t>(&self, mut parts: Vec<&'t str>) -> Vec<&'t str> {
+        if parts.iter().any(|part| part.contains(&self.schema)) {
+            parts.sort_by_cached_key(|part| self.cost(part));
+        }
+        parts
     }
 
     fn all(&self, rule: &str, parts: &[&str], known: &Known) -> String {
@@ -242,7 +278,8 @@ impl Rewrite<'_> {
                 first.push(asked);
             }
         }
-        let rest = rest.into_iter().map(|p| match shape(p) {
+        let (plain, asked): (Vec<&str>, Vec<&str>) = rest.into_iter().partition(|p| self.cost(p) == Cost::Plain);
+        let rest = plain.into_iter().chain(asked).map(|p| match shape(p) {
             Shape::Atom(atom) => self.asked_once(atom, &known),
             _ => self.rule(p, &known),
         });
@@ -292,8 +329,7 @@ impl Rewrite<'_> {
                 from_the_row = true;
                 return known.columns.get(unqualified(arg)).cloned();
             }
-            let literal = plain_literal(arg).is_some_and(|(_, rest)| rest.is_empty());
-            (literal || arg == "NULL" || self.is_a_claim(arg)).then(|| arg.to_owned())
+            self.is_settled(arg).then(|| arg.to_owned())
         });
         let settled = settled.collect::<Option<Vec<_>>>()?.join(", ");
         from_the_row.then(|| format!("{}{name}({settled})", self.schema))

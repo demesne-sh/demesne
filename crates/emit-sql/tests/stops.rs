@@ -192,7 +192,7 @@ fn a_call_under_a_not_stays_on_its_row() {
 }
 
 #[test]
-fn a_way_in_a_claim_opens_is_asked_before_a_call_that_none_does() {
+fn a_way_in_costs_no_call_where_a_cheaper_one_opens() {
     let relations = "relation shelf: shelf via object shelf->lending on shelf_id\n  relation moved: shelf via object shelf->moving on shelf_id";
     let got = policy(relations, "@row(state, \"kept\") + shelf + moved");
     let at = |s: &str| got.find(s).unwrap_or_else(|| panic!("{s}: {got}"));
@@ -204,4 +204,14 @@ fn a_kind_of_caller_opens_no_way_in_sooner() {
     let relations = "relation shelf: shelf via object shelf->lending on shelf_id\n  relation moved: shelf via object shelf->lending on shelf_id";
     let got = policy(relations, "(shelf and @row(state, \"kept\")) + (moved and @kind(\"user\"))");
     assert!(got.find("'kept'") < got.find("'user'"), "{got}");
+}
+
+#[test]
+fn a_way_in_by_a_claim_alone_is_asked_before_any_call_and_a_plain_test_before_a_call_beside_it() {
+    let relations = "relation shelf: shelf via object shelf->lending on shelf_id\n  relation moved: shelf via object shelf->moving on shelf_id";
+    let got = policy(relations, "shelf + moved + (shelf and @row(state, \"kept\")) + @claim(\"reads_all\", \"true\")");
+    let at = |s: &str| got.find(s).unwrap_or_else(|| panic!("{s}: {got}"));
+    assert!(at("'reads_all'") < at("can_moving(") && at("can_moving(") < at("can_lending("), "{got}");
+    let kept = &got[at("'kept'")..];
+    assert!(kept.contains("can_lending("), "the plain test comes before the call beside it: {got}");
 }
