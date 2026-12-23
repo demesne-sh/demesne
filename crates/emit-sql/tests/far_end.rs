@@ -125,6 +125,27 @@ fn a_chain_asked_by_another_key_does_not_stand_for_the_requires() {
 }
 
 #[test]
+fn a_chain_followed_for_reading_stands_for_the_requires_only_where_that_asks_reading_too() {
+    let next = "where chain = \"next\" slot field from param";
+    let asked = |lent: &str| format!("@within(estate) and @claim(\"act\", \"open\") and {}", org(lent));
+    let changes = |asks: &str| {
+        let edit = "  permission edit = shared_whole @rls maps update blind\n  relation shared_whole: member via edge doc_shares(member_id, doc_id)\n";
+        let rule = format!("{edit}  require edit = {}\n  permission may_edit = {} @rls predicate\n", asked("lent"), asked("next_lent"));
+        spec(asks, &format!("{}{rule}", narrowed()))
+    };
+    let (both, read) = ("asks may_pass for select, may_edit for update", format!("{next} followed for select"));
+    compiled(&changes(both)).unwrap_or_else(|e| panic!("each asks who may change the far row: {e}"));
+    let err = refusal("the permission asks who reads the far row and the require who may change it", &changes(both).replace(next, &read));
+    assert!(err.contains("asks may_edit for update") && err.contains("admits a caller whom `require edit` refuses"), "{err}");
+    assert!(!err.contains("asks may_pass for select"), "for reading the two ask alike: {err}");
+    let followed = changes(&format!("{both} followed for select"));
+    compiled(&followed.replace(next, &read)).unwrap_or_else(|e| panic!("both ask reading in every rule: {e}"));
+    let narrower = refusal("the require asks who reads the far row and the permission who may change it", &followed);
+    assert!(narrower.contains("asks may_edit for update"), "{narrower}");
+    compiled(&spec(&format!("{ASKS} followed for select"), &narrowed())).unwrap_or_else(|e| panic!("in a rule for reading the word changes nothing: {e}"));
+}
+
+#[test]
 fn what_a_far_end_can_t_be_asked_is_refused() {
     let shelf = "object shelf {\n  table shelves\n  scoped estate\n  nested 0\n  relation near: member via composition shelf_lends(below_id, above_id) path trail along (every h in shelf_hops(trail) (@slot(kind, \"live\") and @holds_at(shelf_id, rule)))\n  permission see = some r in rules_live held rules_held (every s in rule_slots(rule) where role = \"require\" (@slot(kind, \"tree\") and near)) @rls maps select\n  permission reaches = near @rls predicate\n}\n";
     let borrows = spec(ASKS, "  relation over: member via object shelf->reaches on shelf_id\n  permission may_pass = over @rls predicate\n") + shelf;

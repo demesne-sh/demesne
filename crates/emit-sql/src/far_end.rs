@@ -7,17 +7,17 @@ use demesne_model::SpecExt;
 use demesne_syntax::{Builtin, FarEndAsk, Finding, Object, PermNode, Relation, Repr, Term, TermKind, ViaComposition};
 use std::collections::{BTreeMap, BTreeSet};
 
-type OverOneTable<'a> = (&'a str, &'a str, &'a str, Option<&'a (String, String)>, Option<&'a (String, String)>);
+type OverOneTable<'a> = (&'a str, &'a str, &'a str, Option<&'a (String, String)>, Option<&'a (String, String)>, &'a str);
 
-fn chain_of<'a>(obj: &'a Object, t: &Term) -> Option<(OverOneTable<'a>, &'a str)> {
+fn chain_of<'a>(obj: &'a Object, t: &Term, op: &'a str) -> Option<(OverOneTable<'a>, &'a str)> {
     let r = obj.relations.iter().find(|r| r.name == t.ident())?;
     let Repr::Composition(vc) = &r.repr else { return None };
-    Some(((&vc.table, &vc.child_col, &vc.parent_col, vc.slot.as_ref(), vc.on.as_ref()), &r.name))
+    Some(((&vc.table, &vc.child_col, &vc.parent_col, vc.slot.as_ref(), vc.on.as_ref(), vc.followed_in(op)), &r.name))
 }
 
-fn chains_named<'a>(obj: &'a Object, trees: &[&PermNode]) -> BTreeMap<OverOneTable<'a>, BTreeSet<&'a str>> {
+fn chains_named<'a>(obj: &'a Object, trees: &[&PermNode], op: &'a str) -> BTreeMap<OverOneTable<'a>, BTreeSet<&'a str>> {
     let mut named: BTreeMap<_, BTreeSet<&str>> = BTreeMap::new();
-    for (over, name) in trees.iter().flat_map(|tree| tree.leaves_deep()).filter_map(|t| chain_of(obj, t)) {
+    for (over, name) in trees.iter().flat_map(|tree| tree.leaves_deep()).filter_map(|t| chain_of(obj, t, op)) {
         named.entry(over).or_default().insert(name);
     }
     named
@@ -54,7 +54,8 @@ fn trees<'a>(obj: &'a Object, rule: RowRule<'_>) -> Vec<&'a PermNode> {
 }
 
 fn with_the_chains_of(obj: &Object, held: RowRule<'_>, wanted: RowRule<'_>) -> Object {
-    let (ours, theirs) = (chains_named(obj, &trees(obj, held)), chains_named(obj, &trees(obj, wanted)));
+    let (RowRule::Require(op) | RowRule::Passes { op, .. }) = wanted;
+    let (ours, theirs) = (chains_named(obj, &trees(obj, held), op), chains_named(obj, &trees(obj, wanted), op));
     let only = |names: &BTreeSet<&'_ str>| names.iter().next().filter(|_| names.len() == 1).map(ToString::to_string);
     let pairs: Vec<(String, String)> = theirs.iter().filter_map(|(over, names)| Some((only(names)?, only(ours.get(over)?)?))).collect();
     let names: BTreeMap<&str, &str> = pairs.iter().map(|(from, to)| (from.as_str(), to.as_str())).collect();

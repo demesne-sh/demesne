@@ -17,7 +17,7 @@ and the method `Term::required_at`.
 of the row at the far end in place of the object's `require`. The permission may follow
 one step more, so a `require` may itself follow a chain without ending every chain
 through its rows. A permission that isn't shown to admit only whom the `require` admits
-is refused. See `docs/chains.md`. **Breaking for code that builds the syntax tree:**
+is refused; the `where` of the two chains is the one thing not compared. See `docs/chains.md`. **Breaking for code that builds the syntax tree:**
 `ViaComposition` has the field `asks`, a list of `FarEndAsk`, and is now marked
 `non_exhaustive`. A spec that doesn't write `asks` compiles to the same SQL.
 
