@@ -4,7 +4,7 @@ use crate::rls::leaf;
 use crate::stops::Stops;
 use demesne_gocompat::quote;
 use demesne_model::SpecExt;
-use demesne_model::analysis::object_select_policy_perm;
+use demesne_model::analysis::{grant_relation, object_select_policy_perm};
 use demesne_runtime::quote_literal;
 use demesne_syntax::{ExcludedBy, ExcludedUse, Exclusion, Finding, Object, RoleStore, Term};
 use std::fmt::Write as _;
@@ -390,7 +390,7 @@ impl Sql<'_> {
     pub(crate) fn unlisted_holders(&self) -> Vec<Finding> {
         let mut out = Vec::new();
         for x in &self.s.exclusions {
-            let asks = |o: &&Object| o.point_checkable() && self.exclusions_of_the_read(o).iter().any(|(j, _)| j.exclusion.name == x.name);
+            let asks = |o: &&Object| grant_relation(o).is_some() && self.exclusions_of_the_read(o).iter().any(|(j, _)| j.exclusion.name == x.name);
             let mut tables: Vec<&str> = Vec::new();
             for o in self.s.objects.iter().filter(asks) {
                 if !tables.contains(&o.table.as_str()) {
