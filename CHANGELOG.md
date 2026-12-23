@@ -5,14 +5,20 @@
 ### Security: a level with two parents skipped the rule
 
 Where a level is declared with more than one parent (`level room parents crew,
-club`), a policy wrote the row's containment as one path `OR` the other with no
-bracket around the two, and joined the rule on with `AND`. So the rule was asked on
-the last path alone. A caller contained by an earlier path passed the policy for
-every row there, whatever the rule says. The paths now stand in one bracket.
+club`), the generated SQL wrote the row's containment as one path `OR` the other
+with no bracket around the two, and joined the rule on with `AND`. So the rule was
+asked on the last path alone. A caller contained by an earlier path could read or
+change every row there, whatever the rule says. The paths now stand in one bracket.
+
+The same text was in the policies and in the functions that ask an object's rule:
+projections, permission exports, admission checks, the listings of who may read a
+row, and the functions of a composition. A `require` still held, as a policy of its
+own.
 
 Every earlier version that takes `parents` can be affected. A spec whose levels
-each have at most one parent is not. If yours has a level with two, generate the
-policies again with this version and apply them.
+each have at most one parent is not. If yours has a level with two, generate
+everything again with this version and apply all of it, the functions as well as
+the policies.
 
 ### A refused row costs less
 
