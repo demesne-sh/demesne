@@ -34,6 +34,13 @@ exclusion of one person made every list there slower for everybody. It now asks
 whether one that still stands names the caller. The function `<exclusion>_any`
 changes, and nobody is shown more or less.
 
+### `scopes for <access> as <name>`: what keeps the caller out
+
+At the end of `excluded by`, it makes a function that lists the scopes the caller is
+kept from, for a query that passes over those rows before the policy judges the rest.
+See `docs/exclusions.md`. In the syntax crate `ExcludedUse` has the field `scopes`,
+with the struct `ExcludedScopes`.
+
 ## v18.1.0
 
 ### A borrow asked together for the rows a setting names

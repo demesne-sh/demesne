@@ -6,7 +6,7 @@ use demesne_gocompat::quote;
 use demesne_model::SpecExt;
 use demesne_model::analysis::{grant_relation, object_select_policy_perm};
 use demesne_runtime::quote_literal;
-use demesne_syntax::{ExcludedBy, ExcludedUse, Exclusion, Finding, Object, RoleStore, Term};
+use demesne_syntax::{ExcludedBy, ExcludedScopes, ExcludedUse, Exclusion, Finding, Object, RoleStore, Term};
 use std::fmt::Write as _;
 
 type R<T> = Result<T, String>;
@@ -85,12 +85,7 @@ impl Judged<'_> {
             self.scope_cols(sql).iter().zip(self.scope_values(sql, row)).map(|(theirs, ours)| format!("x.{theirs} = {ours}")).collect();
         conds.extend(still_stands(x));
         conds.push(access.to_string());
-        if let Some(narrowed) = &x.narrowed {
-            conds.push(match &self.used.narrowed {
-                Some(ours) => format!("(x.{narrowed} IS NULL OR x.{narrowed} = {})", row(ours)),
-                None => format!("x.{narrowed} IS NULL"),
-            });
-        }
+        conds.extend(self.narrowed_to(row));
         let (kind, id) = &x.scope_cols;
         let covers: Vec<String> = self
             .used
@@ -110,6 +105,14 @@ impl Judged<'_> {
             .collect();
         conds.push(format!("({})", covers.join(" OR ")));
         conds.join(" AND ")
+    }
+
+    fn narrowed_to(&self, row: &impl Fn(&str) -> String) -> Option<String> {
+        let narrowed = self.exclusion.narrowed.as_ref()?;
+        Some(match &self.used.narrowed {
+            Some(ours) => format!("(x.{narrowed} IS NULL OR x.{narrowed} = {})", row(ours)),
+            None => format!("x.{narrowed} IS NULL"),
+        })
     }
 
     fn accesses(&self) -> String {
@@ -153,6 +156,12 @@ impl Judged<'_> {
             })
             .collect();
         format!("({})", arms.join(" OR "))
+    }
+
+    fn stands_against(&self, sql: &Sql<'_>, person: &str) -> Vec<String> {
+        let claims = self.exclusion.scoped.iter().map(|lvl| sql.id_claim(&sql.s.claim_key_for_level(lvl)));
+        let within = self.scope_cols(sql).into_iter().zip(claims).map(|(col, claim)| format!("x.{col} = {claim}"));
+        within.chain(still_stands(self.exclusion)).chain([self.names_the_caller(sql, person)]).collect()
     }
 
     fn holds_everywhere(&self, sql: &Sql<'_>, rs: &RoleStore, person: &str) -> String {
@@ -268,14 +277,9 @@ impl Sql<'_> {
             let uses: Vec<Judged<'_>> = self.s.objects.iter().filter_map(|o| self.excluded_by(o, &x.name)).collect();
             let Some(first) = uses.first() else { continue };
             let person = self.excluded_person(x);
-            let scope = x.scoped.iter().map(|lvl| {
-                let col = self.s.level_by_name(lvl).map_or_else(|| format!("{lvl}_id"), demesne_syntax::Level::scope_column);
-                format!("x.{col} = {}", self.id_claim(&self.s.claim_key_for_level(lvl)))
-            });
-            let names: Vec<String> = scope.chain(still_stands(x)).chain([first.names_the_caller(self, &person)]).collect();
             out.push(GenFn {
                 name: format!("{}_any", x.name),
-                body: format!("{person} IS NOT NULL AND EXISTS (SELECT 1 FROM {} x WHERE {})", x.table, names.join(" AND ")),
+                body: format!("{person} IS NOT NULL AND EXISTS (SELECT 1 FROM {} x WHERE {})", x.table, first.stands_against(self, &person).join(" AND ")),
                 ..Default::default()
             });
             let of_anyone: Vec<GenFn> = uses.iter().filter(|j| asks_of_anyone(j.object, &x.name)).map(|j| self.anyones_definer(j)).collect();
@@ -322,6 +326,69 @@ impl Sql<'_> {
                     )
                 )
             ),
+            ..Default::default()
+        }
+    }
+
+    /// Adds what lists the scopes an exclusion keeps the caller out of, after every other function, so that no name is taken twice.
+    pub(crate) fn def_emit_excluded_scopes(&self, out: &mut Vec<GenFn>) -> R<()> {
+        for (obj, used) in self.s.objects.iter().flat_map(|o| o.excluded.iter().map(move |u| (o, u))) {
+            let (Some(scopes), Some(judged)) = (&used.scopes, self.excluded_by(obj, &used.exclusion)) else { continue };
+            if out.iter().any(|f| f.name == scopes.name) {
+                return Err(format!(
+                    "object {}: excluded by {} lists its scopes as {}, and another function of the spec has that name",
+                    quote(&obj.name),
+                    quote(&used.exclusion),
+                    quote(&scopes.name)
+                ));
+            }
+            out.push(self.scopes_definer(&judged, scopes));
+        }
+        Ok(())
+    }
+
+    fn scopes_definer(&self, judged: &Judged<'_>, scopes: &ExcludedScopes) -> GenFn {
+        let person = self.excluded_person(judged.exclusion);
+        let (x, id_t) = (judged.exclusion, self.s.id_type());
+        let (kind, id) = &x.scope_cols;
+        let taken = x.access.iter().filter(|(access, _)| *access == scopes.access).map(|(_, col)| format!("x.{col}"));
+        let narrowed = judged.narrowed_to(&|col: &str| format!("p_{col}"));
+        let held = [format!("{person} IS NOT NULL")]
+            .into_iter()
+            .chain(judged.stands_against(self, &person))
+            .chain(taken)
+            .chain(narrowed)
+            .collect::<Vec<_>>()
+            .join(" AND ");
+        let mut kinds: Vec<String> = Vec::new();
+        for c in &judged.used.covers {
+            let of = quote_literal(&c.kind);
+            if !kinds.contains(&of) {
+                kinds.push(of);
+            }
+        }
+        let mut arms = vec![format!("  SELECT x.{kind}::text, x.{id}::{id_t} FROM {} x WHERE {held} AND x.{kind} IN ({})", x.table, kinds.join(", "))];
+        for c in &judged.used.covers {
+            let Some(clo) = c.closure.as_deref().and_then(|table| self.s.closure_by_table(table)) else { continue };
+            let arm = format!(
+                "  SELECT x.{kind}::text, c.{}::{id_t} FROM {} x JOIN {} c ON c.{} = x.{id} WHERE {held} AND x.{kind} = {}",
+                clo.descendant_col,
+                x.table,
+                clo.table,
+                clo.ancestor_col,
+                quote_literal(&c.kind)
+            );
+            if !arms.contains(&arm) {
+                arms.push(arm);
+            }
+        }
+        GenFn {
+            name: scopes.name.clone(),
+            params: judged.used.narrowed.iter().map(|col| Param::id(format!("p_{col}"))).collect(),
+            returns: format!("TABLE(kind text, id {id_t})"),
+            raw_body: true,
+            body: arms.join("\n  UNION\n"),
+            execute: Execute::Grantable,
             ..Default::default()
         }
     }

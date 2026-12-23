@@ -243,7 +243,18 @@ pub struct ExcludedUse {
     pub narrowed: Option<String>,
     /// `within claims`: the exclusions asked are those of the request's own levels, not of the row's.
     pub within_claims: bool,
+    /// `scopes for <access> as <name>`: a function that answers which scopes keep the caller out.
+    pub scopes: Option<ExcludedScopes>,
     pub pos: Pos,
+}
+
+/// `scopes for <access> as <name>`: the function that lists each scope an exclusion keeps the caller out of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExcludedScopes {
+    /// What the exclusions it lists take away.
+    pub access: String,
+    /// The function's name.
+    pub name: String,
 }
 
 /// One way an exclusion covers a row: a scope kind, and the row's column that holds the scope's id.

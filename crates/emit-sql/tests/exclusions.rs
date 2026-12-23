@@ -89,7 +89,7 @@ fn the_scopes_are_refused_under_a_name_or_an_access_that_is_not_theirs() {
             asked("read as found", "  projection found(id text) = owner and not @excluded(barred, read)\n"),
             "another function of the spec has that name",
         ),
-        ("a check's own name", asked("read as docs_barred", ""), "both named \"docs_barred\""),
+        ("a check's own name", asked("read as docs_barred", ""), "another function of the spec has that name"),
         ("a name Postgres cuts", asked(&format!("read as {long}"), ""), "cuts a name at 63"),
     ] {
         let err = refusal(&src).or_else(|| Sql::new(&demesne_syntax::parse(&src).expect("parses")).emit_definers().err().map(|e| e.to_string()));

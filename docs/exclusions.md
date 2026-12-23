@@ -170,6 +170,34 @@ object doc_text {
 
 `@unexcluded` compiles to nothing. A borrow of such a permission counts as asking.
 
+## What keeps the caller out
+
+A long list spends its time asking about rows it then leaves out. `scopes for
+<access> as <name>`, at the end of `excluded by`, makes a function that says once
+what the caller is kept from, so that a query can pass over those rows first:
+
+```
+excluded by barred covers "doc" id, "space" space_id through closure paths
+  narrowed topic_id scopes for read as barred_scopes
+```
+
+`barred_scopes(p_topic_id)` returns a row of `kind` and `id` for each scope that an
+exclusion of the caller covers, and for everything beneath one that is covered
+through a closure. It is made of the same conditions as the check. It answers for
+the request's person alone and takes nobody's id, and only a role you grant it to
+may call it.
+
+Use it to narrow a query and never as the answer: the policy still decides. Four
+things are the query's to keep:
+
+- **Spare whom the exclusion spares.** The function can't: that is the row's column.
+- **Keep the rows a rule shows anyway**, under `@unexcluded`.
+- **Compare each kind with each column that covers it.** On a kind the query doesn't
+  know, don't narrow at all.
+- **Read an empty answer as nothing to pass over**, not as nobody excluded: the
+  function reads the request's own levels, and a request that names none gets no
+  row, while the check still judges.
+
 ## One answer for everybody
 
 An answer that is computed once and shown to many can't ask about a caller.
