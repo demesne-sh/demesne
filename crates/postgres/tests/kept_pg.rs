@@ -97,7 +97,7 @@ fn a_kept_column_stays_as_the_stored_row_has_it_also_where_the_write_waited_for_
         assert_eq!(write(&mut db, sql), want, "{sql}");
     }
 
-    as_caller(&mut db, "edit");
+    let mut watch = connect();
     for (ours, want, grade) in
         [("UPDATE badges SET note = 'ours' WHERE id = 'b5'", Some(1), "gold"), ("UPDATE badges SET note = 'ours', grade = 'tin' WHERE id = 'b5'", None, "gold")]
     {
@@ -107,14 +107,16 @@ fn a_kept_column_stays_as_the_stored_row_has_it_also_where_the_write_waited_for_
             as_caller(&mut other, "edit");
             write(&mut other, ours)
         });
-        while owner
-            .query_one("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query = $1", &[&ours])
-            .expect("the activity")
-            .get::<_, i64>(0)
-            == 0
+        while !waiting.is_finished()
+            && watch
+                .query_one("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query = $1", &[&ours])
+                .expect("the activity")
+                .get::<_, i64>(0)
+                == 0
         {
             std::thread::sleep(Duration::from_millis(20));
         }
+        assert!(!waiting.is_finished(), "ours waits for theirs: {ours}: {:?}", waiting.join());
         owner.batch_execute("COMMIT").expect("theirs is written");
         assert_eq!(waiting.join().expect("ours ends"), want, "{ours}");
         let left: String = owner.query_one("SELECT grade::text FROM badges WHERE id = 'b5'", &[]).expect("the row").get(0);
