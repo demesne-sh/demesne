@@ -26,7 +26,7 @@ fn refusal(src: &str) -> Option<String> {
 }
 
 #[test]
-fn an_exclusion_stands_in_the_restrictive_policy_and_asks_first_whether_the_scope_has_any() {
+fn an_exclusion_stands_in_the_restrictive_policy_and_asks_first_whether_one_names_the_caller() {
     let src = spec(BARRED, &format!("{COVERS}{READS}"));
     assert_eq!(refusal(&src), None);
     let s = demesne_syntax::parse(&src).expect("parses");
@@ -36,6 +36,22 @@ fn an_exclusion_stands_in_the_restrictive_policy_and_asks_first_whether_the_scop
     let elsewhere = format!("(estate_id = {}) IS NOT TRUE", sql.id_claim("estate_id"));
     assert!(policy.restrictive);
     assert_eq!(policy.using, format!("((((SELECT auth.barred_any()) OR {elsewhere}) AND auth.docs_barred('read', estate_id, id))) IS NOT TRUE"));
+
+    let kinds = "  until ends_at\n  kind \"team\" held teams_held\n  kind \"crew\" member via crew_members(person_id, crew_id)\n}\n";
+    let src = spec(&BARRED.replace("}\n", kinds), &format!("{COVERS}{READS}"));
+    let s = demesne_syntax::parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    demesne_emit_sql::validate(&s).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    let defs = Sql::new(&s).emit_definers().expect("the definers compile");
+    let body = |name: &str| defs.iter().find(|f| f.name == name).unwrap_or_else(|| panic!("no function {name}")).body.as_str();
+    let (gate, judged) = (body("barred_any"), body("docs_barred"));
+    let names = &judged[judged.find("((x.who = 'member'").unwrap_or_else(|| panic!("{judged}"))..judged.rfind(')').expect("a bracket")];
+    for held in ["teams_held", "crew_members"] {
+        assert!(names.contains(held), "{held}: {names}");
+    }
+    let ends = "(x.ends_at IS NULL OR x.ends_at > now())";
+    for part in [names, ends] {
+        assert!(gate.contains(part) && judged.contains(part), "the gate and the check ask the same of whom it names: {part}\n{gate}\n{judged}");
+    }
 }
 
 #[test]

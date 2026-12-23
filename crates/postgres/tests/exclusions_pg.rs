@@ -276,6 +276,37 @@ fn an_exclusion_keeps_whom_it_names_from_what_it_covers_and_nobody_else() {
 
 #[test]
 #[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn the_gate_opens_for_whom_a_standing_exclusion_names_and_for_nobody_else() {
+    let mut db = connect();
+    let mut asked = |b: Bar, claims: &str| -> bool {
+        under(&mut db, &[b], claims, |tx| tx.query_one(&format!("SELECT {AUTH}.barred_any()"), &[]).expect("the gate").get(0))
+    };
+    let far = ("doc", "elsewhere");
+    let whom = [
+        ("the caller", bar(far, NAMED), true),
+        ("another person", bar(far, ("staff", "cat")), false),
+        ("a team they hold", bar(far, ("team", "t1")), true),
+        ("a team they don't", bar(far, ("team", "t2")), false),
+        ("a crew they are in", bar(far, ("crew", "c1")), true),
+        ("a crew they are not", bar(far, ("crew", "c2")), false),
+        ("the guild above theirs", bar(far, ("guild", "s1")), true),
+        ("a guild they left", bar(far, ("guild", "s3")), false),
+        ("a kind nobody declared", bar(far, ("club", "ann")), false),
+        ("one still to end", bar(far, NAMED).with("'e1', now() + interval '1 hour', NULL, true, true"), true),
+        ("one that has ended", bar(far, NAMED).with("'e1', now() - interval '1 second', NULL, true, true"), false),
+        ("one of another estate", bar(far, NAMED).with("'e2', NULL, NULL, true, true"), false),
+        ("one of another topic", bar(far, NAMED).with("'e1', NULL, 'p2', true, true"), true),
+        ("one that takes only the write", bar(far, NAMED).with("'e1', NULL, NULL, false, true"), true),
+    ];
+    for (what, b, want) in whom {
+        assert_eq!(asked(b, ANN), want, "{what}");
+    }
+    assert!(asked(bar(far, ("team", "t2")), r#"{"sub":"ann","estate_id":"e1","crews_held":[]}"#), "whose teams are not said may hold any");
+    assert!(!asked(bar(far, NAMED), NOBODY), "a request for nobody");
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
 fn a_list_of_what_a_person_holds_binds_when_it_is_missing_and_not_when_it_is_empty() {
     let mut db = connect();
     db.batch_execute(&format!("SET search_path = {ROWS}")).expect("the search path");
