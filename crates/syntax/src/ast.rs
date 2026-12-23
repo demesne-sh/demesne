@@ -34,6 +34,8 @@ pub struct Spec {
     pub extensions: Vec<Extension>,
     /// Claims believed only of a caller for whom a permission holds.
     pub proofs: Vec<ClaimProof>,
+    /// The claim whose values open ways in that the policies keep in functions of their own.
+    pub outline: Option<Outline>,
 }
 
 impl Spec {
@@ -127,6 +129,16 @@ impl ClaimProof {
     pub fn display(&self) -> String {
         format!("@claim({}, {})", quote(&self.claim), quote(&self.value))
     }
+}
+
+/// `outline claim <claim> except "<value>", ...`: a policy keeps the ways in that only other values of the claim open
+/// in a function, which it calls for a caller who carries one of them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Outline {
+    pub claim: String,
+    /// The values whose ways in stay in the policy.
+    pub except: Vec<String>,
+    pub pos: Pos,
 }
 
 /// What becomes of the access changelog when the generated triggers don't keep it.

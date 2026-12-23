@@ -1,4 +1,5 @@
 use crate::Error;
+use crate::ast::Outline;
 use crate::ast::{
     Admit, ArgSrc, Beneath, Builtin, Changelog, ClaimProof, ClaimsAccessor, Closure, ClosureBase, CompPath, Comparison, Counted, Covered, DeclaredScope,
     DeclaredSource, ExcludedBy, ExcludedKind, ExcludedUse, Exclusion, ExportParameter, Extension, External, ExternalArg, FieldRule, FieldScopeEntry,
@@ -156,6 +157,7 @@ impl Kind {
             "changelog" => Kind::Changelog,
             "extension" => Kind::Extension,
             "prove" => Kind::Proof,
+            "outline" => Kind::Outline,
             _ => return None,
         })
     }
@@ -182,11 +184,12 @@ impl Kind {
             Kind::Changelog => "changelog",
             Kind::Extension => "extension",
             Kind::Proof => "prove",
+            Kind::Outline => "outline",
         }
     }
 
     pub(crate) fn single(self) -> bool {
-        matches!(self, Kind::Topology | Kind::Claims | Kind::Definers | Kind::Tables | Kind::Identifiers | Kind::Changelog)
+        matches!(self, Kind::Topology | Kind::Claims | Kind::Definers | Kind::Tables | Kind::Identifiers | Kind::Changelog | Kind::Outline)
     }
 
     fn declared(self, s: &Spec) -> usize {
@@ -205,7 +208,7 @@ impl Kind {
             Kind::Exclusion => s.exclusions.len(),
             Kind::Extension => s.extensions.len(),
             Kind::Proof => s.proofs.len(),
-            Kind::Topology | Kind::Claims | Kind::Definers | Kind::Tables | Kind::Identifiers | Kind::Changelog => 0,
+            Kind::Topology | Kind::Claims | Kind::Definers | Kind::Tables | Kind::Identifiers | Kind::Changelog | Kind::Outline => 0,
         }
     }
 }
@@ -355,6 +358,13 @@ impl Parser {
             "closure" => s.closures.push(self.parse_closure()?),
             "exclusion" => s.exclusions.push(self.parse_exclusion()?),
             "prove" => s.proofs.push(self.parse_proof()?),
+            "outline" => {
+                let line = self.parse_outline()?;
+                if s.outline.is_some() {
+                    return Err(self.err("duplicate outline declaration"));
+                }
+                s.outline = Some(line);
+            }
             "extension" => {
                 self.advance();
                 let name = self.ident()?;
@@ -465,6 +475,20 @@ impl Parser {
         self.expect_kw("claim")?;
         let at = self.ident()?;
         Ok(ClaimProof { claim, value, object, verb, at, pos })
+    }
+
+    fn parse_outline(&mut self) -> PResult<Outline> {
+        let pos = self.pos();
+        self.advance();
+        self.expect_kw("claim")?;
+        let claim = self.ident()?;
+        self.expect_kw("except")?;
+        let mut except = vec![self.string()?];
+        while self.peek() == Tok::Comma {
+            self.advance();
+            except.push(self.string()?);
+        }
+        Ok(Outline { claim, except, pos })
     }
 
     fn parse_exclusion(&mut self) -> PResult<Exclusion> {

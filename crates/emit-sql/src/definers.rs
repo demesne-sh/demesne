@@ -470,6 +470,9 @@ impl Sql<'_> {
         self.def_emit_markers(&mut out)?;
         self.def_emit_projections(&mut out, &virt)?;
         self.def_emit_point_checks(&mut out, &virt)?;
+        if self.s.outline.is_some() {
+            out.extend(Sql { definer_body: false, ..*self }.outlined_policies()?.1);
+        }
         self.bind_callers(&mut out);
         self.tell_of_proofs(&mut out);
         for f in &mut out {
@@ -511,7 +514,10 @@ impl Sql<'_> {
 
     fn with_askers<T>(&self, then: impl FnOnce(&[(String, &str)], &BTreeSet<String>) -> R<T>) -> R<T> {
         let caller = Sql { definer_body: false, ..*self };
-        let policies = caller.emit_rls().map_err(|e| e.to_string())?;
+        let mut policies = caller.whole_policies()?;
+        if self.s.outline.is_some() {
+            policies.policies.extend(caller.outlined_policies()?.0.policies);
+        }
         let surface = caller.app_surface().unwrap_or_default();
         let mut asked: Vec<(String, &str)> = Vec::new();
         for p in &policies.policies {

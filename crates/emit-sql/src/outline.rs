@@ -1,0 +1,114 @@
+use crate::chains::STATEMENT;
+use crate::genfn::{GenFn, Language, Param, Security};
+use crate::rls::{Policy, RlsResult};
+use crate::stops::{ClaimText, Shape, Stops, shape};
+use crate::{Reads, Sql};
+use demesne_model::SpecExt;
+use demesne_runtime::quote_literal;
+use demesne_syntax::{Finding, Outline};
+use std::collections::BTreeSet;
+
+const ROW: &str = "demesne_row";
+const NAME_BYTES: usize = 63;
+// Postgres sets up every claim's sub-select of a policy each time a statement starts, about four microseconds each,
+// and a call costs a few when it is reached.
+const WORTH_A_CALL: usize = 5;
+
+struct Outliner<'o> {
+    sql: &'o Sql<'o>,
+    stops: &'o Stops<'o>,
+    claims: ClaimText,
+    line: &'o Outline,
+    fns: Vec<GenFn>,
+}
+
+impl Outliner<'_> {
+    fn policy(&mut self, p: &mut Policy) {
+        let same = p.using == p.check;
+        p.using = self.rule(&p.using, p);
+        p.check = if same { p.using.clone() } else { self.rule(&p.check, p) };
+    }
+
+    fn rule(&mut self, rule: &str, p: &Policy) -> String {
+        match shape(rule) {
+            Shape::Atom(atom) => atom.to_owned(),
+            Shape::Within(inner) => format!("({})", self.rule(inner, p)),
+            Shape::All(parts) => parts.into_iter().map(|part| self.rule(part, p)).collect::<Vec<_>>().join(" AND "),
+            Shape::Any(arms) => self.arms(arms, p).join(" OR "),
+        }
+    }
+
+    fn arms(&mut self, arms: Vec<&str>, p: &Policy) -> Vec<String> {
+        let (apart, kept): (Vec<&str>, Vec<&str>) = arms.iter().copied().partition(|arm| self.opened_by(arm).is_some());
+        let call = Some(&apart).filter(|apart| apart.iter().map(|arm| self.claims.reads(arm)).sum::<usize>() >= WORTH_A_CALL).and_then(|apart| {
+            let values: BTreeSet<String> = apart.iter().filter_map(|arm| self.opened_by(arm)).flatten().collect();
+            self.call(&apart.join(" OR "), &values, p)
+        });
+        match call {
+            Some(call) => std::iter::once(call).chain(kept.into_iter().map(|arm| self.rule(arm, p))).collect(),
+            None => arms.into_iter().map(|arm| self.rule(arm, p)).collect(),
+        }
+    }
+
+    fn opened_by(&self, arm: &str) -> Option<BTreeSet<String>> {
+        let needs = self.stops.needed_by(&self.claims, arm);
+        needs.get(&self.line.claim).filter(|values| values.iter().all(|v| !self.line.except.contains(v)) && !arm.contains(STATEMENT)).cloned()
+    }
+
+    fn call(&mut self, ways: &str, values: &BTreeSet<String>, p: &Policy) -> Option<String> {
+        let of_the_call = Sql { reads: Reads::PerCall, definer_body: true, ..*self.sql };
+        let ways = self.claims.read_as(&ClaimText::of(&of_the_call), &self.stops.before_calls(self.sql, ways));
+        let from = format!("(SELECT ({ROW}).*) AS {}", p.table);
+        let body = format!("#variable_conflict use_column\nBEGIN\n  RETURN ({});\nEND", of_the_call.call_body(&format!("SELECT ({ways})"), Some(&from)));
+        let name = match self.fns.iter().find(|f| f.body == body && f.name.starts_with(&format!("{}_apart_", p.name))) {
+            Some(made) => made.name.clone(),
+            None => {
+                let made = self.fns.iter().filter(|f| f.name.starts_with(&format!("{}_apart_", p.name))).count();
+                let name = format!("{}_apart_{}", p.name, made + 1);
+                if name.len() > NAME_BYTES {
+                    return None;
+                }
+                self.fns.push(GenFn {
+                    name: name.clone(),
+                    params: vec![Param::typed(ROW, format!("{}.{}", self.sql.s.table_schema(), p.table))],
+                    body,
+                    raw_body: true,
+                    language: Language::Plpgsql,
+                    security: Security::Invoker,
+                    ..GenFn::default()
+                });
+                name
+            }
+        };
+        let listed: Vec<String> = values.iter().map(|v| quote_literal(v)).collect();
+        let claim = self.sql.claim(&self.line.claim);
+        Some(format!("(({claim} = ANY (ARRAY[{}])) IS TRUE AND {}.{name}({}))", listed.join(", "), self.sql.s.definer_schema(), p.table))
+    }
+}
+
+impl Sql<'_> {
+    /// Moves the ways in that only the outlined claim's values open out of each policy, into functions of their own.
+    pub(crate) fn outlined(&self, res: &mut RlsResult) -> Vec<GenFn> {
+        let Some(line) = &self.s.outline else { return Vec::new() };
+        let stops = Stops::new(self.s);
+        let mut outliner = Outliner { sql: self, stops: &stops, claims: ClaimText::of(self), line, fns: Vec::new() };
+        for policy in &mut res.policies {
+            outliner.policy(policy);
+        }
+        outliner.fns
+    }
+
+    pub(crate) fn idle_outline(&self) -> Option<Finding> {
+        let line = self.s.outline.as_ref()?;
+        let made = self.emit_definers().is_ok_and(|fns| fns.iter().any(|f| f.params.iter().any(|p| p.name == ROW)));
+        (!made).then(|| {
+            Finding::at(
+                line.pos.line,
+                format!(
+                    "outline claim {}: no policy has a way in that only its other values open and that is worth a function, so the line does nothing",
+                    line.claim
+                ),
+            )
+        })
+    }
+}

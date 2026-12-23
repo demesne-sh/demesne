@@ -17,6 +17,7 @@ mod files;
 mod genfn;
 mod hoist;
 mod manifest;
+mod outline;
 mod proofs;
 mod remembered;
 mod rls;
@@ -182,6 +183,7 @@ pub fn validate(s: &Spec) -> Result<(), Error> {
     errs.extend(validate_shared_table_names(s).into_iter().map(Finding::unplaced));
     if errs.is_empty() {
         errs.extend(Sql::new(s).unsound_proofs());
+        errs.extend(Sql::new(s).idle_outline());
     }
     if errs.is_empty() {
         errs.extend(Sql::new(s).write_reach().errors);

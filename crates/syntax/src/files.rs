@@ -150,6 +150,7 @@ fn merge(into: &mut Spec, fragment: Fragment) -> Result<(), Error> {
         changelog,
         extensions,
         proofs,
+        outline,
     } = from;
     if let Some(r) = replaces.iter().find(|r| r.kind == Kind::Proof) {
         return Err(Error::at(
@@ -164,6 +165,7 @@ fn merge(into: &mut Spec, fragment: Fragment) -> Result<(), Error> {
     into.table_schema = table_schema.or(into.table_schema.take());
     into.identifiers = identifiers.or(into.identifiers.take());
     into.changelog = changelog.or(into.changelog.take());
+    into.outline = outline.or(into.outline.take());
     for extension in extensions {
         into.extensions.retain(|e| e.name != extension.name);
         into.extensions.push(extension);
@@ -219,6 +221,7 @@ fn single_declared(s: &Spec, kind: Kind) -> bool {
         Kind::Tables => s.table_schema.is_some(),
         Kind::Identifiers => s.identifiers.is_some(),
         Kind::Changelog => s.changelog.is_some(),
+        Kind::Outline => s.outline.is_some(),
         _ => false,
     }
 }
@@ -230,6 +233,7 @@ fn duplicate_single(kind: Kind) -> &'static str {
         Kind::Definers => "duplicate definers block",
         Kind::Tables => "duplicate tables block",
         Kind::Changelog => "duplicate changelog declaration",
+        Kind::Outline => "duplicate outline declaration",
         _ => "duplicate identifiers declaration",
     }
 }

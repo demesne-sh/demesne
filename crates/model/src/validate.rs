@@ -96,6 +96,7 @@ pub fn validate_structure(s: &Spec) -> Structure {
     errs.extend(validate_marker_lends(s));
     errs.extend(validate_exclusions(s));
     errs.extend(validate_proofs(s));
+    errs.extend(validate_outline(s));
     errs.extend(validate_reads_of_excluded_tables(s));
     errs.extend(validate_beneath(s));
     errs.extend(validate_chains(s));
@@ -2363,6 +2364,21 @@ fn validate_proofs(s: &Spec) -> Vec<Finding> {
                 refuse(format!("permission {}.{} is not an `@rls predicate`, and a proof is lent, never a command's own rule", p.object, p.verb));
             }
             Some(_) => {}
+        }
+    }
+    errs
+}
+
+fn validate_outline(s: &Spec) -> Vec<Finding> {
+    let Some(line) = &s.outline else { return Vec::new() };
+    let refuse = |why: String| Finding::at(line.pos.line, format!("outline claim {}: {why}", line.claim));
+    let mut errs = Vec::new();
+    if line.claim == "kind" || s.claims_contract().unwrap_or_default().contains(&line.claim) {
+        errs.push(refuse("it says who or where the caller is, so every caller carries it and no way in is set apart by it".into()));
+    }
+    for (i, value) in line.except.iter().enumerate() {
+        if value.is_empty() || line.except[..i].contains(value) {
+            errs.push(refuse(format!("{} is {}", quote(value), if value.is_empty() { "no value" } else { "named twice" })));
         }
     }
     errs

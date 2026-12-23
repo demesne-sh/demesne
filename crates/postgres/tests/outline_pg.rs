@@ -1,0 +1,124 @@
+use postgres::{Client, NoTls};
+use std::fmt::Write as _;
+
+const CALLER: &str = "demesne_outline_caller";
+
+const RULES: &str = r#"topology { level estate }
+subject member { anchor estate; reach self; identifies sub; roles none }
+object room {
+  table rooms
+  scoped estate
+  permission view = @scoped and @claim("desk", "front") @rls maps select
+  permission clearing = @claim("act", "clear") and @within(estate) and @row(state, "open") @rls predicate
+}
+object shelf {
+  table shelves
+  scoped estate
+  relation keeper: member via keeper_id
+  relation room: room via object room->clearing on room_id
+  permission view = @scoped and (keeper + (@claim("act", "plain") and @row(state, "open")) + room + (@claim("act", "sort") and @claim("desk", "front") and @row(state, "open")) + (@claim("act", "move") and (@claim("desk", "back") + @row(claims, "all"))) + (@claim("act", "tidy") and @claim("desk", null))) @rls maps select
+  permission add = @scoped and ((keeper and @claim("act", "plain")) + (@claim("act", "sort") and @claim("desk", "front") and @row(state, "open")) + (@claim("act", "move") and (@claim("desk", "back") + @row(claims, "all"))) + (@claim("act", "tidy") and @claim("desk", null))) @rls maps insert
+  permission edit = @scoped and ((keeper and @claim("act", "plain")) + (@claim("act", "sort") and @claim("desk", "front") and @row(state, "open")) + (@claim("act", "move") and (@claim("desk", "back") + @row(claims, "all"))) + (@claim("act", "tidy") and @claim("desk", null))) @rls maps update
+  permission drop = @scoped and ((keeper and @claim("act", "plain")) + (@claim("act", "sort") and @claim("desk", "front") and @row(state, "open")) + (@claim("act", "move") and (@claim("desk", "back") + @row(claims, "all"))) + (@claim("act", "tidy") and @claim("desk", null))) @rls maps delete
+}
+"#;
+
+fn connect() -> Client {
+    let url = std::env::var("DEMESNE_PG_URL").expect("DEMESNE_PG_URL names a scratch database");
+    Client::connect(&url, NoTls).expect("connect")
+}
+
+fn schemas(side: &str) -> (String, String) {
+    (format!("demesne_outline_{side}_rows"), format!("demesne_outline_{side}_auth"))
+}
+
+fn install(db: &mut Client, side: &str, line: &str) -> String {
+    let (rows, auth) = schemas(side);
+    let s = demesne_syntax::parse(&format!("definers schema \"{auth}\"\ntables schema \"{rows}\"\n{line}{RULES}")).expect("the spec parses");
+    demesne_emit_sql::validate(&s).expect("the spec validates");
+    let sql = demesne_emit_sql::Sql::new(&s);
+    let (defs, rls) = (sql.emit_definers().expect("the functions compile"), sql.emit_rls().expect("the policies compile"));
+    db.batch_execute(&format!(
+        "DROP SCHEMA IF EXISTS {rows} CASCADE; DROP SCHEMA IF EXISTS {auth} CASCADE; CREATE SCHEMA {rows}; CREATE SCHEMA {auth};
+         DO $$ BEGIN CREATE ROLE {CALLER} NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$;
+         SET search_path = {rows};
+         CREATE TABLE rooms (id text PRIMARY KEY, estate_id text, state text);
+         CREATE TABLE shelves (id text PRIMARY KEY, estate_id text, keeper_id text, room_id text, state text, claims text);
+         INSERT INTO rooms VALUES ('r1', 'e1', 'open'), ('r2', 'e1', 'shut'), ('r3', 'e2', 'open');
+         INSERT INTO shelves SELECT concat_ws('/', e, k, r, s, c), e, k, r, s, c
+           FROM unnest(ARRAY['e1', 'e2', NULL]) e, unnest(ARRAY['ann', NULL]) k, unnest(ARRAY['r1', 'r2', 'r3', NULL]) r,
+                unnest(ARRAY['open', 'shut', NULL]) s, unnest(ARRAY['all', NULL]) c
+           ON CONFLICT DO NOTHING;"
+    ))
+    .expect("fresh schemas and tables");
+    for stmt in [demesne_emit_sql::definers_sql(&defs), rls.enablement_sql(), rls.policy_sql(CALLER)] {
+        db.batch_execute(&stmt).unwrap_or_else(|e| panic!("apply: {e}\n{stmt}"));
+    }
+    db.batch_execute(&format!("GRANT USAGE ON SCHEMA {rows}, {auth} TO {CALLER}; GRANT ALL ON ALL TABLES IN SCHEMA {rows} TO {CALLER};")).expect("grants");
+    rls.policy_sql(CALLER)
+}
+
+fn asked(db: &mut Client, side: &str, claims: &str) -> String {
+    let (rows, _) = schemas(side);
+    let mut out = String::new();
+    for statement in [
+        "SELECT id FROM {rows}.shelves ORDER BY id",
+        "UPDATE {rows}.shelves SET room_id = room_id RETURNING id",
+        "DELETE FROM {rows}.shelves RETURNING id",
+        "INSERT INTO {rows}.shelves VALUES ('n1', 'e1', 'ann', 'r1', 'open', NULL)",
+        "INSERT INTO {rows}.shelves VALUES ('n2', 'e1', NULL, 'r1', 'shut', 'all')",
+        "INSERT INTO {rows}.shelves VALUES ('n3', 'e2', 'ann', 'r1', 'open', 'all')",
+        "UPDATE {rows}.shelves SET state = 'shut'",
+        "UPDATE {rows}.shelves SET estate_id = 'e2'",
+    ] {
+        let mut tx = db.transaction().expect("a transaction");
+        tx.batch_execute(&format!("SET LOCAL ROLE {CALLER};")).expect("the caller");
+        tx.execute("SELECT set_config('request.jwt.claims', $1, true)", &[&claims]).expect("its claims");
+        let mut ids: Vec<String> = Vec::new();
+        let answer = if statement.contains(" id") && !statement.starts_with("INSERT") {
+            tx.query(&statement.replace("{rows}", &rows), &[]).map(|rows| {
+                ids.extend(rows.iter().map(|r| r.get::<_, String>(0)));
+                rows.len() as u64
+            })
+        } else {
+            tx.execute(&statement.replace("{rows}", &rows), &[])
+        };
+        ids.sort();
+        let answer = answer.map_err(|e| e.code().map_or_else(|| e.to_string(), |c| c.code().to_owned()));
+        writeln!(out, "{statement}: {answer:?} {ids:?}").expect("a string takes it");
+        tx.rollback().expect("rollback");
+    }
+    out
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn every_caller_reads_and_writes_the_same_rows_with_the_ways_in_kept_apart() {
+    let mut db = connect();
+    let whole = install(&mut db, "whole", "");
+    let apart = install(&mut db, "apart", "outline claim act except \"plain\"\n");
+    assert!(!whole.contains("_apart_1(") && apart.matches("_apart_1(").count() >= 4, "{apart}");
+    let (mut callers, mut admitted) = (0, 0);
+    for act in [
+        "",
+        r#","act":"plain""#,
+        r#","act":"sort""#,
+        r#","act":"move""#,
+        r#","act":"tidy""#,
+        r#","act":"clear""#,
+        r#","act":"""#,
+        r#","act":null"#,
+        r#","act":"else""#,
+    ] {
+        for desk in ["", r#","desk":"front""#, r#","desk":"back""#, r#","desk":null"#] {
+            for who in [r#""sub":"ann","estate_id":"e1""#, r#""sub":"bob","estate_id":"e1""#, r#""sub":"ann""#, r#""estate_id":"e2""#] {
+                let claims = format!("{{{who}{act}{desk}}}");
+                let (before, after) = (asked(&mut db, "whole", &claims), asked(&mut db, "apart", &claims));
+                assert_eq!(before, after, "{claims}");
+                callers += 1;
+                admitted += i32::from(before.contains("Ok(1)"));
+            }
+        }
+    }
+    assert!(callers == 144 && admitted > 20, "{admitted} of {callers} callers were let in somewhere");
+}

@@ -8,17 +8,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const BORROWS_FOLLOWED: usize = 8;
 
-type Needs = BTreeMap<String, BTreeSet<String>>;
+pub(crate) type Needs = BTreeMap<String, BTreeSet<String>>;
 
 #[derive(Debug, PartialEq, Eq)]
-enum Shape<'t> {
+pub(crate) enum Shape<'t> {
     Any(Vec<&'t str>),
     All(Vec<&'t str>),
     Within(&'t str),
     Atom(&'t str),
 }
 
-fn shape(s: &str) -> Shape<'_> {
+pub(crate) fn shape(s: &str) -> Shape<'_> {
     if split_top(s, "CASE ").len() > 1 {
         return Shape::Atom(s);
     }
@@ -37,13 +37,13 @@ fn shape(s: &str) -> Shape<'_> {
 }
 
 #[derive(Debug)]
-struct ClaimText {
+pub(crate) struct ClaimText {
     before: String,
     after: String,
 }
 
 impl ClaimText {
-    fn of(sql: &Sql<'_>) -> Self {
+    pub(crate) fn of(sql: &Sql<'_>) -> Self {
         const KEY: &str = "demesne:key";
         let text = sql.claim(KEY);
         let (before, after) = text.split_once(&quote_literal(KEY)).unwrap_or((&text, ""));
@@ -54,6 +54,25 @@ impl ClaimText {
         let (key, rest) = plain_literal(atom.strip_prefix(self.before.as_str())?)?;
         let (value, rest) = plain_literal(rest.strip_prefix(self.after.as_str())?.strip_prefix(" = ")?)?;
         rest.is_empty().then_some((key, value))
+    }
+}
+
+impl ClaimText {
+    pub(crate) fn reads(&self, text: &str) -> usize {
+        text.matches(self.before.as_str()).count()
+    }
+
+    /// `text` with each claim read as `other` reads it.
+    pub(crate) fn read_as(&self, other: &ClaimText, text: &str) -> String {
+        let mut parts = text.split(self.before.as_str());
+        let mut out = parts.next().unwrap_or_default().to_owned();
+        for part in parts {
+            match plain_literal(part).and_then(|(key, rest)| rest.strip_prefix(self.after.as_str()).map(|rest| (key, rest))) {
+                Some((key, rest)) => out.extend([other.before.as_str(), &quote_literal(key), &other.after, rest]),
+                None => out.extend([self.before.as_str(), part]),
+            }
+        }
+        out
     }
 }
 
@@ -100,6 +119,10 @@ impl<'a> Stops<'a> {
 
     pub(crate) fn before_calls(&self, sql: &Sql<'_>, rule: &str) -> String {
         Rewrite { stops: self, sql, claims: ClaimText::of(sql), schema: format!("{}.", self.s.definer_schema()) }.rule(rule, &Needs::new())
+    }
+
+    pub(crate) fn needed_by(&self, claims: &ClaimText, rule: &str) -> Needs {
+        self.needs(claims, rule, BORROWS_FOLLOWED)
     }
 
     fn function<'t>(&self, atom: &'t str) -> Option<&'t str> {

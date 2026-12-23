@@ -1,6 +1,6 @@
 use crate::chains::HOP;
 use crate::error::Error;
-use crate::genfn::{Arg, definer_call};
+use crate::genfn::{Arg, GenFn, definer_call};
 use crate::stops::Stops;
 use crate::{Asks, BORROWED, Binds, Borrow, CALL, Reads, Sql};
 use demesne_gocompat::{fmt_slice, quote};
@@ -353,27 +353,44 @@ impl Sql<'_> {
     ///
     /// The topology is invalid, or a permission cannot be compiled to a policy predicate.
     pub fn emit_rls(&self) -> Result<RlsResult, Error> {
-        self.rls_result().map_err(Error::unplaced)
+        self.outlined_policies().map(|(res, _)| res).map_err(Error::unplaced)
     }
 
-    fn rls_result(&self) -> R<RlsResult> {
-        let policy = Sql { borrow: Borrow::ByRows, asks: Asks::OncePerStatement, ..*self };
-        policy.rls_policies()
+    pub(crate) fn outlined_policies(&self) -> R<(RlsResult, Vec<GenFn>)> {
+        let policy = self.of_a_policy();
+        let mut res = policy.rls_policies()?;
+        let fns = policy.outlined(&mut res);
+        policy.claims_first(&mut res);
+        Ok((res, fns))
+    }
+
+    pub(crate) fn whole_policies(&self) -> R<RlsResult> {
+        let policy = self.of_a_policy();
+        let mut res = policy.rls_policies()?;
+        policy.claims_first(&mut res);
+        Ok(res)
+    }
+
+    fn of_a_policy(&self) -> Self {
+        Sql { borrow: Borrow::ByRows, asks: Asks::OncePerStatement, ..*self }
+    }
+
+    fn claims_first(&self, res: &mut RlsResult) {
+        let stops = Stops::new(self.s);
+        for policy in &mut res.policies {
+            policy.using = stops.before_calls(self, &policy.using);
+            policy.check = stops.before_calls(self, &policy.check);
+        }
     }
 
     fn rls_policies(&self) -> R<RlsResult> {
         let virt = self.virtual_levels()?;
         let mut res = RlsResult { table_schema: self.s.table_schema().to_string(), ..Default::default() };
-        let stops = Stops::new(self.s);
         for obj in &self.s.objects {
             let cust = self.s.owner_subject(leaf(obj));
             for pm in obj.perms.iter().filter(|pm| pm.has_layer("rls") && !pm.predicate_only) {
                 self.rls_perm_policies(&mut res, obj, pm, cust, &virt);
             }
-        }
-        for policy in &mut res.policies {
-            policy.using = stops.before_calls(self, &policy.using);
-            policy.check = stops.before_calls(self, &policy.check);
         }
         Ok(res)
     }
