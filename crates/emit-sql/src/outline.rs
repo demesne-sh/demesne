@@ -3,7 +3,6 @@ use crate::genfn::{GenFn, Language, Param, Security};
 use crate::rls::{Policy, RlsResult};
 use crate::stops::{ClaimText, Shape, Stops, shape};
 use crate::{Reads, Sql};
-use demesne_model::SpecExt;
 use demesne_runtime::quote_literal;
 use demesne_syntax::{Finding, Outline};
 use std::collections::BTreeSet;

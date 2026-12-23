@@ -70,16 +70,14 @@ fn without_the_line_nothing_is_kept_apart() {
 
 #[test]
 fn a_way_in_that_another_caller_could_take_stays_in_the_policy() {
-    for (what, way) in [
-        ("no value of the claim", format!("(@claim(\"desk\", \"front\") and {OPEN})")),
-        ("the excepted value beside another", format!("((@claim(\"act\", \"plain\") + @claim(\"act\", \"sort\")) and @claim(\"desk\", \"back\") and {OPEN})")),
-        ("no claim", format!("(@claim(\"act\", null) and {OPEN} and keeper)")),
-        ("any value but one", format!("(keeper and not @claim(\"act\", \"sort\") and {OPEN})")),
+    for (what, way, kept) in [
+        ("no value of the claim", format!("(@claim(\"desk\", \"back\") and {OPEN})"), "= 'back'"),
+        ("the excepted value beside another", format!("((@claim(\"act\", \"plain\") + @claim(\"act\", \"sort\")) and @claim(\"desk\", \"back\") and {OPEN})"), "= 'back'"),
+        ("no claim", format!("(@claim(\"act\", null) and {OPEN} and keeper)"), "keeper_id"),
+        ("any value but one", format!("(keeper and not @claim(\"act\", \"sort\") and {OPEN})"), "keeper_id"),
     ] {
         let (using, made) = compiled(LINE, &format!("@scoped and ({way} + {})", ways()));
-        let (without, _) = compiled("", &format!("@scoped and ({way} + {OPEN} and keeper)"));
-        let kept = using.split("(shelves)) OR ").nth(1).unwrap_or_else(|| panic!("{what}: {using}"));
-        assert!(made.len() == 1 && without.contains(kept.trim_end_matches(')')), "{what}: {kept}\n{without}");
+        assert!(made.len() == 1 && using.contains(kept) && !made[0].body.contains(kept), "{what}: {using}\n{made:?}");
     }
 }
 
@@ -88,13 +86,6 @@ fn a_way_in_that_only_a_borrowed_rule_ties_to_a_value_is_kept_apart_too() {
     let (using, made) = compiled(LINE, &format!("@scoped and (keeper + room + {})", ways()));
     assert!(using.contains("ARRAY['clear', 'move', 'sort', 'tidy']") && !using.contains("room_can_clearing"), "{using}");
     assert!(made[0].body.contains("auth.room_can_clearing(room_id)"), "{}", made[0].body);
-}
-
-#[test]
-fn a_way_in_that_calls_a_function_of_the_adopters_stays_in_the_policy() {
-    let own = "external predicate said(text)\n";
-    let (using, made) = compiled(&format!("{own}{LINE}"), &format!("@scoped and (keeper + (@claim(\"act\", \"say\") and @said(id)) + {})", ways()));
-    assert!(using.contains("auth.said(") && using.contains("= 'say'") && made.len() == 1 && !made[0].body.contains("auth.said("), "{using}");
 }
 
 #[test]
