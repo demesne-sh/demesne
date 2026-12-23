@@ -1,6 +1,7 @@
 use crate::rls::scan_definers;
 use crate::{GenFn, Sql};
 use demesne_gocompat::quote;
+use demesne_model::SpecExt;
 use demesne_runtime::quote_literal;
 use demesne_syntax::{ClaimProof, Finding, Perm, Repr, Spec, ViaObject};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
