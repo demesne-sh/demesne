@@ -83,9 +83,7 @@ impl Judged<'_> {
         let x = self.exclusion;
         let mut conds: Vec<String> =
             self.scope_cols(sql).iter().zip(self.scope_values(sql, row)).map(|(theirs, ours)| format!("x.{theirs} = {ours}")).collect();
-        if let Some(until) = &x.until {
-            conds.push(format!("(x.{until} IS NULL OR x.{until} > now())"));
-        }
+        conds.extend(still_stands(x));
         conds.push(access.to_string());
         if let Some(narrowed) = &x.narrowed {
             conds.push(match &self.used.narrowed {
@@ -221,6 +219,10 @@ impl Judged<'_> {
     }
 }
 
+fn still_stands(x: &Exclusion) -> Option<String> {
+    x.until.as_ref().map(|until| format!("(x.{until} IS NULL OR x.{until} > now())"))
+}
+
 fn asks_of_anyone(o: &Object, exclusion: &str) -> bool {
     let trees = o.requires.iter().map(|rq| &rq.tree).chain(o.projections.iter().map(|p| &p.tree));
     trees.flat_map(demesne_syntax::PermNode::leaves_deep).any(|t| t.excluded_for_anyone() && t.excluded().is_some_and(|(name, _)| name == exclusion))
@@ -264,21 +266,16 @@ impl Sql<'_> {
         let mut out = Vec::new();
         for x in &self.s.exclusions {
             let uses: Vec<Judged<'_>> = self.s.objects.iter().filter_map(|o| self.excluded_by(o, &x.name)).collect();
-            if uses.is_empty() {
-                continue;
-            }
+            let Some(first) = uses.first() else { continue };
             let person = self.excluded_person(x);
-            let scope: Vec<String> = x
-                .scoped
-                .iter()
-                .map(|lvl| {
-                    let col = self.s.level_by_name(lvl).map_or_else(|| format!("{lvl}_id"), demesne_syntax::Level::scope_column);
-                    format!("x.{col} = {}", self.id_claim(&self.s.claim_key_for_level(lvl)))
-                })
-                .collect();
+            let scope = x.scoped.iter().map(|lvl| {
+                let col = self.s.level_by_name(lvl).map_or_else(|| format!("{lvl}_id"), demesne_syntax::Level::scope_column);
+                format!("x.{col} = {}", self.id_claim(&self.s.claim_key_for_level(lvl)))
+            });
+            let names: Vec<String> = scope.chain(still_stands(x)).chain([first.names_the_caller(self, &person)]).collect();
             out.push(GenFn {
                 name: format!("{}_any", x.name),
-                body: format!("{person} IS NOT NULL AND EXISTS (SELECT 1 FROM {} x WHERE {})", x.table, scope.join(" AND ")),
+                body: format!("{person} IS NOT NULL AND EXISTS (SELECT 1 FROM {} x WHERE {})", x.table, names.join(" AND ")),
                 ..Default::default()
             });
             let of_anyone: Vec<GenFn> = uses.iter().filter(|j| asks_of_anyone(j.object, &x.name)).map(|j| self.anyones_definer(j)).collect();
