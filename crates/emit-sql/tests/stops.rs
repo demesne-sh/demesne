@@ -141,3 +141,68 @@ fn a_write_that_borrows_another_purpose_than_its_read_still_reaches_it() {
     let edit = rls.policies.iter().find(|p| p.name == "books_update").expect("the update policy");
     assert!(edit.using.contains("= 'move') IS TRUE AND auth.shelf_can_shift(shelf_id)"), "{}", edit.using);
 }
+
+const ESTATE: &str = "(SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id')";
+const MADE: &str = "(SELECT current_setting('request.jwt.claims', true)::json ->> 'made')";
+
+const ASKED_OF_THE_ESTATE: &str = "subject made { anchor estate; reach self; identifies made; roles none; transient set }
+object estate_rules {
+  table estates
+  pk id
+  level estate
+  relation here: member via id
+  permission open = @row(state, \"open\") @rls predicate
+}
+";
+
+fn estate_policy(relations: &str, rule: &str) -> String {
+    let src =
+        format!("{HEAD}{ASKED_OF_THE_ESTATE}object book {{\n  table books\n  scoped estate\n  {relations}\n  permission view = {rule} @rls maps select\n}}\n");
+    let s = parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    demesne_emit_sql::validate(&s).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    let rls = Sql::new(&s).emit_rls().expect("the policies compile");
+    rls.policies.iter().find(|p| p.name == "books_select").expect("the select policy").using.clone()
+}
+
+#[test]
+fn a_call_on_a_column_the_same_and_holds_to_a_claim_is_asked_once() {
+    let got = estate_policy("relation estate: estate_rules via object estate_rules->open on estate_id", "@within(estate) and estate");
+    assert!(got.contains(&format!("(SELECT auth.estate_rules_can_open({ESTATE}))")) && !got.contains("can_open(estate_id)"), "{got}");
+}
+
+#[test]
+fn a_call_stays_on_its_row_where_only_another_way_in_holds_the_column_to_the_claim() {
+    let relations = "relation own: made via shelf_id\n  relation shelf: shelf via object shelf->lending on shelf_id\n  relation moved: shelf via object shelf->moving on shelf_id";
+    let got = estate_policy(relations, "(own and moved) + shelf");
+    assert!(got.contains(&format!("(SELECT auth.shelf_can_moving({MADE}))")), "the way in that holds the column: {got}");
+    assert!(got.contains("auth.shelf_can_lending(shelf_id)") && !got.contains(&format!("shelf_can_lending({MADE})")), "the other: {got}");
+}
+
+#[test]
+fn a_column_held_to_a_claim_in_one_way_in_says_nothing_beside_the_union() {
+    let relations = "relation own: made via shelf_id\n  relation shelf: shelf via object shelf->lending on shelf_id";
+    let got = estate_policy(relations, "(own + @row(state, \"open\")) and shelf");
+    assert!(got.contains("auth.shelf_can_lending(shelf_id)") && !got.contains(&format!("shelf_can_lending({MADE})")), "{got}");
+}
+
+#[test]
+fn a_call_under_a_not_stays_on_its_row() {
+    let relations = "relation own: made via shelf_id\n  relation shelf: shelf via object shelf->lending on shelf_id";
+    let got = estate_policy(relations, "own and not (@row(state, \"open\") and shelf)");
+    assert!(got.contains("auth.shelf_can_lending(shelf_id)") && !got.contains(&format!("shelf_can_lending({MADE})")), "{got}");
+}
+
+#[test]
+fn a_way_in_a_claim_opens_is_asked_before_a_call_that_none_does() {
+    let relations = "relation shelf: shelf via object shelf->lending on shelf_id\n  relation moved: shelf via object shelf->moving on shelf_id";
+    let got = policy(relations, "@row(state, \"kept\") + shelf + moved");
+    let at = |s: &str| got.find(s).unwrap_or_else(|| panic!("{s}: {got}"));
+    assert!(at("'kept'") < at("can_moving(") && at("can_moving(") < at("can_lending("), "{got}");
+}
+
+#[test]
+fn a_kind_of_caller_opens_no_way_in_sooner() {
+    let relations = "relation shelf: shelf via object shelf->lending on shelf_id\n  relation moved: shelf via object shelf->lending on shelf_id";
+    let got = policy(relations, "(shelf and @row(state, \"kept\")) + (moved and @kind(\"user\"))");
+    assert!(got.find("'kept'") < got.find("'user'"), "{got}");
+}

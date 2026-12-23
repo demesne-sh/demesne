@@ -122,7 +122,9 @@ impl<'a> Stops<'a> {
     }
 
     pub(crate) fn before_calls(&self, sql: &Sql<'_>, rule: &str) -> String {
-        Rewrite { stops: self, sql, claims: ClaimText::of(sql), schema: format!("{}.", self.s.definer_schema()) }.rule(rule, &Needs::new())
+        let claims = ClaimText::of(sql);
+        let once = claims.before.starts_with("(SELECT ");
+        Rewrite { stops: self, sql, claims, once, schema: format!("{}.", self.s.definer_schema()) }.rule(rule, &Known::default())
     }
 
     pub(crate) fn needed_by(&self, claims: &ClaimText, rule: &str) -> Needs {
@@ -130,9 +132,18 @@ impl<'a> Stops<'a> {
     }
 
     fn function<'t>(&self, atom: &'t str) -> Option<&'t str> {
+        self.call(atom).map(|(name, _)| name)
+    }
+
+    fn call<'t>(&self, atom: &'t str) -> Option<(&'t str, &'t str)> {
         let call = atom.strip_prefix(self.s.definer_schema())?.strip_prefix('.')?;
         let (name, _) = call.split_once('(')?;
-        wraps_whole(&call[name.len()..]).then_some(name)
+        let args = &call[name.len()..];
+        wraps_whole(args).then(|| (name, &args[1..args.len() - 1]))
+    }
+
+    fn names_a_purpose(&self, key: &str) -> bool {
+        key != "kind" && !self.s.levels.iter().any(|l| l.claim_key() == key) && !self.s.subjects.iter().any(|sub| sub.identifies() == key)
     }
 
     fn needs_of_call(&self, name: &str, hops: usize) -> Needs {
@@ -169,44 +180,123 @@ impl<'a> Stops<'a> {
     }
 }
 
+fn is_column(s: &str) -> bool {
+    !s.is_empty() && s.split('.').count() <= 2 && s.split('.').all(|part| part.chars().all(|c| c.is_alphanumeric() || c == '_') && !part.is_empty())
+}
+
+fn unqualified(column: &str) -> &str {
+    column.rsplit('.').next().unwrap_or(column)
+}
+
+#[derive(Debug, Clone, Default)]
+struct Known {
+    needs: Needs,
+    columns: BTreeMap<String, String>,
+}
+
 #[derive(Debug)]
 struct Rewrite<'r> {
     stops: &'r Stops<'r>,
     sql: &'r Sql<'r>,
     claims: ClaimText,
+    once: bool,
     schema: String,
 }
 
 impl Rewrite<'_> {
-    fn rule(&self, rule: &str, known: &Needs) -> String {
+    fn rule(&self, rule: &str, known: &Known) -> String {
         match shape(rule) {
-            Shape::Atom(atom) => match self.asked_first(atom, known) {
-                Some(first) => format!("({first} AND {atom})"),
-                None => atom.to_owned(),
-            },
+            Shape::Atom(atom) => {
+                let asked = self.asked_once(atom, known);
+                match self.asked_first(atom, &known.needs) {
+                    Some(first) => format!("({first} AND {asked})"),
+                    None => asked,
+                }
+            }
             Shape::Within(inner) => format!("({})", self.rule(inner, known)),
-            Shape::Any(arms) => arms.into_iter().map(|arm| self.rule(arm, known)).collect::<Vec<_>>().join(" OR "),
+            Shape::Any(arms) => self.a_purpose_before_a_call(arms).into_iter().map(|arm| self.rule(arm, known)).collect::<Vec<_>>().join(" OR "),
             Shape::All(parts) => self.all(rule, &parts, known),
         }
     }
 
-    fn all(&self, rule: &str, parts: &[&str], known: &Needs) -> String {
+    fn a_purpose_before_a_call<'t>(&self, mut arms: Vec<&'t str>) -> Vec<&'t str> {
+        let purpose = |arm: &str| self.stops.needs(&self.claims, arm, BORROWS_FOLLOWED).keys().any(|key| self.stops.names_a_purpose(key));
+        let Some(from) = arms.iter().position(|arm| arm.contains(&self.schema) && !purpose(arm)) else { return arms };
+        arms[from..].sort_by_key(|arm| !purpose(arm));
+        arms
+    }
+
+    fn all(&self, rule: &str, parts: &[&str], known: &Known) -> String {
         if !parts.iter().any(|p| p.contains(&self.schema)) {
             return rule.to_owned();
         }
         let (request, rest): (Vec<&str>, Vec<&str>) = parts.iter().copied().partition(|p| self.of_the_request(p));
-        let known = request.iter().map(|p| self.stops.needs(&self.claims, p, 0)).fold(known.clone(), both);
+        let mut known = known.clone();
+        known.needs = request.iter().map(|p| self.stops.needs(&self.claims, p, 0)).fold(known.needs, both);
+        if self.once {
+            rest.iter().for_each(|p| self.columns_of_the_request(p, &mut known.columns));
+        }
         let mut first: Vec<String> = request.iter().map(|p| if wraps_whole(p) { format!("{p} IS TRUE") } else { format!("({p}) IS TRUE") }).collect();
-        for asked in rest.iter().filter_map(|p| self.asked_first(p, &known)) {
+        for asked in rest.iter().filter_map(|p| self.asked_first(p, &known.needs)) {
             if !first.contains(&asked) {
                 first.push(asked);
             }
         }
         let rest = rest.into_iter().map(|p| match shape(p) {
-            Shape::Atom(atom) => atom.to_owned(),
+            Shape::Atom(atom) => self.asked_once(atom, &known),
             _ => self.rule(p, &known),
         });
         first.into_iter().chain(rest).collect::<Vec<_>>().join(" AND ")
+    }
+
+    fn columns_of_the_request(&self, part: &str, columns: &mut BTreeMap<String, String>) {
+        match shape(part) {
+            Shape::Atom(atom) => {
+                if let Some((column, claim)) = atom.split_once(" = ")
+                    && is_column(column)
+                    && self.is_a_claim(claim)
+                {
+                    columns.insert(unqualified(column).to_owned(), claim.to_owned());
+                }
+            }
+            Shape::Within(inner) => self.columns_of_the_request(inner, columns),
+            Shape::All(parts) => parts.into_iter().for_each(|p| self.columns_of_the_request(p, columns)),
+            Shape::Any(_) => {}
+        }
+    }
+
+    fn is_a_claim(&self, s: &str) -> bool {
+        let key = s.strip_prefix(self.claims.before.as_str()).and_then(plain_literal);
+        let cast = key.and_then(|(_, rest)| rest.strip_prefix(self.claims.after.as_str()));
+        cast.is_some_and(|cast| cast.is_empty() || cast.strip_prefix("::").is_some_and(is_column))
+    }
+
+    fn asked_once(&self, atom: &str, known: &Known) -> String {
+        self.probe_of_the_request(atom, known)
+            .or_else(|| self.call_of_the_request(atom, known))
+            .map_or_else(|| atom.to_owned(), |asked| format!("(SELECT {asked})"))
+    }
+
+    fn probe_of_the_request(&self, atom: &str, known: &Known) -> Option<String> {
+        let (probe, column) = atom.strip_prefix("EXISTS (SELECT 1 FROM ")?.strip_suffix(')')?.split_once(" = ")?;
+        let (table, key) = probe.split_once(" hop WHERE hop.")?;
+        let claim = known.columns.get(unqualified(column)).filter(|_| is_column(table) && is_column(key) && is_column(column))?;
+        Some(format!("EXISTS (SELECT 1 FROM {probe} = {claim})"))
+    }
+
+    fn call_of_the_request(&self, atom: &str, known: &Known) -> Option<String> {
+        let (name, args) = self.stops.call(atom).filter(|(name, _)| self.stops.s.external_by_name(name).is_none())?;
+        let mut from_the_row = false;
+        let settled = split_top(args, ", ").into_iter().map(|arg| {
+            if is_column(arg) && arg != "NULL" {
+                from_the_row = true;
+                return known.columns.get(unqualified(arg)).cloned();
+            }
+            let literal = plain_literal(arg).is_some_and(|(_, rest)| rest.is_empty());
+            (literal || arg == "NULL" || self.is_a_claim(arg)).then(|| arg.to_owned())
+        });
+        let settled = settled.collect::<Option<Vec<_>>>()?.join(", ");
+        from_the_row.then(|| format!("{}{name}({settled})", self.schema))
     }
 
     fn of_the_request(&self, part: &str) -> bool {
