@@ -406,7 +406,7 @@ fn a_requirement_through_a_composition_is_met_by_whoever_a_row_the_table_names_a
     let mut db = Client::connect(&url, NoTls).expect("connect to $DEMESNE_PG_URL");
     let surface = install(&mut db);
     let ann = CALLERS[0];
-    let cases: [(&Obj, &str, bool, &str); 15] = [
+    let cases: [(&Obj, &str, bool, &str); 16] = [
         (&CHAIN, "follows_a_passing_row", true, "the row it follows admits ann by its own rule"),
         (&CHAIN, "follows_a_failing_row", false, "the row it follows admits ann by no arm"),
         (&CHAIN, "follows_itself", false, "the row reached is the row itself, judged with `follow` cut, so its requirement holds only for its owner"),
@@ -439,7 +439,13 @@ fn a_requirement_through_a_composition_is_met_by_whoever_a_row_the_table_names_a
             &LENT_IN_REQUIREMENT,
             "gate_on_an_unshared_row",
             true,
-            "the followed row's shared_id is NULL, so it is shared with nobody: its permission refuses ann, and nothing bars ann",
+            "the followed row's shared_id is NULL, so it is shared with nobody and refuses ann: ann, barred while a NULL counted as undecided, now reads and edits the gate",
+        ),
+        (
+            &GATE,
+            "gate_on_unshared",
+            true,
+            "the same of a followed row that asks nothing more: ann, barred while a NULL counted as undecided, now reads and edits the gate",
         ),
         (&LENT_IN_REQUIREMENT, "gate_on_a_row_shared_elsewhere", true, "the followed row's permission refuses ann, so nothing bars ann"),
     ];
@@ -480,7 +486,7 @@ const FLOOR_DOCS: [(&str, &str, Option<&str>, bool, &str); 10] = [
         "bob",
         ANN,
         true,
-        "the excepted route reaches bobs, whose NULL shared_id names nobody, so it refuses ann and doesn't bar",
+        "the excepted route reaches bobs, whose NULL shared_id names nobody, so it refuses ann: ann, barred while a NULL counted as undecided, now reads and edits the row",
     ),
     ("bobs_shared_with_cat", "bob", Some("cat"), false, "bob's own unconfined row, shared with cat"),
     ("excepts_a_refusing_row", "bob", ANN, true, "the excepted route reaches a row whose rule refuses ann"),
