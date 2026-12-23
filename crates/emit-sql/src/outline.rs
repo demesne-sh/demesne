@@ -1,7 +1,7 @@
 use crate::chains::STATEMENT;
 use crate::genfn::{GenFn, Language, Param, Security};
 use crate::rls::{Policy, RlsResult};
-use crate::stops::{ClaimText, Shape, Stops, shape};
+use crate::stops::{ClaimText, Needs, Settled, Shape, Stops, shape};
 use crate::{CALL, Sql};
 use demesne_runtime::quote_literal;
 use demesne_syntax::{Finding, Outline};
@@ -55,7 +55,7 @@ impl Outliner<'_> {
     /// The ways in, those only the outlined values open first and through a call. What such a way asks of the claims
     /// alone stays in the policy, where Postgres asks it once a statement; the function would ask it of every row.
     fn arms(&mut self, arms: Vec<&str>, p: &Policy, columns: &Columns) -> Vec<String> {
-        let mut apart: BTreeMap<BTreeSet<String>, Vec<Apart<'_>>> = BTreeMap::new();
+        let mut apart: BTreeMap<Settled, Vec<Apart<'_>>> = BTreeMap::new();
         for arm in &arms {
             if let Some(values) = self.opened_by(arm) {
                 let (settled, rest) = self.stops.settled(self.sql, arm, columns);
@@ -96,7 +96,7 @@ impl Outliner<'_> {
             || self.sql.s.externals.iter().any(|e| external(&e.name))
     }
 
-    fn call(&mut self, ways: &str, values: &BTreeSet<String>, settled: &BTreeSet<String>, p: &Policy) -> Option<String> {
+    fn call(&mut self, ways: &str, values: &BTreeSet<String>, settled: &Settled, p: &Policy) -> Option<String> {
         let ways = self.claims.read_as(&ClaimText::in_a_column(CALL, CLAIMS), &self.stops.before_calls(self.sql, ways));
         let setting = quote_literal(self.sql.claims_setting().0);
         let body = format!(
@@ -127,7 +127,11 @@ impl Outliner<'_> {
         };
         let listed: Vec<String> = values.iter().map(|v| quote_literal(v)).collect();
         let claim = self.sql.claim(&self.line.claim);
-        let settled: String = settled.iter().map(|asked| format!("{asked} AND ")).collect();
+        let known = Needs::from([(self.line.claim.clone(), values.clone())]);
+        let mut settled = self.stops.asked_after_their_needs(self.sql, settled, &known);
+        if !settled.is_empty() {
+            settled.push_str(" AND ");
+        }
         Some(format!("(({claim} = ANY (ARRAY[{}])) IS TRUE AND {settled}{}.{name}({}.*))", listed.join(", "), self.sql.s.definer_schema(), p.table))
     }
 }

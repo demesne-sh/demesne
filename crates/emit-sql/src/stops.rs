@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const BORROWS_FOLLOWED: usize = 8;
 
 pub(crate) type Needs = BTreeMap<String, BTreeSet<String>>;
+pub(crate) type Settled = BTreeMap<String, String>;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Shape<'t> {
@@ -137,23 +138,33 @@ impl<'a> Stops<'a> {
         parts.iter().for_each(|part| rewrite.columns_of_the_request(part, columns));
     }
 
-    /// Takes a way in apart into the calls asked once a statement, each written so, and the conditions left.
-    pub(crate) fn settled<'t>(&self, sql: &Sql<'_>, way: &'t str, columns: &BTreeMap<String, String>) -> (BTreeSet<String>, Vec<&'t str>) {
+    /// Takes a way in apart into the calls asked once a statement, each written so beside the call as it stood, and the
+    /// conditions left.
+    pub(crate) fn settled<'t>(&self, sql: &Sql<'_>, way: &'t str, columns: &BTreeMap<String, String>) -> (Settled, Vec<&'t str>) {
         let mut parts = Vec::new();
         joined(way, &mut parts);
         let rewrite = self.rewrite(sql);
         let mut known = Known { columns: columns.clone(), ..Known::default() };
         parts.iter().for_each(|part| rewrite.columns_of_the_request(part, &mut known.columns));
-        let (mut settled, mut rest) = (BTreeSet::new(), Vec::new());
+        let (mut settled, mut rest) = (Settled::new(), Vec::new());
         for part in parts {
             let asked = rewrite.asked_once(part, &known);
             if rewrite.once && rewrite.asks_the_request_alone(&asked) {
-                settled.insert(asked);
+                settled.insert(asked, part.to_owned());
             } else {
                 rest.push(part);
             }
         }
         (settled, rest)
+    }
+
+    /// The settled calls as one condition, each after the tests of the claims that every way through it needs, but for what
+    /// is `known` of them already.
+    pub(crate) fn asked_after_their_needs(&self, sql: &Sql<'_>, settled: &Settled, known: &Needs) -> String {
+        let rewrite = self.rewrite(sql);
+        let mut asked: Vec<String> = settled.values().filter_map(|call| rewrite.asked_first(call, known)).collect();
+        asked.dedup();
+        asked.into_iter().chain(settled.keys().cloned()).collect::<Vec<_>>().join(" AND ")
     }
 
     pub(crate) fn needed_by(&self, claims: &ClaimText, rule: &str) -> Needs {
