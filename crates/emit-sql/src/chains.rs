@@ -511,21 +511,26 @@ impl<'a> Sql<'a> {
     pub(crate) fn def_emit_required(&self, defs: &mut Definers, virt: &Virtual) -> R<()> {
         for (obj, r) in self.s.relations() {
             let Repr::Composition(vc) = &r.repr else { continue };
-            let asked = vc.path.iter().flat_map(|path| path.along.leaves_deep()).filter_map(Term::required_at);
-            for ((_, asked), upper) in asked.flat_map(|asked| [(asked, false), (asked, true)]) {
-                let name = required_fn(obj, asked, upper);
-                if name.len() > NAME_BYTES {
-                    return Err(format!(
-                        "object {}: a hop asks {name}, whose name is {} bytes, and Postgres cuts a name at {NAME_BYTES}",
-                        quote(&obj.name),
-                        name.len()
-                    ));
-                }
-                if defs.claim(&name) {
-                    let call = Sql { upper, ..self.per_call() };
-                    defs.fns.push(call.required_definer(obj, asked, name, virt)?);
-                }
+            for (_, asked) in vc.path.iter().flat_map(|path| path.along.leaves_deep()).filter_map(Term::required_at) {
+                self.required_bound(defs, virt, (obj, asked), false)?;
+                self.required_bound(defs, virt, (obj, asked), true)?;
             }
+        }
+        Ok(())
+    }
+
+    fn required_bound(&self, defs: &mut Definers, virt: &Virtual, (obj, asked): (&Object, &RequiredOf), upper: bool) -> R<()> {
+        let name = required_fn(obj, asked, upper);
+        if name.len() > NAME_BYTES {
+            return Err(format!(
+                "object {}: a hop asks {name}, whose name is {} bytes, and Postgres cuts a name at {NAME_BYTES}",
+                quote(&obj.name),
+                name.len()
+            ));
+        }
+        if defs.claim(&name) {
+            let call = Sql { upper, ..self.per_call() };
+            defs.fns.push(call.required_definer(obj, asked, name, virt)?);
         }
         Ok(())
     }
