@@ -320,11 +320,11 @@ exit: 0
     },
     {
       "object": "function auth.catalog_can_bound(text)",
-      "digest": "0364f70043585823071b32edac5ec20d31073c951bffafd3d4bb94c7b5ded0e3"
+      "digest": "feb561f204a297bf2b6dbfc4ed239786313e1e2cc49bd971c24e56aa5a70777a"
     },
     {
       "object": "function auth.catalog_can_bound_for_select(text)",
-      "digest": "fe4e32c450f99579f03b07702edfa82464adfb35bf69dc7f4da65fcb80496f25"
+      "digest": "215d4c0c9ea6e705ad68a8f06f96a401ccca8e947286f429dbc6e96d53dbc3e8"
     },
     {
       "object": "function auth.folder_write_allowed(text, text, text)",
@@ -380,27 +380,27 @@ exit: 0
     },
     {
       "object": "policy entries_select on public.entries",
-      "digest": "79426cccc09144959401a12e7f3437c68256e522615f00588e6fac1964c4b4a5"
+      "digest": "6d1a39c98ebc4781849d82d009ce4c4ba02adfc7beadbb067c6b49e101b345a3"
     },
     {
       "object": "policy entries_update on public.entries",
-      "digest": "500bc361f00882a603f8fa91f09f5119bac2570ef6f5e29a4d9b00f5a67c57f9"
+      "digest": "723683fcc5a1d8fa1dd45ab657a37ef94a3086ff8968f834e9f66ba26f91f0cc"
     },
     {
       "object": "policy folders_delete on public.folders",
-      "digest": "e819b8d57b50c937f9d6ffedcb60af43a51efe5a009395b73c428b6695ade516"
+      "digest": "808c50fbbf47a0fe56f2fbd420652a9bead55b2a10116d63995bba340d9ff621"
     },
     {
       "object": "policy folders_insert on public.folders",
-      "digest": "b157257a84808c296c5c500a8a70cd9916b5cdf226259feba70aa894038d58c5"
+      "digest": "7bdd2f8eb5ab8e2f7fb0b889dd564e4f1f3baa9c4877d20860c62ac09a9dd920"
     },
     {
       "object": "policy folders_select on public.folders",
-      "digest": "bec7d5f255ae59a0a69cc2b162b1835d47f68f605010726d8fd85f547c680940"
+      "digest": "98e22d90db7d9267216f77acc7847e5d2a3c9aea3de2c33ef503053d86c7153a"
     },
     {
       "object": "policy folders_update on public.folders",
-      "digest": "b571bb011d32d3863e494617c21a38ef47c3460a093225671ef22f6bf335c547"
+      "digest": "48d3ee5221ead1749df48fad5b48a68e00a110a8f9272752a637630c0a2a9e94"
     },
     {
       "object": "policy ledgers_select on public.ledgers",
