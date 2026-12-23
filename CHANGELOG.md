@@ -28,6 +28,14 @@ beside `via grant ... async`, which reads the table. See `docs/changelog.md`. In
 the emit crate `ChangelogTrigger` and `ObjectChangelogTrigger` have the field
 `declared` in place of `checked`.
 
+### A warning for a term the scope keeps from ever holding
+
+`scoped a > b` compares each level's column with the caller's claim before every
+rule of the object, an `@rls predicate` included. `@row(<column>, null)` and
+`@claim("<key>", null)` for such a level can then never hold, and validate warns of
+each. A level that is `wildcard` or `exact`, one a grant widens and one an `admit`
+arm drops with `at` are left out.
+
 ### Breaking: a relation names subjects of one claim
 
 `relation x: a | b via <column>` compared the column with the claim of `a` alone,

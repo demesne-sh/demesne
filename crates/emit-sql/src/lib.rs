@@ -202,13 +202,14 @@ pub fn validate_warnings(s: &Spec) -> Vec<Finding> {
 /// A `blind` write term that the select permission cannot reach. A transient relation or `@claim` test that a request
 /// carrying no such claim leaves undecided: where an undecided term counts as holding, which refuses the request, and
 /// under a `not` that widens the rule, which reads it as false and admits the request. A term whose claim is in
-/// `carried` is never undecided, so neither is named for it.
+/// `carried` is never undecided, so neither is named for it. A term the object's own scope keeps from ever holding.
 #[must_use]
 pub fn validate_warnings_carrying(s: &Spec, carried: &BTreeSet<String>) -> Vec<Finding> {
     let sql = Sql::new(s);
     let mut out = sql.write_reach().warnings;
     out.extend(sql.undecided(carried));
     out.extend(demesne_model::unshown_written_requires(s));
+    out.extend(demesne_model::never_open(s));
     out
 }
 

@@ -1753,6 +1753,59 @@ pub fn unshown_written_requires(s: &Spec) -> Vec<Finding> {
         .collect()
 }
 
+fn asked_empty<'a>(n: &'a PermNode, out: &mut Vec<&'a Term>) {
+    match n {
+        PermNode::Leaf(t) => match t.some_scope() {
+            Some(scope) => asked_empty(&scope.body, out),
+            None if t.row_null() || t.claim_absent() => out.push(t),
+            None => {}
+        },
+        PermNode::And(kids) | PermNode::Or(kids) => kids.iter().for_each(|k| asked_empty(k, out)),
+        PermNode::Not(_) => {}
+    }
+}
+
+/// Returns a warning for each `@row(<column>, null)` and `@claim("<key>", null)` that the object's own scope keeps from ever holding.
+///
+/// A level of `scoped` that is neither `wildcard` nor `exact`, and that no grant widens, compares its column with the
+/// caller's claim before every rule of the object, an `@rls predicate` another object borrows included. Neither a row
+/// without the column nor a caller without the claim gets past it.
+#[must_use]
+pub fn never_open(s: &Spec) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for o in &s.objects {
+        let pinned = |l: &&Level| {
+            !l.is_virtual && !o.scope_is_wildcard(&l.name) && !(o.is_level_entity() && o.level() == l.name) && s.grants.iter().all(|g| g.level != l.name)
+        };
+        let levels: Vec<&Level> = o.scoped.iter().filter_map(|name| s.level_by_name(name)).filter(pinned).collect();
+        let perms = o.perms.iter().filter(|pm| pm.has_layer("rls")).map(|pm| (format!("permission {}", pm.verb), &pm.tree, &[][..]));
+        let arms = o.admits.iter().map(|a| (format!("admit {}", a.ops.join(", ")), &a.tree, a.at.as_deref().map_or(&[][..], |at| o.scope_from(at))));
+        let shown = o.projections.iter().map(|p| (format!("projection {}", p.name), &p.tree, &[][..]));
+        for (rule, tree, dropped) in perms.chain(arms).chain(shown) {
+            let mut empty = Vec::new();
+            asked_empty(tree, &mut empty);
+            for t in empty {
+                let shuts = |l: &&&Level| if t.row_null() { t.row_col() == s.scope_col(o, &l.name) } else { t.claim_key() == l.claim_key() };
+                let Some(l) = levels.iter().filter(|l| !dropped.contains(&l.name)).find(shuts) else { continue };
+                let (column, claim) = (s.scope_col(o, &l.name), l.claim_key());
+                out.push(Finding::at(
+                    t.pos.line,
+                    format!(
+                        "object {} {rule}: {} never holds: `scoped {}` compares {column} with the claim {claim} before every rule of the object, so a row or a request without a {} is refused first. Leave {} out of `scoped` and ask @within({}) where a rule needs it, make the level `wildcard` or `exact`, or take the term out",
+                        quote(&o.name),
+                        t.display(),
+                        o.scoped.join(" > "),
+                        l.name,
+                        l.name,
+                        l.name
+                    ),
+                ));
+            }
+        }
+    }
+    out
+}
+
 fn names_nobody(n: &PermNode) -> bool {
     n.leaves_deep().into_iter().all(|t| matches!(t.builtin(), "kind" | "claim") || is_row_leaf(&PermNode::Leaf(t.clone())))
 }
