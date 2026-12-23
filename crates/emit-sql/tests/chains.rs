@@ -646,15 +646,19 @@ fn asks_middle(term: &str, declared: &str) -> String {
     spec("  nested 0", &path, VIEW).replace("@rls maps select\n", &format!("@rls maps select\n{declared}"))
 }
 
-const PASSES: &str = "  permission may_pass = shared and @claim(\"kind\", \"staff\") @rls predicate\n";
-const REQUIRED: &str = "  require view = shared + @claim(\"kind\", \"staff\")\n";
+const NAMED: &str = "  relation named: member via edge doc_names(member_id, doc_id)\n";
+const PASSES: &str = "  permission may_pass = named and @claim(\"kind\", \"staff\") @rls predicate\n";
+const REQUIRED: &str = "  require view = named + @claim(\"kind\", \"staff\")\n";
+const PASSES_ELEMENTS: &str = "  permission may_pass = named and some w in rules_live prefix \"write.\" held rules_held (every s in rule_slots(rule) where role = \"require\" (@slot(kind, \"edge\") and shared) and none s in rule_slots(rule) where role = \"except\" (@slot(kind, \"edge\") and shared)) @rls predicate\n";
 
 #[test]
 fn a_hop_asks_a_rule_of_the_row_it_names() {
-    for (term, declared, name) in
-        [("@required_at(doc_id, may_pass)", PASSES, "doc_passes_may_pass"), ("@required_at(doc_id for select)", REQUIRED, "doc_required_for_select")]
-    {
-        let src = asks_middle(term, declared);
+    for (term, declared, name) in [
+        ("@required_at(doc_id, may_pass)", PASSES, "doc_passes_may_pass"),
+        ("@required_at(doc_id, may_pass)", PASSES_ELEMENTS, "doc_passes_may_pass"),
+        ("@required_at(doc_id for select)", REQUIRED, "doc_required_for_select"),
+    ] {
+        let src = asks_middle(term, &format!("{NAMED}{declared}"));
         let parsed = demesne_syntax::parse(&src).expect("parses");
         let demesne_syntax::Repr::Composition(vc) = &parsed.objects[0].relations[1].repr else { panic!("a composition") };
         assert!(vc.path.as_ref().expect("a path").along.display().contains(term), "{term} displays as written");
@@ -676,7 +680,7 @@ fn a_hop_s_rule_is_refused_where_it_would_ask_nothing_or_another_chain() {
         ("no permission", asks_middle("@required_at(doc_id, may_pass)", ""), "has no permission \"may_pass\""),
         ("a mapped permission", asks_middle("@required_at(doc_id, view)", ""), "is not marked `@rls predicate`"),
         ("no require", asks_middle("@required_at(doc_id for select)", ""), "has no `require` for select"),
-        ("another operation", asks_middle("@required_at(doc_id for insert)", REQUIRED), "\"insert\" is not select, update or delete"),
+        ("another operation", asks_middle("@required_at(doc_id for insert)", &format!("{NAMED}{REQUIRED}")), "\"insert\" is not select, update or delete"),
         (
             "a permission that follows a chain",
             asks_middle("@required_at(doc_id, may_pass)", "  permission may_pass = lent @rls predicate\n"),
@@ -684,7 +688,7 @@ fn a_hop_s_rule_is_refused_where_it_would_ask_nothing_or_another_chain() {
         ),
         (
             "a require that follows a chain",
-            asks_middle("@required_at(doc_id for select)", "  require view = shared + lent\n"),
+            asks_middle("@required_at(doc_id for select)", &format!("{NAMED}  require view = named + lent\n")),
             "follows a chain itself, through doc.lent",
         ),
         (
