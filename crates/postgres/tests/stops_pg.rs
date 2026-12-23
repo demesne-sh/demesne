@@ -65,7 +65,7 @@ fn install(db: &mut Client) {
     demesne_emit_sql::validate(&s).expect("the spec validates");
     let sql = demesne_emit_sql::Sql::new(&s);
     let (defs, rls) = (sql.emit_definers().expect("the definers compile"), sql.emit_rls().expect("the policies compile"));
-    let tables: String = ["at_the_top", "in_an_arm", "by_a_borrow", "under_a_not", "without_a_claim"]
+    let tables: Vec<String> = ["at_the_top", "in_an_arm", "by_a_borrow", "under_a_not", "without_a_claim"]
         .iter()
         .map(|t| {
             format!(
@@ -83,7 +83,8 @@ fn install(db: &mut Client) {
          CREATE TABLE rooms (id text PRIMARY KEY, estate_id text, shelf_id text);
          INSERT INTO shelves VALUES ('s1', 'e1', 'open');
          INSERT INTO rooms VALUES ('m1', 'e1', 's1');
-         {tables}"
+         {}",
+        tables.concat()
     ))
     .expect("fresh schemas and tables");
     for stmt in [demesne_emit_sql::definers_sql(&defs), rls.enablement_sql(), rls.policy_sql(CALLER)] {
