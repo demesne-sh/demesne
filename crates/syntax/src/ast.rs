@@ -1448,6 +1448,11 @@ pub enum Builtin {
         record: String,
         asked: RequiredOf,
     },
+    /// `@gone(<relation>)`: the composition's table names, for this row, a row that isn't there.
+    #[non_exhaustive]
+    Gone {
+        relation: String,
+    },
     /// `@holds(<perm> every <column> at <level>)`: the permission is held at every value an array column names at a level.
     HoldsEvery {
         perm: String,
@@ -1553,6 +1558,7 @@ impl Builtin {
                 let op = op.as_ref().map(|op| format!(" for {op}")).unwrap_or_default();
                 format!("@holds_at({record}, {element}{slot} given {given}{op})")
             }
+            Builtin::Gone { relation } => format!("@gone({relation})"),
             Builtin::RequiredAt { record, asked: RequiredOf::Operation(op) } => format!("@required_at({record} for {op})"),
             Builtin::RequiredAt { record, asked: RequiredOf::Permission(verb) } => format!("@required_at({record}, {verb})"),
             Builtin::HoldsEvery { perm, col, level } => format!("@holds({perm} every {col} at {level})"),
@@ -1592,6 +1598,7 @@ impl Builtin {
             Builtin::SlotHeld { .. } => "slot_held",
             Builtin::HoldsAt { .. } | Builtin::HoldsAtGiven { .. } => "holds_at",
             Builtin::RequiredAt { .. } => "required_at",
+            Builtin::Gone { .. } => "gone",
             Builtin::HoldsEvery { .. } => "holds_every",
             Builtin::Row { .. } | Builtin::RowNull(_) => "row",
             Builtin::Kept(_) => "kept",
@@ -1864,6 +1871,15 @@ impl Term {
     pub fn required_at(&self) -> Option<(&str, &RequiredOf)> {
         match self.builtin_ref() {
             Some(Builtin::RequiredAt { record, asked }) => Some((record, asked)),
+            _ => None,
+        }
+    }
+
+    /// Returns the composition relation of `@gone(<relation>)`.
+    #[must_use]
+    pub fn gone(&self) -> Option<&str> {
+        match self.builtin_ref() {
+            Some(Builtin::Gone { relation }) => Some(relation),
             _ => None,
         }
     }

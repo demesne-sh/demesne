@@ -3,12 +3,12 @@ use crate::genfn::Param;
 use crate::genfn::{Bound, Calls, DefinerArm, Execute, GenFn, Language, Security};
 use crate::hoist::Hoist;
 use crate::proofs::chosen_names;
-use crate::rls::{ELEMENT_COLUMN, Virtual, along_fn, leaf};
+use crate::rls::{ELEMENT_COLUMN, Virtual, along_fn, gone_fn, leaf};
 use crate::tail::{Tail, rest_fn};
 use crate::{Binds, Sql};
 use demesne_gocompat::quote;
 use demesne_model::SpecExt;
-use demesne_model::analysis::{Bounded, Cut, CutAt, Rels, cut_tree_following, reached_through, rels_of};
+use demesne_model::analysis::{Bounded, Cut, CutAt, Rels, compositions_asked_for_the_gone, cut_tree_following, reached_through, rels_of};
 use demesne_model::conditional::{ELEMENT, SLOT, row_term_sql};
 
 pub(crate) const HOP: &str = "demesne_hop";
@@ -547,6 +547,34 @@ impl<'a> Sql<'a> {
         Ok(())
     }
 
+    pub(crate) fn def_emit_gone(&self, defs: &mut Definers) -> R<()> {
+        for obj in &self.s.objects {
+            for relation in compositions_asked_for_the_gone(obj) {
+                let Some((r, vc)) = obj.relations.iter().find_map(|r| match &r.repr {
+                    Repr::Composition(vc) if r.name == relation => Some((r, vc)),
+                    _ => None,
+                }) else {
+                    continue;
+                };
+                let name = gone_fn(obj, r);
+                self.refuse_the_name(defs, obj, &name)?;
+                let row = format!("p_{}_id", obj.name);
+                let mut conds = vec![format!("e.{} = {row}", vc.child_col)];
+                conds.extend(vc.kind_col.as_ref().map(|k| format!("e.{k} = {}", quote_literal(vc.kind_val.as_deref().unwrap_or("")))));
+                conds.extend(vc.slot.as_ref().map(|(col, _)| format!("e.{col}::text = p_slot")));
+                conds.push(format!("NOT EXISTS (SELECT 1 FROM {table} WHERE {table}.{} = e.{})", obj.pk(), vc.parent_col, table = obj.table));
+                let params = [Param::id(row)].into_iter().chain(vc.slot.as_ref().map(|_| Param::typed("p_slot", "text"))).collect();
+                defs.fns.push(GenFn {
+                    name,
+                    params,
+                    body: format!("EXISTS (SELECT 1 FROM {} e WHERE {})", vc.table, conds.join(" AND ")),
+                    ..Default::default()
+                });
+            }
+        }
+        Ok(())
+    }
+
     fn refuse_the_name(&self, defs: &mut Definers, obj: &Object, name: &str) -> R<()> {
         if name.len() > NAME_BYTES {
             return Err(format!(
@@ -556,7 +584,7 @@ impl<'a> Sql<'a> {
             ));
         }
         if self.s.objects.iter().flat_map(chosen_names).any(|chosen| chosen == name) || !defs.claim(name) {
-            return Err(format!("object {}: a hop needs a function {name}, and another function of the spec has that name: rename it", quote(&obj.name)));
+            return Err(format!("object {}: a rule needs a function {name}, and another function of the spec has that name: rename it", quote(&obj.name)));
         }
         Ok(())
     }

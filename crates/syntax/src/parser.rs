@@ -1717,6 +1717,7 @@ impl Parser {
             "slot" => self.parse_term_slot()?,
             "holds_at" => self.parse_term_holds_at()?,
             "required_at" => self.parse_term_required_at()?,
+            "gone" => Builtin::Gone { relation: self.paren_ident()? },
             "element" => {
                 if self.accept_kw("held") {
                     return Ok(Builtin::ElementHeld(self.ident()?));

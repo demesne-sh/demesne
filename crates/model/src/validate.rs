@@ -11,14 +11,14 @@ use crate::topology;
 use crate::vocab::to_runtime;
 use demesne_gocompat::{fmt_slice, quote};
 use demesne_syntax::{
-    Admit, ArgSrc, Changelog, DeclaredSource, ExcludedBy, ExcludedScopes, Exclusion, Finding, Grant, GrantUse, Level, Marker, MarkerClosure, Matching, Object,
-    Perm, PermNode, PermissionExport, PointCheck, ProbeAnswer, Projection, Quantifier, Relation, Repr, Require, RequiredOf, Spec, Subject, Term, TextLanguage,
-    TrackOwner, ViaClosure, ViaComposition, ViaGrant, ViaMemberIn, ViaObject, Vocabulary,
+    Admit, ArgSrc, Changelog, DeclaredScope, DeclaredSource, ExcludedBy, ExcludedScopes, Exclusion, Finding, Grant, GrantUse, Level, Marker, MarkerClosure,
+    Matching, Object, Perm, PermNode, PermissionExport, PointCheck, ProbeAnswer, Projection, Quantifier, Relation, Repr, Require, RequiredOf, Spec, Subject,
+    Term, TextLanguage, TrackOwner, ViaClosure, ViaComposition, ViaGrant, ViaMemberIn, ViaObject, Vocabulary,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const KNOWN_LAYERS: [&str; 4] = ["rls", "pdp", "kernel", "check"];
-const KNOWN_BUILTINS: [&str; 29] = [
+const KNOWN_BUILTINS: [&str; 30] = [
     "row_holds",
     "row_contains",
     "unexcluded",
@@ -48,6 +48,7 @@ const KNOWN_BUILTINS: [&str; 29] = [
     "slot_held",
     "holds_at",
     "required_at",
+    "gone",
 ];
 const EXPORT_PARAMETER_TYPES: [&str; 12] =
     ["text", "uuid", "smallint", "integer", "bigint", "boolean", "json", "jsonb", "numeric", "timestamptz", "timestamp", "date"];
@@ -1110,6 +1111,71 @@ fn outside_a_path(t: &Term) -> Option<String> {
     Some(format!("uses {} outside a composition's `path` — it {does} a row the path declares", t.display()))
 }
 
+#[derive(Clone, Copy)]
+struct Bracket<'a> {
+    scope: Option<&'a DeclaredScope>,
+    bars: bool,
+    counts_no_row: bool,
+}
+
+impl Bracket<'_> {
+    fn leaves_out(self, n: &PermNode) -> bool {
+        let counted = self.scope.and_then(|scope| scope.filter.as_ref());
+        let tested = n.term().and_then(Term::slot_test);
+        counted.zip(tested).is_some_and(|((col, val), (tested_col, tested_val))| col == tested_col && val != tested_val)
+    }
+}
+
+fn gone_outside_an_exception<'a>(n: &'a PermNode, at: Bracket<'a>) -> Vec<&'a Term> {
+    match n {
+        PermNode::Leaf(t) if t.gone().is_some() => {
+            let excepts = at.counts_no_row || at.bars && at.scope.is_some_and(|scope| scope.quantifier == Quantifier::None);
+            if excepts { Vec::new() } else { vec![t] }
+        }
+        PermNode::Leaf(t) => {
+            if let Some(scope) = t.some_scope() {
+                return gone_outside_an_exception(&scope.body, at);
+            }
+            let Some(scope) = t.declared_scope() else { return Vec::new() };
+            gone_outside_an_exception(
+                &scope.body,
+                Bracket { scope: Some(scope), bars: at.bars != (scope.quantifier == Quantifier::None), counts_no_row: false },
+            )
+        }
+        PermNode::Not(k) => gone_outside_an_exception(k, Bracket { bars: !at.bars, ..at }),
+        PermNode::Or(kids) => kids.iter().flat_map(|k| gone_outside_an_exception(k, at)).collect(),
+        PermNode::And(kids) => {
+            let counts_no_row = at.counts_no_row || kids.iter().any(|k| at.leaves_out(k));
+            kids.iter().flat_map(|k| gone_outside_an_exception(k, Bracket { counts_no_row, ..at })).collect()
+        }
+    }
+}
+
+fn gone_names_a_fault(relation: &str, table: &str, rels: &Rels) -> Option<String> {
+    let Some(r) = rels.get(relation) else { return Some(format!("{} is no relation of the object", quote(relation))) };
+    match &r.repr {
+        Repr::Composition(vc) if vc.path.is_some() => {
+            Some(format!("{} has a `path`: name a composition over the table that says which rows this one names", quote(relation)))
+        }
+        Repr::Composition(vc) if vc.table == table => {
+            Some(format!("{} is over the object's own table, where a row that names nothing and one that names what is gone look the same", quote(relation)))
+        }
+        Repr::Composition(_) => None,
+        _ => Some(format!("{} is not a `via composition`", quote(relation))),
+    }
+}
+
+fn check_gone(table: &str, tree: &PermNode, rels: &Rels) -> Vec<String> {
+    let outside = gone_outside_an_exception(tree, Bracket { scope: None, bars: false, counts_no_row: false }).into_iter().map(|t| {
+        format!(
+            "uses {} outside an exception — it asks nothing of the caller, so there it would admit everybody or leave a bar out: write it in a `none`, or beside a `@slot` whose value the `where` of its `every` leaves out",
+            t.display()
+        )
+    });
+    let named = tree.leaves_deep().into_iter().filter_map(|t| gone_names_a_fault(t.gone()?, table, rels).map(|why| format!("uses {}, but {why}", t.display())));
+    outside.chain(named).collect()
+}
+
 fn check_some_scopes(tree: &PermNode, rels: &Rels) -> Vec<String> {
     let mut errs = Vec::new();
     for t in tree.leaves() {
@@ -1479,8 +1545,9 @@ fn check_perm_terms(s: &Spec, o: &Object, pm: &Perm, rels: &Rels) -> Vec<Finding
     let has_pred = has_rls || has_check;
     let at = |what: &str| Finding::at(pm.pos.line, format!("permission {}.{} {what}", o.name, pm.verb));
     errs.extend(check_some_scopes(&pm.tree, rels).iter().map(|e| at(e)));
+    errs.extend(check_gone(&o.table, &pm.tree, rels).iter().map(|e| at(e)));
     for t in pm.tree.leaves_deep() {
-        if matches!(t.builtin(), "some" | "element" | "element_held" | "declared" | "slot" | "slot_held" | "holds_at" | "required_at") {
+        if matches!(t.builtin(), "some" | "element" | "element_held" | "declared" | "slot" | "slot_held" | "holds_at" | "required_at" | "gone") {
             continue;
         }
         if !t.grant_ref().is_empty() {
@@ -1756,6 +1823,9 @@ fn check_written_require(s: &Spec, o: &Object, rels: &Rels) -> Vec<Finding> {
     if let Some(t) = rq.tree.leaves_deep().into_iter().find(|t| rels.get(t.ident()).is_some_and(|r| matches!(r.repr, Repr::Composition(_)))) {
         errs.push(at(rq.pos.line, format!("names composition relation {}, which this clause does not take", quote(t.ident()))));
     }
+    if let Some(t) = rq.tree.leaves_deep().into_iter().find(|t| t.gone().is_some()) {
+        errs.push(at(rq.pos.line, format!("uses {}, which this clause does not take", t.display())));
+    }
     errs.extend(check_require_terms(s, o, rq, rels));
     errs
 }
@@ -1896,6 +1966,7 @@ fn check_require_terms(s: &Spec, o: &Object, rq: &Require, rels: &Rels) -> Vec<F
         errs.push(at("is not positively gated — a `not` must be combined with `and` with a positive term".into()));
     }
     errs.extend(check_some_scopes(&rq.tree, rels).into_iter().map(&at));
+    errs.extend(check_gone(&o.table, &rq.tree, rels).into_iter().map(&at));
     errs.extend(excluded_faults(s, o, &rq.tree, false, false).into_iter().map(&at));
     errs.extend(check_kept(o, rq).into_iter().map(&at));
     if reasons_alone(&rq.tree) {
@@ -1903,7 +1974,7 @@ fn check_require_terms(s: &Spec, o: &Object, rq: &Require, rels: &Rels) -> Vec<F
     }
     for t in rq.tree.leaves_deep() {
         let b = t.builtin();
-        if matches!(b, "some" | "element" | "element_held" | "declared" | "slot" | "slot_held" | "holds_at" | "required_at") {
+        if matches!(b, "some" | "element" | "element_held" | "declared" | "slot" | "slot_held" | "holds_at" | "required_at" | "gone") {
             continue;
         }
         errs.extend(check_holds_every(s, o, t).into_iter().map(&at));

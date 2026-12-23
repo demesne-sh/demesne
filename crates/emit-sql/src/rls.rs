@@ -1109,6 +1109,7 @@ impl Sql<'_> {
                 Ok(vec![self.held_sql(&format!("{SLOT}.{col}"), claim)])
             }
             "element_held" => Ok(vec![self.held_sql(ELEMENT, t.element_held().expect("an element_held term carries its claim"))]),
+            "gone" => self.gone_sql(obj, t),
             "holds_at" | "required_at" => {
                 Err(format!("{} on {}: it reads the rows a composition's `path` declares, and is written only there", t.display(), quote(&obj.name)))
             }
@@ -1898,6 +1899,18 @@ impl Sql<'_> {
         format!("({probe} AND {call})")
     }
 
+    fn gone_sql(&self, obj: &Object, t: &Term) -> R<Vec<String>> {
+        let relation = t.gone().unwrap_or_default();
+        let Some((r, vc)) = obj.relations.iter().find_map(|r| match &r.repr {
+            Repr::Composition(vc) if r.name == relation => Some((r, vc)),
+            _ => None,
+        }) else {
+            return Err(format!("object {}: {} names no `via composition`", quote(&obj.name), t.display()));
+        };
+        let slot = vc.slot.as_ref().map(|(_, from)| format!(", {SLOT}.{from}")).unwrap_or_default();
+        Ok(vec![format!("{}.{}({}.{}{slot})", self.s.definer_schema(), gone_fn(obj, r), obj.table, obj.pk())])
+    }
+
     fn composition_call(&self, obj: &Object, r: &Relation, vc: &ViaComposition, (schema, pk, access): (&str, &str, &str)) -> String {
         let slot = vc.slot.as_ref().map(|(_, from)| format!(", {SLOT}.{from}")).unwrap_or_default();
         let (name, args) = (self.composition_fn(obj, r), format!("{pk}, {}{slot}", quote_literal(access)));
@@ -2252,6 +2265,10 @@ fn session_stands(top: bool, claim: &str, col: Option<&str>) -> String {
 
 pub(crate) fn held_fn(holds_perm_fn: &str) -> String {
     holds_perm_fn.strip_suffix("_has_perm").map_or_else(|| format!("{holds_perm_fn}_held"), |base| format!("{base}_holds_by_claim"))
+}
+
+pub(crate) fn gone_fn(obj: &Object, r: &Relation) -> String {
+    format!("{}_gone_{}", obj.name, r.name)
 }
 
 pub(crate) fn conditions_fn(obj: &Object, r: &Relation) -> String {

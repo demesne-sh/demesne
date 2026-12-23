@@ -166,6 +166,20 @@ pub fn without_composition(o: &Object) -> Object {
     composition_cut(o, Cut { upper: false, positive: CutAt::Never, negative: CutAt::Unknown, given: None })
 }
 
+/// Returns the composition relations the object's rules name in `@gone(…)`, in the order written, each once.
+#[must_use]
+pub fn compositions_asked_for_the_gone(o: &Object) -> Vec<&str> {
+    let asked = o.perms.iter().map(|pm| &pm.tree).chain(o.requires.iter().map(|rq| &rq.tree)).chain(o.admits.iter().map(|a| &a.tree));
+    let trees = asked.chain(o.projections.iter().map(|p| &p.tree));
+    let mut named = Vec::new();
+    for name in trees.flat_map(PermNode::leaves_deep).filter_map(Term::gone) {
+        if !named.contains(&name) {
+            named.push(name);
+        }
+    }
+    named
+}
+
 /// What a composition term becomes when an object's rule is judged without following it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CutAt {
@@ -232,7 +246,8 @@ fn cut_object(o: &Object, cut: Cut<'_>, followed: &[&str], through: Option<&str>
     let pruning = Pruning { comp: &comp, cut, through };
     let mut cp = o.clone();
     if !cut.keeps() && cut.given.is_none() && followed.is_empty() {
-        cp.relations = o.relations.iter().filter(|r| !matches!(r.repr, Repr::Composition(_))).cloned().collect();
+        let asked = compositions_asked_for_the_gone(o);
+        cp.relations = o.relations.iter().filter(|r| !matches!(r.repr, Repr::Composition(_)) || asked.contains(&r.name.as_str())).cloned().collect();
     }
     cp.perms = o
         .perms

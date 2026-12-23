@@ -97,12 +97,13 @@ pub fn row_condition(n: &PermNode) -> Option<String> {
 }
 
 /// Returns `n` with its `@slot` tests taken out, or `None` when nothing else is left: an `every` body as a reader
-/// listing names through it, the declared rows' tests set aside.
+/// listing names through it, the declared rows' tests set aside, and what is and-ed with a `@gone`, which holds of no row an `every` counts.
 #[must_use]
 pub fn without_slot_tests(n: &PermNode) -> Option<PermNode> {
     let kept = |kids: &[PermNode]| -> Vec<PermNode> { kids.iter().filter_map(without_slot_tests).collect() };
     match n {
-        PermNode::Leaf(t) if t.slot_test().is_some() => None,
+        PermNode::Leaf(t) if t.slot_test().is_some() || t.gone().is_some() => None,
+        PermNode::And(kids) if kids.iter().any(|k| k.term().is_some_and(|t| t.gone().is_some())) => None,
         PermNode::And(kids) => one_or(kept(kids), PermNode::And),
         PermNode::Or(kids) => one_or(kept(kids), PermNode::Or),
         _ => Some(n.clone()),
@@ -173,7 +174,7 @@ pub fn admission_names(adms: &[ConditionalAdmission]) -> String {
 #[must_use]
 pub fn declared_columns(scope: &DeclaredScope, rels: &Rels) -> Vec<String> {
     let bound = |t: &&Term| {
-        rels.get(t.ident()).and_then(|r| match &r.repr {
+        rels.get(t.gone().unwrap_or(t.ident())).and_then(|r| match &r.repr {
             Repr::Edge(e) => e.slot.as_ref(),
             Repr::Composition(c) => c.slot.as_ref(),
             _ => None,
