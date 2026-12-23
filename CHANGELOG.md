@@ -26,6 +26,21 @@ they are full, as long as answers are asked twice. A list whose rows come beside
 their siblings judges each route once at any size. See `docs/chains.md`. The function
 of every composition over a closure changes; the answers don't.
 
+### An exclusion costs whom it names
+
+A policy that asks `not @excluded(…)` first asks once a statement whether to look
+at each row. It asked whether the caller's scope had any exclusion, so one
+exclusion of one person made every list there slower for everybody. It now asks
+whether one that still stands names the caller. The function `<exclusion>_any`
+changes, and nobody is shown more or less.
+
+### `scopes for <access> as <name>`: what keeps the caller out
+
+At the end of `excluded by`, it makes a function that lists the scopes the caller is
+kept from, for a query that passes over those rows before the policy judges the rest.
+See `docs/exclusions.md`. In the syntax crate `ExcludedUse` has the field `scopes`,
+with the struct `ExcludedScopes`.
+
 ## v18.1.0
 
 ### A borrow asked together for the rows a setting names

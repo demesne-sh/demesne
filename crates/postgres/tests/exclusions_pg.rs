@@ -35,7 +35,7 @@ object doc {
   scoped estate
   relation owner: staff via owner_id
   relation grantee: staff via grant doc_grants(doc_id, principal_kind, principal_id, access) role "team" held teams_held anyone "anyone" read admits write
-  excluded by barred covers "doc" id, "owner" owner_id, "space" space_id through closure paths, "estate" estate_id spares owner_id narrowed topic_id
+  excluded by barred covers "doc" id, "owner" owner_id, "space" space_id through closure paths, "estate" estate_id spares owner_id narrowed topic_id scopes for read as barred_scopes
   permission view = owner + grantee:read @rls maps select
   permission add  = @scoped @rls maps insert
   permission edit = owner + grantee:write @rls maps update
@@ -272,6 +272,94 @@ fn an_exclusion_keeps_whom_it_names_from_what_it_covers_and_nobody_else() {
     assert!(reads(&mut db, &write_only, ANN, "d1") && !changes(&mut db, &write_only, ANN), "one that takes only the write leaves the read");
     assert!(!adds(&mut db, &[bar(("space", "s1"), NAMED)], ANN, "s2"), "a new row is judged by its own columns");
     assert!(adds(&mut db, &[bar(("space", "s1"), NAMED)], ANN, "s3"), "a new row elsewhere is not");
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn the_gate_opens_for_whom_a_standing_exclusion_names_and_for_nobody_else() {
+    let mut db = connect();
+    let mut asked = |b: Bar, claims: &str| -> bool {
+        under(&mut db, &[b], claims, |tx| tx.query_one(&format!("SELECT {AUTH}.barred_any()"), &[]).expect("the gate").get(0))
+    };
+    let far = ("doc", "elsewhere");
+    let whom = [
+        ("the caller", bar(far, NAMED), true),
+        ("another person", bar(far, ("staff", "cat")), false),
+        ("a team they hold", bar(far, ("team", "t1")), true),
+        ("a team they don't", bar(far, ("team", "t2")), false),
+        ("a crew they are in", bar(far, ("crew", "c1")), true),
+        ("a crew they are not", bar(far, ("crew", "c2")), false),
+        ("the guild above theirs", bar(far, ("guild", "s1")), true),
+        ("a guild they left", bar(far, ("guild", "s3")), false),
+        ("a kind nobody declared", bar(far, ("club", "ann")), false),
+        ("one still to end", bar(far, NAMED).with("'e1', now() + interval '1 hour', NULL, true, true"), true),
+        ("one that has ended", bar(far, NAMED).with("'e1', now() - interval '1 second', NULL, true, true"), false),
+        ("one of another estate", bar(far, NAMED).with("'e2', NULL, NULL, true, true"), false),
+        ("one of another topic", bar(far, NAMED).with("'e1', NULL, 'p2', true, true"), true),
+        ("one that takes only the write", bar(far, NAMED).with("'e1', NULL, NULL, false, true"), true),
+    ];
+    for (what, b, want) in whom {
+        assert_eq!(asked(b, ANN), want, "{what}");
+    }
+    assert!(asked(bar(far, ("team", "t2")), r#"{"sub":"ann","estate_id":"e1","crews_held":[]}"#), "whose teams are not said may hold any");
+    assert!(!asked(bar(far, NAMED), NOBODY), "a request for nobody");
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn the_scopes_name_exactly_the_rows_the_check_keeps_the_caller_from() {
+    let mut db = connect();
+    let docs = "(VALUES ('e1', 'd1', 'bob', 's2', 'p1'), ('e1', 'open', 'bob', NULL, NULL), ('e1', 'hers', 'ann', 's2', 'p1'), ('e1', 'aside', 'cat', 's3', 'p2'), ('e1', 'top', 'cat', 's1', NULL)) d(estate_id, id, owner_id, space_id, topic_id)";
+    let by_scope = format!(
+        "EXISTS (SELECT 1 FROM {AUTH}.barred_scopes(d.topic_id) s WHERE (s.kind = 'doc' AND s.id = d.id) OR (s.kind = 'owner' AND s.id = d.owner_id) OR (s.kind = 'space' AND s.id = d.space_id) OR (s.kind = 'estate' AND s.id = d.estate_id)) AND d.owner_id IS DISTINCT FROM $1"
+    );
+    let ask = format!("SELECT d.id, {AUTH}.docs_barred('read', d.estate_id, d.id, d.owner_id, d.space_id, d.topic_id), {by_scope} FROM {docs} ORDER BY d.id");
+    let untold = r#"{"sub":"ann","estate_id":"e1"}"#;
+    let (mut kept, mut left) = (0, 0);
+    for claims in [ANN, BOB, NOBODY, untold] {
+        let person = if claims == NOBODY {
+            ""
+        } else if claims == BOB {
+            "bob"
+        } else {
+            "ann"
+        };
+        for what in [("doc", "d1"), ("owner", "bob"), ("owner", "ann"), ("space", "s1"), ("space", "s2"), ("space", "s3"), ("estate", "e1"), ("shelf", "d1")] {
+            for who in [NAMED, ("staff", "bob"), ("team", "t1"), ("team", "t2"), ("crew", "c2"), ("guild", "s1"), ("guild", "s3"), ("club", "ann")] {
+                for rest in [
+                    "'e1', NULL, NULL, true, true",
+                    "'e1', NULL, 'p1', true, true",
+                    "'e1', NULL, NULL, false, true",
+                    "'e1', now() - interval '1 second', NULL, true, true",
+                    "'e2', NULL, NULL, true, true",
+                ] {
+                    let rows = under(&mut db, &[bar(what, who).with(rest)], claims, |tx| tx.query(&ask, &[&person]).expect("both answers"));
+                    for row in &rows {
+                        let (id, checked, scoped): (String, bool, bool) = (row.get(0), row.get(1), row.get(2));
+                        assert_eq!(scoped, checked, "{id} for {claims} under {what:?} {who:?} {rest}");
+                        if checked { kept += 1 } else { left += 1 }
+                    }
+                }
+            }
+        }
+    }
+    assert!(kept > 100 && left > 100, "the grid finds rows kept and rows left: {kept}, {left}");
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn the_scopes_leave_out_a_kind_the_object_does_not_cover() {
+    let mut db = connect();
+    let mut kinds = |what: (&'static str, &'static str)| -> Vec<(String, String)> {
+        under(&mut db, &[bar(what, NAMED)], ANN, |tx| {
+            let sql = format!("SELECT kind, id FROM {AUTH}.barred_scopes(NULL) ORDER BY 1, 2");
+            tx.query(&sql, &[]).expect("the scopes").iter().map(|r| (r.get(0), r.get(1))).collect()
+        })
+    };
+    let pair = |kind: &str, id: &str| (kind.to_string(), id.to_string());
+    assert_eq!(kinds(("shelf", "d1")), [], "an exclusion from a shelf says nothing of documents");
+    assert_eq!(kinds(THE_DOC), [pair("doc", "d1")]);
+    assert_eq!(kinds(("space", "s1")), [pair("space", "s1"), pair("space", "s2")], "with what is beneath it");
 }
 
 #[test]

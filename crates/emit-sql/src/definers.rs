@@ -494,6 +494,7 @@ impl Sql<'_> {
         if self.s.outline.is_some() {
             out.extend(Sql { definer_body: false, ..*self }.outlined_policies()?.1);
         }
+        self.def_emit_excluded_scopes(&mut out)?;
         self.bind_callers(&mut out);
         self.tell_of_proofs(&mut out);
         for f in &mut out {

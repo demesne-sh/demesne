@@ -11,9 +11,9 @@ use crate::topology;
 use crate::vocab::to_runtime;
 use demesne_gocompat::{fmt_slice, quote};
 use demesne_syntax::{
-    Admit, ArgSrc, Changelog, DeclaredSource, ExcludedBy, Exclusion, Finding, Grant, GrantUse, Level, Marker, MarkerClosure, Matching, Object, Perm, PermNode,
-    PermissionExport, PointCheck, ProbeAnswer, Projection, Quantifier, Relation, Repr, Require, RequiredOf, Spec, Subject, Term, TextLanguage, TrackOwner,
-    ViaClosure, ViaComposition, ViaGrant, ViaMemberIn, ViaObject, Vocabulary,
+    Admit, ArgSrc, Changelog, DeclaredSource, ExcludedBy, ExcludedScopes, Exclusion, Finding, Grant, GrantUse, Level, Marker, MarkerClosure, Matching, Object,
+    Perm, PermNode, PermissionExport, PointCheck, ProbeAnswer, Projection, Quantifier, Relation, Repr, Require, RequiredOf, Spec, Subject, Term, TextLanguage,
+    TrackOwner, ViaClosure, ViaComposition, ViaGrant, ViaMemberIn, ViaObject, Vocabulary,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -3228,6 +3228,7 @@ fn validate_exclusions(s: &Spec) -> Vec<Finding> {
             if u.narrowed.is_some() && x.narrowed.is_none() {
                 errs.push(at("names a `narrowed` column, but the exclusion has none".into()));
             }
+            errs.extend(u.scopes.iter().flat_map(|scopes| excluded_scopes_faults(s, x, scopes)).map(at));
             if !asked_of(o).any(|(name, _)| name == u.exclusion) {
                 errs.push(at("is asked by no `require` and no projection of the object, so it keeps nobody from anything".into()));
             }
@@ -3248,6 +3249,26 @@ fn validate_exclusions(s: &Spec) -> Vec<Finding> {
         }
     }
     errs
+}
+
+fn excluded_scopes_faults(s: &Spec, x: &Exclusion, scopes: &ExcludedScopes) -> Vec<String> {
+    let mut faults = Vec::new();
+    let name = &scopes.name;
+    if !x.access.iter().any(|(access, _)| *access == scopes.access) {
+        faults.push(format!("lists its scopes for {}, but the exclusion takes away no {}", quote(&scopes.access), quote(&scopes.access)));
+    }
+    if name.len() > NAME_BYTES {
+        faults.push(format!("lists its scopes as {}, which is {} bytes, and Postgres cuts a name at {NAME_BYTES}", quote(name), name.len()));
+    }
+    let chosen = |o: &Object| {
+        let functions = o.exports.iter().map(|e| &e.name).chain(o.probes.iter().map(|p| &p.name)).chain(o.nearests.iter().map(|n| &n.name));
+        functions.chain(o.projections.iter().map(|p| &p.name)).chain(o.point_checks.iter().map(|c| &c.name)).any(|n| n == name)
+    };
+    let listed = s.objects.iter().flat_map(|o| &o.excluded).filter_map(|u| u.scopes.as_ref()).filter(|other| other.name == *name).count();
+    if listed > 1 || s.objects.iter().any(chosen) {
+        faults.push(format!("lists its scopes as {}, and another function of the spec has that name", quote(name)));
+    }
+    faults
 }
 
 fn asked_of(o: &Object) -> impl Iterator<Item = (&str, &str)> {

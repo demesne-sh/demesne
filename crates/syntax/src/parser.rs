@@ -2,12 +2,12 @@ use crate::Error;
 use crate::ast::Outline;
 use crate::ast::{
     Admit, ArgSrc, Beneath, Builtin, Changelog, ClaimProof, ClaimsAccessor, Closure, ClosureBase, CompPath, Comparison, Counted, Covered, DeclaredScope,
-    DeclaredSource, ExcludedBy, ExcludedKind, ExcludedUse, Exclusion, ExportParameter, Extension, External, ExternalArg, FieldRule, FieldScopeEntry,
-    FieldScopes, Gate, GivenValue, Grant, GrantAdmits, GrantAnyone, GrantRole, GrantScope, GrantUse, Guard, GuardOp, Implication, Level, Marker, MarkerClosure,
-    MarkerLend, Matching, Membership, Nearest, Object, Perm, PermNode, PermissionExport, PointCheck, Pos, Preset, Probe, ProbeAnswer, ProcEntry, Procedures,
-    Projection, Quantifier, Relation, RelationKind, Repr, Require, RequiredOf, RoleForm, RoleStore, SessionRel, SomeScope, Spec, Subject, Template, Term,
-    TermKind, TextLanguage, Topology, TrackOwner, Unexcluded, UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant,
-    ViaGroup, ViaMemberIn, ViaObject, Vocabulary,
+    DeclaredSource, ExcludedBy, ExcludedKind, ExcludedScopes, ExcludedUse, Exclusion, ExportParameter, Extension, External, ExternalArg, FieldRule,
+    FieldScopeEntry, FieldScopes, Gate, GivenValue, Grant, GrantAdmits, GrantAnyone, GrantRole, GrantScope, GrantUse, Guard, GuardOp, Implication, Level,
+    Marker, MarkerClosure, MarkerLend, Matching, Membership, Nearest, Object, Perm, PermNode, PermissionExport, PointCheck, Pos, Preset, Probe, ProbeAnswer,
+    ProcEntry, Procedures, Projection, Quantifier, Relation, RelationKind, Repr, Require, RequiredOf, RoleForm, RoleStore, SessionRel, SomeScope, Spec,
+    Subject, Template, Term, TermKind, TextLanguage, Topology, TrackOwner, Unexcluded, UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition,
+    ViaConditions, ViaEdge, ViaGrant, ViaGroup, ViaMemberIn, ViaObject, Vocabulary,
 };
 use crate::lexer::{Tok, Token, is_plain_identifier, lex, lex_from};
 use demesne_gocompat::quote;
@@ -577,8 +577,19 @@ impl Parser {
         if within_claims {
             self.expect_kw("claims")?;
         }
-        o.excluded.push(ExcludedUse { exclusion, covers, spares, narrowed, within_claims, pos });
+        let scopes = self.parse_excluded_scopes()?;
+        o.excluded.push(ExcludedUse { exclusion, covers, spares, narrowed, within_claims, scopes, pos });
         Ok(())
+    }
+
+    fn parse_excluded_scopes(&mut self) -> PResult<Option<ExcludedScopes>> {
+        if !self.accept_kw("scopes") {
+            return Ok(None);
+        }
+        self.expect_kw("for")?;
+        let access = self.ident()?;
+        self.expect_kw("as")?;
+        Ok(Some(ExcludedScopes { access, name: self.ident()? }))
     }
 
     fn parse_unexcluded(&mut self, by_verb: bool) -> PResult<Unexcluded> {
