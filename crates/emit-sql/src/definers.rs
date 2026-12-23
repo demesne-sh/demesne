@@ -2408,6 +2408,7 @@ impl Sql<'_> {
         let value = |name: &str| p.given.iter().find(|g| g.name == name).map(demesne_syntax::GivenValue::parameter);
         match m {
             Matching::Equals { col, value: v } => value(v).map(|v| format!("{table}.{col} = {v}")),
+            Matching::Compares { col, by, value: v } => value(v).map(|v| format!("{table}.{col} {} {v}", by.sign())),
             Matching::Holds { col, value: v } => value(v).map(|v| format!("{table}.{col} @> ARRAY[{v}]")),
             Matching::External { func, args } => {
                 let args: Vec<String> = args.iter().map(|a| value(a).unwrap_or_else(|| format!("{table}.{a}"))).collect();

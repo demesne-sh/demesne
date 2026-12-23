@@ -420,7 +420,11 @@ pub fn validate_against(s: &Spec, sc: &Schema) -> Result<(), Error> {
 
 fn matched_columns<'a>(p: &'a Projection, m: &'a Matching) -> Vec<&'a String> {
     match m {
-        Matching::Equals { col, .. } | Matching::Holds { col, .. } | Matching::Starts { col, .. } | Matching::Near { col, .. } => vec![col],
+        Matching::Equals { col, .. }
+        | Matching::Compares { col, .. }
+        | Matching::Holds { col, .. }
+        | Matching::Starts { col, .. }
+        | Matching::Near { col, .. } => vec![col],
         Matching::External { args, .. } => args.iter().filter(|a| !p.given.iter().any(|g| &g.name == *a)).collect(),
         _ => Vec::new(),
     }

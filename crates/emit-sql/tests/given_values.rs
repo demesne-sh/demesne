@@ -154,3 +154,30 @@ fn a_predicate_read_only_in_an_or_counts_as_used() {
     let unused: Vec<String> = demesne_emit_sql::validate(&s).err().map(|e| e.to_string()).into_iter().collect();
     assert_eq!(unused, Vec::<String>::new());
 }
+
+#[test]
+fn a_bound_is_written_as_it_stands_and_is_refused_where_nothing_gives_it() {
+    let bounds =
+        |tests: &str| spec("", &format!("projection seen(id text) given (lower timestamptz, upper timestamptz) where {tests} = @claim(\"act\", \"find\")"));
+    for (tests, want) in [
+        ("seen_at >= lower and seen_at < upper", "docs.seen_at >= p_lower AND docs.seen_at < p_upper AND ("),
+        ("seen_at > lower and seen_at <= upper", "docs.seen_at > p_lower AND docs.seen_at <= p_upper AND ("),
+        ("(seen_at < lower or seen_at >= upper)", "(docs.seen_at < p_lower OR docs.seen_at >= p_upper) AND ("),
+    ] {
+        let src = bounds(tests);
+        assert_eq!(refusal(&src), None, "{tests}");
+        let s = demesne_syntax::parse(&src).expect("parses");
+        let defs = Sql::new(&s).emit_definers().expect("the definers compile");
+        let f = defs.iter().find(|d| d.name == "seen").expect("the projection");
+        assert_eq!(f.sig(), "p_lower timestamptz, p_upper timestamptz");
+        assert!(f.body.contains(&format!("FROM docs WHERE {want}")), "{tests}: {}", f.body);
+    }
+    for (tests, why) in [
+        ("seen_at >= lower", "never reads"),
+        ("seen_at >= lower and seen_at < upper and seen_at < later", "does not take"),
+        ("seen_at < and seen_at", "expected"),
+    ] {
+        let said = refusal(&bounds(tests)).unwrap_or_default();
+        assert!(said.contains(why), "{tests}: {said}");
+    }
+}

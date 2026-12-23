@@ -2666,7 +2666,11 @@ fn projection_value_faults(s: &Spec, p: &Projection) -> Vec<String> {
     for m in p.matching.iter().flat_map(Matching::tests) {
         text_match_faults(s, p, m, &mut faults);
         match m {
-            Matching::Equals { col, value } | Matching::Holds { col, value } | Matching::Starts { col, value, .. } | Matching::Near { col, value } => {
+            Matching::Equals { col, value }
+            | Matching::Compares { col, value, .. }
+            | Matching::Holds { col, value }
+            | Matching::Starts { col, value, .. }
+            | Matching::Near { col, value } => {
                 if let Matching::Starts { language: TextLanguage::Given(language), .. } = m {
                     used.insert(language);
                 }

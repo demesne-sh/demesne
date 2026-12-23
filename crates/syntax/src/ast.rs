@@ -1961,6 +1961,8 @@ impl GivenValue {
 pub enum Matching {
     /// `<column> = <value>`.
     Equals { col: String, value: String },
+    /// `<column> >= <value>`, and `>`, `<=` and `<`: the column stands on that side of the value.
+    Compares { col: String, by: Comparison, value: String },
     /// `<column> holds <value>`: the array column has the value among its elements.
     Holds { col: String, value: String },
     /// `<predicate>(<column or value>, …)`: a declared `external predicate` of the row's columns and the values.
@@ -1980,6 +1982,32 @@ impl Matching {
         match self {
             Self::Any(tests) => tests,
             _ => std::slice::from_ref(self),
+        }
+    }
+}
+
+/// The side of a value that a column must stand on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Comparison {
+    /// `>=`.
+    AtLeast,
+    /// `>`.
+    MoreThan,
+    /// `<=`.
+    AtMost,
+    /// `<`.
+    LessThan,
+}
+
+impl Comparison {
+    /// Returns the sign, the same in a spec and in SQL.
+    #[must_use]
+    pub const fn sign(self) -> &'static str {
+        match self {
+            Self::AtLeast => ">=",
+            Self::MoreThan => ">",
+            Self::AtMost => "<=",
+            Self::LessThan => "<",
         }
     }
 }

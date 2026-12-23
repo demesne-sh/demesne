@@ -58,6 +58,7 @@ test joined with `and`:
 | Test | Compiles to |
 |---|---|
 | `<column> = <value>` | `column = p_value` |
+| `<column> >= <value>`, and `>`, `<=`, `<` | `column >= p_value`, which a B-tree index serves |
 | `<column> holds <value>` | `column @> ARRAY[p_value]`, which a GIN index serves |
 | `<predicate>(<column or value>, …)` | a declared `external predicate` |
 | `<column> starts <value> in <language>` | `column @@ to_tsquery(…)`, which a GIN index on the `tsvector` serves |
@@ -67,6 +68,18 @@ test joined with `and`:
 A value only narrows. The rule after `=` still decides which rows the caller
 may have, and it never reads a value, so a caller can't widen what they see by
 what they pass. Every value taken must be read, and a NULL value matches nothing.
+
+Two bounds make a range, and over a partitioned table they leave out the
+partitions beyond it, which a filter on the function's answer can't:
+
+```demesne context=estate-spaces
+object visit {
+  table visits
+  scoped estate
+  permission view = @scoped @rls maps select
+  projection visits_between(seen_at timestamptz) given (lower timestamptz, upper timestamptz) where seen_at >= lower and seen_at < upper = @kind("member")
+}
+```
 
 `starts` finds the rows whose words begin with the value's. The language is a text
 search configuration: a value the projection takes, or a name in quotes. The value

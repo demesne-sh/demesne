@@ -68,6 +68,13 @@ declared. See `docs/projections.md`.
 A spec without these tests compiles to the same SQL. In the syntax crate
 `Matching` has the variants `Starts`, `Near` and `Any`.
 
+### Bounds in a projection's `where`
+
+`<column> >= <value>`, and `>`, `<=` and `<`, test a column against a value the
+projection takes, so a caller asks for a range and the database reads no more:
+an index serves the bound, and the partitions beyond it are left out. In the
+syntax crate `Matching` gains `Compares`. See `docs/projections.md`.
+
 ### The local editor answers a request it refuses
 
 `demesne visualise` closed the connection on a refused request before reading it
