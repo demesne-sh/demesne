@@ -36,7 +36,7 @@ fn install(db: &mut Client) {
     let sql = demesne_emit_sql::Sql::new(&s);
     let (defs, rls) = (sql.emit_definers().expect("the functions compile"), sql.emit_rls().expect("the policies compile"));
     db.batch_execute(&format!(
-        "DROP SCHEMA IF EXISTS demesne_listed_rows CASCADE; DROP SCHEMA IF EXISTS demesne_listed_auth CASCADE;
+        r#"DROP SCHEMA IF EXISTS demesne_listed_rows CASCADE; DROP SCHEMA IF EXISTS demesne_listed_auth CASCADE;
          CREATE SCHEMA demesne_listed_rows; CREATE SCHEMA demesne_listed_auth;
          DO $$ BEGIN CREATE ROLE {CALLER} NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$;
          DO $$ BEGIN CREATE ROLE authenticated NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$;
@@ -44,7 +44,7 @@ fn install(db: &mut Client) {
          CREATE TABLE people (id text PRIMARY KEY, estate_id text, hidden text);
          CREATE TABLE addresses (id text PRIMARY KEY, estate_id text, person_id text, note jsonb);
          INSERT INTO people VALUES ('ann', 'e1', 'no'), ('bob', 'e1', 'yes'), ('cid', 'e2', 'no');
-         INSERT INTO addresses VALUES ('a1', 'e1', 'ann', '{{"in": [{{"of": "thing_1"}}]}}'), ('a2', 'e1', 'bob', '"%"'), ('a3', 'e1', 'cid', NULL), ('a4', 'e1', NULL, '"see thing_1 here"'), ('a5', 'e2', 'cid', '"thing_1"');"
+         INSERT INTO addresses VALUES ('a1', 'e1', 'ann', '{{"in": [{{"of": "thing_1"}}]}}'), ('a2', 'e1', 'bob', '"%"'), ('a3', 'e1', 'cid', NULL), ('a4', 'e1', NULL, '"see thing_1 here"'), ('a5', 'e2', 'cid', '"thing_1"');"#
     ))
     .expect("fresh schemas and tables");
     for stmt in [demesne_emit_sql::definers_sql(&defs), rls.enablement_sql(), rls.policy_sql(CALLER)] {
@@ -79,9 +79,13 @@ fn a_row_is_shown_only_where_the_other_projection_lists_what_it_belongs_to() {
 fn a_column_is_searched_for_the_claim_and_an_empty_claim_finds_nothing() {
     let mut db = connect();
     install(&mut db);
-    for (thing, want) in
-        [(r#","thing":"thing_1""#, vec!["a1", "a4"]), (r#","thing":"%""#, vec!["a2"]), (r#","thing":"thing_2""#, vec![]), (r#","thing":"""#, vec![]), ("", vec![])]
-    {
+    for (thing, want) in [
+        (r#","thing":"thing_1""#, vec!["a1", "a4"]),
+        (r#","thing":"%""#, vec!["a2"]),
+        (r#","thing":"thing_2""#, vec![]),
+        (r#","thing":"""#, vec![]),
+        ("", vec![]),
+    ] {
         db.batch_execute(&format!(
             "RESET ROLE; SELECT set_config('request.jwt.claims', '{{\"sub\":\"ann\",\"estate_id\":\"e1\"{thing}}}', false); SET ROLE {CALLER};"
         ))
