@@ -148,10 +148,9 @@ const MADE: &str = "(SELECT current_setting('request.jwt.claims', true)::json ->
 const ASKED_OF_THE_ESTATE: &str = "subject made { anchor estate; reach self; identifies made; roles none; transient set }
 object estate_rules {
   table estates
-  pk id
-  level estate
-  relation here: member via id
-  permission open = @row(state, \"open\") @rls predicate
+  scoped estate
+  permission view = @scoped @rls maps select
+  permission open = @within(estate) and @row(state, \"open\") @rls predicate
 }
 ";
 
