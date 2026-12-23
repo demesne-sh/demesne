@@ -145,7 +145,7 @@ fn a_function_with_a_name_postgres_would_cut_short_is_not_made_and_the_writer_is
 #[test]
 fn what_a_way_in_asks_of_the_claims_alone_stays_in_the_policy_and_the_rest_is_kept_apart() {
     let src = shelf(LINE, "@scoped and (keeper + (@claim(\"act\", \"sort\") and estate and @claim(\"desk\", \"front\") and @row(state, \"open\")) + (@claim(\"act\", \"move\") and estate and @claim(\"desk\", \"back\") and @row(state, \"open\")) + (@claim(\"act\", \"tidy\") and @claim(\"desk\", \"front\") and @claim(\"lamp\", \"lit\") and @claim(\"door\", \"shut\") and @claim(\"bell\", \"rung\") and @row(state, \"open\")))")
-        .replace("object shelf {", "object estate {\n  table estates\n  level estate\n  permission view = @scoped @rls maps select\n  permission open = @scoped and @row(state, \"open\") @rls predicate\n}\nobject shelf {")
+        .replace("object shelf {", "object estate {\n  table estates\n  level estate\n  scoped estate\n  permission view = @scoped @rls maps select\n  permission open = @scoped and @row(state, \"open\") @rls predicate\n}\nobject shelf {")
         .replace("  permission view = @scoped and (keeper", "  relation estate: estate via object estate->open on estate_id\n  permission view = @scoped and (keeper");
     let s = checked(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
     let sql = Sql::new(&s);
