@@ -129,7 +129,7 @@ fn a_chain_followed_for_reading_stands_for_the_requires_only_where_that_asks_rea
     let next = "where chain = \"next\" slot field from param";
     let asked = |lent: &str| format!("@within(estate) and @claim(\"act\", \"open\") and {}", org(lent));
     let changes = |asks: &str| {
-        let edit = "  permission edit = shared_whole @rls maps update blind\n  relation shared_whole: member via edge doc_shares(member_id, doc_id)\n";
+        let edit = "  permission edit = some r in rules_live prefix \"read.\" held rules_held (shared) @rls maps update blind\n";
         let rule = format!("{edit}  require edit = {}\n  permission may_edit = {} @rls predicate\n", asked("lent"), asked("next_lent"));
         spec(asks, &format!("{}{rule}", narrowed()))
     };
