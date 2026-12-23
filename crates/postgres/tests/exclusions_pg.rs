@@ -348,6 +348,22 @@ fn the_scopes_name_exactly_the_rows_the_check_keeps_the_caller_from() {
 
 #[test]
 #[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn the_scopes_leave_out_a_kind_the_object_does_not_cover() {
+    let mut db = connect();
+    let mut kinds = |what: (&'static str, &'static str)| -> Vec<(String, String)> {
+        under(&mut db, &[bar(what, NAMED)], ANN, |tx| {
+            let sql = format!("SELECT kind, id FROM {AUTH}.barred_scopes(NULL) ORDER BY 1, 2");
+            tx.query(&sql, &[]).expect("the scopes").iter().map(|r| (r.get(0), r.get(1))).collect()
+        })
+    };
+    let pair = |kind: &str, id: &str| (kind.to_string(), id.to_string());
+    assert_eq!(kinds(("shelf", "d1")), [], "an exclusion from a shelf says nothing of documents");
+    assert_eq!(kinds(THE_DOC), [pair("doc", "d1")]);
+    assert_eq!(kinds(("space", "s1")), [pair("space", "s1"), pair("space", "s2")], "with what is beneath it");
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
 fn a_list_of_what_a_person_holds_binds_when_it_is_missing_and_not_when_it_is_empty() {
     let mut db = connect();
     db.batch_execute(&format!("SET search_path = {ROWS}")).expect("the search path");
