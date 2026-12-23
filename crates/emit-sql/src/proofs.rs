@@ -66,7 +66,7 @@ fn turn_of(sql: &str, (open, close): (usize, usize), parts: &[Part]) -> Turn {
     if let Some(row) = compared_with(after) {
         return Turn::ByTheRow(row);
     }
-    if COMPARES.iter().any(|w| after.starts_with(w)) || ["DISTINCT FROM", "WHEN", " =", "<>", "!="].iter().any(|w| before.ends_with(w)) {
+    if COMPARES.iter().any(|w| after.starts_with(w)) || ["DISTINCT FROM", " =", "<>", "!="].iter().any(|w| before.ends_with(w)) {
         return Turn::Untold;
     }
     if let Some(row) = before.strip_suffix(" THEN").and_then(|b| b.rsplit_once("CASE WHEN ")).map(|(_, row)| row).filter(|row| !row.contains(" WHEN ")) {
@@ -77,10 +77,43 @@ fn turn_of(sql: &str, (open, close): (usize, usize), parts: &[Part]) -> Turn {
     {
         return Turn::BarredRow(row.clone());
     }
+    if before.ends_with("WHEN") {
+        return if before.ends_with("CASE WHEN") { turn_of_a_case(after) } else { Turn::Untold };
+    }
     let kept = before.strip_suffix("EXISTS").map_or(before, str::trim_end);
     let by_a_not = kept.ends_with("NOT IN") || kept.ends_with("NOT");
     let by_a_test = after.starts_with("IS NOT TRUE") || after.starts_with("IS FALSE");
     Turn::Times(usize::from(by_a_not) + usize::from(by_a_test))
+}
+
+/// What a `CASE` of one condition does to its truth, told where one of the two answers is fixed.
+fn turn_of_a_case(after: &str) -> Turn {
+    let Some(rest) = after.strip_prefix("THEN ") else { return Turn::Untold };
+    let (mut depth, mut quoted, mut cases, mut other) = (0usize, false, 0usize, None);
+    for (i, c) in rest.bytes().enumerate() {
+        match c {
+            b'\'' => quoted = !quoted,
+            _ if quoted => {}
+            b'(' => depth += 1,
+            b')' if depth == 0 => break,
+            b')' => depth -= 1,
+            _ if depth > 0 => {}
+            b'C' if word_at(rest, i, "CASE") => cases += 1,
+            b'W' if cases == 0 && word_at(rest, i, "WHEN") => return Turn::Untold,
+            b'E' if cases == 0 && word_at(rest, i, "ELSE") => other = Some(i),
+            b'E' if word_at(rest, i, "END") && cases > 0 => cases -= 1,
+            b'E' if word_at(rest, i, "END") => {
+                let Some(at) = other else { return Turn::Untold };
+                return match (rest[..at].trim(), rest[at + 4..i].trim()) {
+                    (_, "false") | ("true", _) => Turn::Times(0),
+                    ("false", _) | (_, "true") => Turn::Times(1),
+                    _ => Turn::Untold,
+                };
+            }
+            _ => {}
+        }
+    }
+    Turn::Untold
 }
 
 /// What an `IF` does to its condition's truth, by how the function goes on where the condition is met.
@@ -481,6 +514,14 @@ mod tests {
             ("IF (@) THEN x := 1; END IF", vec![None]),
             ("IF a THEN RETURN false; END IF; IF b THEN RETURN (@); END IF", vec![admits]),
             ("CASE WHEN (@) THEN a ELSE b END", vec![None]),
+            ("CASE WHEN (@) THEN (a) ELSE false END", vec![admits]),
+            ("CASE WHEN (@) THEN true ELSE (a) END", vec![admits]),
+            ("CASE WHEN (@) THEN false ELSE (a) END", vec![keeps_out]),
+            ("NOT EXISTS (SELECT 1 WHERE CASE WHEN (@) THEN (a) ELSE false END)", vec![keeps_out]),
+            ("CASE WHEN (@) THEN CASE WHEN a THEN b ELSE false END ELSE c END", vec![None]),
+            ("CASE WHEN (@) THEN CASE WHEN a THEN b ELSE c END ELSE false END", vec![admits]),
+            ("CASE WHEN a THEN b WHEN (@) THEN c ELSE false END", vec![None]),
+            ("CASE WHEN (@) THEN b WHEN a THEN c ELSE false END", vec![None]),
             ("(@) IS NULL OR x <> (@)", vec![None, None]),
             ("NOT EXISTS (SELECT 1 FROM t WHERE (CASE WHEN s.r = 'must' THEN (@) ELSE (@) END) IS NOT DISTINCT FROM (s.r = 'must'))", vec![None, None]),
             ("NOT EXISTS (SELECT 1 FROM t WHERE (CASE WHEN s.r = 'must' THEN (@) ELSE (@) END) IS DISTINCT FROM (s.r <> 'must'))", vec![None, None]),
