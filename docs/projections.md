@@ -120,6 +120,37 @@ claim among its elements. It compiles to `column @> ARRAY[<claim>]`, and a
 request without the claim passes no row. Beside an `or` the index may not be
 used, so give such a rule a projection of its own where the table is large.
 
+## Asking whether another projection lists a row
+
+`@listed(<projection>, <column>)` is true of a row whose column holds the key of a
+row the projection answers. A row that belongs to another can be shown where the other
+is listed, without writing the other's rule again:
+
+```demesne context=estate-spaces
+object person {
+  table people
+  scoped estate
+  permission view = @scoped and @row(hidden, "no") @rls maps select
+  projection people_here(id text) = @kind("member") and @row(hidden, "no")
+}
+object address {
+  table addresses
+  scoped estate
+  permission view = @scoped @rls maps select
+  projection addresses_here(id text) = @kind("member") and @listed(people_here, person_id)
+}
+```
+
+It compiles to `person_id IN (SELECT id FROM auth.people_here())`, so the list is worked
+out once a statement and each row is looked up in it. That suits a read of many rows.
+A read of one row works out the whole list for it, so borrow the rule with
+`via object` there. Inside a function that `outline claim` makes, the list is worked out
+for each row.
+
+The projection must return its object's key and take no values, and its rule, or a rule
+it borrows, may not ask a listing. `@listed` is refused under a `not`, since a row may be
+missing from a list for more than one reason.
+
 ## A table with an exclusion
 
 A projection is compiled without its object's `require`. Over a table whose read

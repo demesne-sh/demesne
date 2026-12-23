@@ -27,6 +27,12 @@ once a statement for the rows whose column holds the claim, and of each other ro
 before. See `docs/borrowing.md`. In the syntax crate `ViaObject` has the field
 `asked_at`.
 
+### `@listed`: a row another projection lists
+
+`@listed(<projection>, <column>)` is true of a row whose column holds the key of a row
+the projection answers, and the list is worked out once a statement. See
+`docs/projections.md`. In the syntax crate `Builtin` has the variant `Listed`.
+
 ### `@kept`: a column an update leaves as it was
 
 `require written update = @kept(<column>, …)` holds the written row's columns to the
@@ -48,9 +54,9 @@ has the field `proofs`.
 values of the claim open in functions, which a policy calls for a caller who
 carries one of them. A statement by anybody else no longer carries their text or
 sets up their claims. What such a way in asks of the claims alone stays in the
-policy, where Postgres asks it once a statement. Who is admitted doesn't change. See `docs/claims.md`. A spec
-without the line compiles to the same SQL. In the syntax crate `Spec` has the
-field `outline`.
+policy, where Postgres asks it once a statement. Who is admitted doesn't change. See
+`docs/claims.md`. A spec without the line compiles to the same SQL. In the syntax crate
+`Spec` has the field `outline`.
 
 ### `changelog announced`: access changes are sent and not kept
 
