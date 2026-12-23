@@ -135,7 +135,7 @@ fn a_listing_names_through_a_rule_as_it_would_without_the_term() {
     let (gate_without, names_without) = parts(&one(""));
     assert!(!gate_without.contains("doc_gone_named("), "{gate_without}");
     assert!(
-        names_without.iter().any(|(_, body)| body.contains("unnest(rules_live)") || body.contains("rule_slots_declared")),
+        names_without.iter().any(|(_, body)| body.contains("cardinality(rules_live) > 0") && body.matches("doc_acl").count() == 2),
         "it names through the rule: {names_without:?}"
     );
     for term in [GONE.to_string(), GONE.replace("@gone(named))", "@gone(named) and grantee:read)")] {
