@@ -44,11 +44,21 @@ pub(crate) fn wraps_whole(s: &str) -> bool {
     if b.first() != Some(&b'(') {
         return false;
     }
-    let d = depths(b);
-    (1..b.len()).find(|&i| b[i] == b')' && d[i] == Some(1)) == Some(b.len() - 1)
+    let (mut depth, mut quoted) = (0i32, false);
+    let closed = b.iter().position(|&c| {
+        quoted ^= c == b'\'';
+        if !quoted {
+            depth += i32::from(c == b'(') - i32::from(c == b')');
+        }
+        !quoted && c == b')' && depth == 0
+    });
+    closed == Some(b.len() - 1)
 }
 
 pub(crate) fn split_top<'a>(s: &'a str, kw: &str) -> Vec<&'a str> {
+    if !s.contains(kw) {
+        return vec![s];
+    }
     let b = s.as_bytes();
     let d = depths(b);
     let mut parts = Vec::new();
