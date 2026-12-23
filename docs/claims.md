@@ -71,6 +71,9 @@ Four things are refused, each with the way it is reached:
 - a value no rule reads, which is most often one spelt otherwise;
 - a proof of a claim that names a level, a subject or the caller's kind.
 
+One place the check takes on trust: where a generated function keeps an answer in
+a variable and tests it later, the answer counts as one that lets a caller in.
+
 A later file cannot `replace` a proof. `<table>_accessors_conditional` still
 lists the claim a caller must carry and does not ask the proof: take the answer
 from `<table>_admits`.

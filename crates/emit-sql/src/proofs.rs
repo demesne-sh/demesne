@@ -52,7 +52,8 @@ struct Part {
     turn: Turn,
 }
 
-const COMPARES: [&str; 8] = ["IS DISTINCT", "IS NOT DISTINCT", "IS NULL", "IS UNKNOWN", "IS NOT UNKNOWN", "=", "<>", "!="];
+const COMPARES: [&str; 9] = ["IS DISTINCT", "IS NOT DISTINCT", "IS NULL", "IS UNKNOWN", "IS NOT UNKNOWN", "=", "<", ">", "!="];
+const COMPARED: [&str; 8] = ["DISTINCT FROM", " =", " <", " >", "<=", ">=", "<>", "!="];
 
 /// The row whose own column says which way round a part is wanted: it must hold where the column is so, and else must not.
 fn compared_with(after: &str) -> Option<String> {
@@ -61,12 +62,22 @@ fn compared_with(after: &str) -> Option<String> {
     (row.matches(" = ").count() + row.matches(" <> ").count() == 1 && row.contains(sign)).then(|| row.replacen(" <> ", " = ", 1))
 }
 
+/// Whether the text ends by comparing what comes next. `= ANY` doesn't: one more answer there only lets more in.
+fn compares_the_next(before: &str) -> bool {
+    let compares = |text: &str| COMPARED.iter().any(|w| text.ends_with(w));
+    match (before.strip_suffix(" ALL"), before.strip_suffix(" ANY")) {
+        (Some(all), _) => compares(all),
+        (_, Some(any)) => compares(any) && !any.ends_with(" ="),
+        _ => compares(before) || before.ends_with("@>"),
+    }
+}
+
 fn turn_of(sql: &str, (open, close): (usize, usize), parts: &[Part]) -> Turn {
     let (before, after) = (sql[..open].trim_end(), sql[close + 1..].trim_start());
     if let Some(row) = compared_with(after) {
         return Turn::ByTheRow(row);
     }
-    if COMPARES.iter().any(|w| after.starts_with(w)) || ["DISTINCT FROM", " =", "<>", "!="].iter().any(|w| before.ends_with(w)) {
+    if COMPARES.iter().any(|w| after.starts_with(w)) || compares_the_next(before) {
         return Turn::Untold;
     }
     if let Some(row) = before.strip_suffix(" THEN").and_then(|b| b.rsplit_once("CASE WHEN ")).map(|(_, row)| row).filter(|row| !row.contains(" WHEN ")) {
@@ -77,18 +88,14 @@ fn turn_of(sql: &str, (open, close): (usize, usize), parts: &[Part]) -> Turn {
     {
         return Turn::BarredRow(row.clone());
     }
-    if before.ends_with("WHEN") {
-        return if before.ends_with("CASE WHEN") { turn_of_a_case(after) } else { Turn::Untold };
-    }
     let kept = before.strip_suffix("EXISTS").map_or(before, str::trim_end);
     let by_a_not = kept.ends_with("NOT IN") || kept.ends_with("NOT");
     let by_a_test = after.starts_with("IS NOT TRUE") || after.starts_with("IS FALSE");
     Turn::Times(usize::from(by_a_not) + usize::from(by_a_test))
 }
 
-/// What a `CASE` of one condition does to its truth, told where one of the two answers is fixed.
-fn turn_of_a_case(after: &str) -> Turn {
-    let Some(rest) = after.strip_prefix("THEN ") else { return Turn::Untold };
+/// What a `CASE` of one condition does to its truth, by what follows its `THEN`: told where one of the two answers is fixed.
+fn turn_of_a_case(rest: &str) -> Turn {
     let (mut depth, mut quoted, mut cases, mut other) = (0usize, false, 0usize, None);
     for (i, c) in rest.bytes().enumerate() {
         match c {
@@ -134,30 +141,82 @@ fn word_at(sql: &str, at: usize, word: &str) -> bool {
         && !part_of_a_name(sql.as_bytes().get(at + word.len()))
 }
 
-/// The parts of a statement: every pair of brackets, and every condition of an `IF`.
+/// What is open at a place in a statement.
+enum Open {
+    Bracket(usize),
+    If(usize),
+    Case { at: usize, whens: usize, asked: Option<usize> },
+    Except { at: usize, alone: bool },
+    Block,
+}
+
+/// The parts of a statement: its brackets, each `CASE` and each condition in one, the condition of an `IF`, and what an `EXCEPT` takes away.
 fn parts_of(sql: &str) -> Vec<Part> {
-    let (mut opened, mut quoted, mut asked, mut out) = (Vec::new(), false, None, Vec::new());
+    let (mut opened, mut quoted, mut out) = (Vec::new(), false, Vec::new());
+    let taken_away = |opened: &mut Vec<Open>, out: &mut Vec<Part>, close: usize| {
+        if let Some(&Open::Except { at, alone }) = opened.last() {
+            opened.pop();
+            out.push(Part { open: at, close, turn: if alone { Turn::Times(1) } else { Turn::Untold } });
+        }
+    };
     for (i, c) in sql.bytes().enumerate() {
+        let word = |w: &str| word_at(sql, i, w);
+        let ended = || sql[..i].ends_with("END ");
         match c {
             b'\'' => quoted = !quoted,
             _ if quoted => {}
-            b'(' => opened.push(i),
+            b'(' => opened.push(Open::Bracket(i)),
             b')' => {
-                if let Some(open) = opened.pop() {
+                taken_away(&mut opened, &mut out, i);
+                if let Some(&Open::Bracket(open)) = opened.last() {
+                    opened.pop();
                     out.push(Part { open, close: i, turn: turn_of(sql, (open, i), &out) });
                 }
             }
-            b'I' | b'E' if opened.is_empty() && !sql[..i].ends_with("END ") => {
-                if word_at(sql, i, "IF") || word_at(sql, i, "ELSIF") {
-                    asked = Some(i);
+            b';' => taken_away(&mut opened, &mut out, i),
+            b'B' if word("BEGIN") => opened.push(Open::Block),
+            b'C' if word("CASE") && !ended() => opened.push(Open::Case { at: i, whens: 0, asked: None }),
+            b'W' if word("WHEN") => {
+                if let Some(Open::Case { at, whens, asked }) = opened.last_mut() {
+                    *whens += if sql[*at + 4..i].trim().is_empty() { 1 } else { 2 };
+                    *asked = Some(i);
                 }
             }
-            b'T' if opened.is_empty() && word_at(sql, i, "THEN") => {
-                out.extend(asked.take().map(|open| Part { open, close: i, turn: turn_of_an_if(&sql[i + 4..]) }));
+            b'I' | b'E' if (word("IF") || word("ELSIF")) && !ended() => opened.push(Open::If(i)),
+            b'T' if word("THEN") => match opened.last_mut() {
+                Some(Open::Case { whens, asked, .. }) => {
+                    let turn = if *whens == 1 { turn_of_a_case(&sql[i + 4..]) } else { Turn::Untold };
+                    out.extend(asked.take().map(|open| Part { open, close: i, turn }));
+                }
+                Some(&mut Open::If(open)) => {
+                    opened.pop();
+                    out.push(Part { open, close: i, turn: turn_of_an_if(&sql[i + 4..]) });
+                }
+                _ => {}
+            },
+            b'E' if word("EXCEPT") => {
+                taken_away(&mut opened, &mut out, i);
+                opened.push(Open::Except { at: i, alone: true });
             }
+            b'U' | b'I' if word("UNION") || word("INTERSECT") => {
+                if let Some(Open::Except { alone, .. }) = opened.last_mut() {
+                    *alone = false;
+                }
+            }
+            b'E' if word("END") && !["END IF", "END LOOP"].iter().any(|w| sql[i..].starts_with(w)) => match opened.last() {
+                Some(&Open::Case { at, .. }) => {
+                    opened.pop();
+                    out.push(Part { open: at, close: i + 2, turn: turn_of(sql, (at, i + 2), &out) });
+                }
+                Some(Open::Block) => {
+                    opened.pop();
+                }
+                _ => {}
+            },
             _ => {}
         }
     }
+    taken_away(&mut opened, &mut out, sql.len());
     out.sort_by_key(|p| p.open);
     out
 }
@@ -522,6 +581,27 @@ mod tests {
             ("CASE WHEN (@) THEN CASE WHEN a THEN b ELSE c END ELSE false END", vec![admits]),
             ("CASE WHEN a THEN b WHEN (@) THEN c ELSE false END", vec![None]),
             ("CASE WHEN (@) THEN b WHEN a THEN c ELSE false END", vec![None]),
+            ("CASE WHEN a AND (@) THEN false ELSE b END", vec![keeps_out]),
+            ("CASE WHEN NOT (@) THEN false ELSE b END", vec![admits]),
+            ("CASE WHEN a AND (@) THEN x ELSE y END", vec![None]),
+            ("CASE WHEN a THEN b WHEN c AND (@) THEN d ELSE false END", vec![None]),
+            ("CASE a WHEN (@) THEN true ELSE false END", vec![None]),
+            ("NOT CASE WHEN a THEN (@) ELSE (@) END AND (@)", vec![keeps_out, keeps_out, admits]),
+            ("CASE WHEN (@) THEN (a) ELSE false END IS NOT TRUE", vec![keeps_out]),
+            ("CASE WHEN (@) THEN (a) ELSE false END IS DISTINCT FROM b", vec![None]),
+            ("IF CASE WHEN (@) THEN a ELSE false END THEN RETURN false; END IF; RETURN (@)", vec![keeps_out, admits]),
+            ("BEGIN CASE a WHEN 1 THEN IF (@) THEN RETURN NULL; END IF; RETURN (@); ELSE RETURN (@); END CASE; END", vec![keeps_out, admits, admits]),
+            ("(SELECT count(*) FROM t WHERE (@)) < 1", vec![None]),
+            ("1 >= (SELECT count(*) FROM t WHERE (@))", vec![None]),
+            ("ARRAY(SELECT a FROM t WHERE (@)) <@ x", vec![None]),
+            ("x @> ARRAY(SELECT a FROM t WHERE (@))", vec![None]),
+            ("x <> ALL (SELECT a FROM t WHERE (@))", vec![None]),
+            ("x <> ANY (SELECT a FROM t WHERE (@))", vec![None]),
+            ("x = ANY (SELECT a FROM t WHERE (@))", vec![admits]),
+            ("SELECT a UNION ALL (SELECT b WHERE (@))", vec![admits]),
+            ("x IN (SELECT a WHERE (@) EXCEPT (SELECT b WHERE (@))) AND (@)", vec![admits, keeps_out, admits]),
+            ("x IN (SELECT a EXCEPT SELECT b WHERE (@) EXCEPT SELECT c WHERE (@))", vec![keeps_out, keeps_out]),
+            ("x IN (SELECT a EXCEPT SELECT b UNION SELECT c WHERE (@))", vec![None]),
             ("(@) IS NULL OR x <> (@)", vec![None, None]),
             ("NOT EXISTS (SELECT 1 FROM t WHERE (CASE WHEN s.r = 'must' THEN (@) ELSE (@) END) IS NOT DISTINCT FROM (s.r = 'must'))", vec![None, None]),
             ("NOT EXISTS (SELECT 1 FROM t WHERE (CASE WHEN s.r = 'must' THEN (@) ELSE (@) END) IS DISTINCT FROM (s.r <> 'must'))", vec![None, None]),
