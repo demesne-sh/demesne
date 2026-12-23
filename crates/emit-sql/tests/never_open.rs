@@ -31,6 +31,13 @@ fn a_term_the_scope_keeps_from_holding_is_named_in_every_kind_of_rule() {
 }
 
 #[test]
+fn an_object_written_on_one_line_is_read_as_any_other() {
+    let rule = format!("permission lent = {ARM} @rls predicate");
+    let one = format!("object book {{ table books; scoped estate > floor; {rule} }}\n");
+    assert_eq!(never(&one).len(), 2, "{:#?}", never(&one));
+}
+
+#[test]
 fn a_scope_that_leaves_the_level_open_is_not_warned_of() {
     let rule = format!("permission view = {ARM} @rls maps select");
     for scoped in ["estate", "estate > floor wildcard", "estate > floor exact"] {

@@ -27,7 +27,7 @@ fn turned_round(sql: &str) -> Vec<(usize, usize)> {
                 let Some(open) = opened.pop() else { continue };
                 let (before, after) = (sql[..open].trim_end(), sql[i + 1..].trim_start());
                 let kept = before.strip_suffix("EXISTS").map_or(before, str::trim_end);
-                let turned = match kept.strip_suffix("NOT") {
+                let turned = match kept.strip_suffix("NOT IN").or_else(|| kept.strip_suffix("NOT")) {
                     Some(earlier) => Some(earlier.trim_end()),
                     None if after.starts_with("IS NOT TRUE") || after.starts_with("IS FALSE") => Some(before),
                     None => None,
@@ -166,6 +166,8 @@ mod tests {
             ("(a AND (b)) IS NOT TRUE", vec!["(a AND (b))"]),
             ("x AND NOT EXISTS (SELECT 1 FROM t WHERE (b))", vec!["(SELECT 1 FROM t WHERE (b))"]),
             ("NOT (a OR b) AND (c)", vec!["(a OR b)"]),
+            ("(a, b) NOT IN (SELECT c, d FROM t WHERE (e)) AND (f)", vec!["(SELECT c, d FROM t WHERE (e))"]),
+            ("a IN (SELECT b FROM t) AND (c)", vec![]),
             ("(a) IS NOT NULL AND (b)", vec![]),
             ("IF NOT EXISTS (SELECT 1 FROM t) THEN RETURN; END IF", vec![]),
             ("IF (a) IS NOT TRUE THEN RETURN NULL; END IF", vec![]),
