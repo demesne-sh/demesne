@@ -58,11 +58,15 @@ impl Outliner<'_> {
     }
 
     /// Whether the way in reads what a function of its own can't be handed: the token of a statement, a system column of
-    /// the row, or the answer of a function of the adopter's, which may be volatile.
+    /// the row, or the answer of a function that may be volatile, as the adopter's may and a `@kept` term's is.
     fn bound_to_the_policy(&self, arm: &str) -> bool {
         let named = |word: &str| arm.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == word);
         let external = |name: &str| arm.contains(&format!("{}.{name}(", self.sql.s.definer_schema()));
-        arm.contains(STATEMENT) || SYSTEM_COLUMNS.iter().any(|c| named(c)) || self.sql.s.externals.iter().any(|e| external(&e.name))
+        let kept = self.sql.s.objects.iter().flat_map(|o| crate::rls::kept_lists(o).into_iter().map(move |cols| crate::rls::kept_fn(o, cols)));
+        arm.contains(STATEMENT)
+            || kept.into_iter().any(|name| external(&name))
+            || SYSTEM_COLUMNS.iter().any(|c| named(c))
+            || self.sql.s.externals.iter().any(|e| external(&e.name))
     }
 
     fn call(&mut self, ways: &str, values: &BTreeSet<String>, p: &Policy) -> Option<String> {

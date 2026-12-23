@@ -37,6 +37,7 @@ const KNOWN_BUILTINS: [&str; 25] = [
     "holds_every",
     "claim",
     "row",
+    "kept",
     "some",
     "element",
     "element_held",
@@ -612,6 +613,7 @@ fn check_object_relations<'a>(s: &Spec, o: &'a Object) -> (Rels<'a>, Vec<Finding
             Repr::Object(vo) => {
                 errs.extend(validate_borrow_operation(s, r, vo));
                 errs.extend(validate_admission_borrow(s, r, vo));
+                errs.extend(validate_asked_once(r, vo));
             }
             Repr::Role => errs.extend(check_via_role(s, o, r)),
             _ => {}
@@ -1523,6 +1525,10 @@ fn require_only(t: &Term) -> Option<String> {
             "uses {} — it says why an alternative asks no exclusion, so it may appear only in a `require` clause or a projection's rule",
             t.display()
         )),
+        "kept" => Some(format!(
+            "uses {} — only the row an update writes can be held to the stored one, so it may appear only in a `require written update`",
+            t.display()
+        )),
         "nearest" => Some(format!("uses {} — a comparison with a nearest value names nobody, so it may appear only in a `require` clause", t.display())),
         _ => None,
     }
@@ -1825,7 +1831,41 @@ fn never_open_on(s: &Spec, o: &Object) -> Vec<Finding> {
 }
 
 fn names_nobody(n: &PermNode) -> bool {
-    n.leaves_deep().into_iter().all(|t| matches!(t.builtin(), "kind" | "claim") || is_row_leaf(&PermNode::Leaf(t.clone())))
+    n.leaves_deep().into_iter().all(|t| matches!(t.builtin(), "kind" | "claim" | "kept") || is_row_leaf(&PermNode::Leaf(t.clone())))
+}
+
+fn check_kept(o: &Object, rq: &Require) -> Vec<String> {
+    let mut errs = Vec::new();
+    let (outside, all) = (rq.tree.leaves(), rq.tree.leaves_deep());
+    let negated = kept_under_a_not(&rq.tree, false);
+    for t in all.iter().filter(|t| t.builtin() == "kept") {
+        let mut refuse = |why: &str| errs.push(format!("uses {}, {why}", t.display()));
+        if !rq.written {
+            refuse("which holds the written row to the stored one: write it in a `require written update`, the one clause asked of the written row alone");
+        }
+        if !outside.contains(t) {
+            refuse("inside the brackets of a `some`, an `every` or a `none`, which are about an element or a declared row: write it outside them");
+        }
+        let cols = t.kept_cols();
+        if (1..cols.len()).any(|i| cols[..i].contains(&cols[i])) {
+            refuse("which names a column twice");
+        }
+        if cols.iter().any(|c| c == o.pk()) {
+            refuse("which names the object's key: the stored row is found by its key, so a changed key is refused already");
+        }
+    }
+    errs.extend(negated.map(|t| {
+        format!("uses {} under a `not`, which would demand that a column changes: name the callers who may change it beside it instead", t.display())
+    }));
+    errs
+}
+
+fn kept_under_a_not(n: &PermNode, negated: bool) -> Option<&Term> {
+    match n {
+        PermNode::Leaf(t) => (negated && t.builtin() == "kept").then_some(t),
+        PermNode::Not(k) => kept_under_a_not(k, true),
+        PermNode::And(kids) | PermNode::Or(kids) => kids.iter().find_map(|k| kept_under_a_not(k, negated)),
+    }
 }
 
 fn check_require_terms(s: &Spec, o: &Object, rq: &Require, rels: &Rels) -> Vec<Finding> {
@@ -1838,6 +1878,7 @@ fn check_require_terms(s: &Spec, o: &Object, rq: &Require, rels: &Rels) -> Vec<F
     }
     errs.extend(check_some_scopes(&rq.tree, rels).into_iter().map(&at));
     errs.extend(excluded_faults(s, o, &rq.tree, false, false).into_iter().map(&at));
+    errs.extend(check_kept(o, rq).into_iter().map(&at));
     if reasons_alone(&rq.tree) {
         errs.push(at("has an `@unexcluded` that stands alone: it says why the alternative it is in asks no exclusion, so write it inside an `and`, beside that alternative's own terms".into()));
     }
@@ -2579,6 +2620,12 @@ fn validate_borrow_operation(s: &Spec, r: &Relation, vo: &ViaObject) -> Vec<Find
         }
     }
     Vec::new()
+}
+
+fn validate_asked_once(r: &Relation, vo: &ViaObject) -> Option<Finding> {
+    let key = vo.asked_at.as_ref().filter(|_| vo.pinned)?;
+    let why = "`pinned` asks it at a claim already, the one its level is held to, so drop one of the two";
+    Some(Finding::at(r.pos.line, format!("relation {} is `pinned` and `asked once at claim {key}`: {why}", quote(&r.name))))
 }
 
 fn validate_admission_borrow(s: &Spec, r: &Relation, vo: &ViaObject) -> Vec<Finding> {

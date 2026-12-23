@@ -1280,11 +1280,17 @@ impl Parser {
         };
         self.expect_kw("on")?;
         let col = self.ident()?;
-        let mut v = ViaObject { object, verb, col, op: None, pinned: false, admits };
+        let mut v = ViaObject { object, verb, col, op: None, pinned: false, asked_at: None, admits };
         if self.accept_kw("for") {
             v.op = Some(self.ident()?);
         }
         v.pinned = self.accept_kw("pinned");
+        if self.accept_kw("asked") {
+            for word in ["once", "at", "claim"] {
+                self.expect_kw(word)?;
+            }
+            v.asked_at = Some(self.ident()?);
+        }
         Ok(Repr::Object(v))
     }
 
@@ -1678,6 +1684,12 @@ impl Parser {
                 self.expect_kw("reached")?;
                 self.expect(Tok::RParen)?;
                 Builtin::Clock(col)
+            }
+            "kept" => {
+                self.expect(Tok::LParen)?;
+                let cols = self.ident_list()?;
+                self.expect(Tok::RParen)?;
+                Builtin::Kept(cols)
             }
             "slot" => self.parse_term_slot()?,
             "holds_at" => self.parse_term_holds_at()?,

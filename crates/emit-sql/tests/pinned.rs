@@ -112,3 +112,37 @@ fn a_borrow_is_pinned_only_where_containment_holds_its_column_to_the_claim() {
     let edit = &res.policies.iter().find(|p| p.name == "pages_update").expect("an update policy").using;
     assert!(edit.contains(&format!("(SELECT auth.shelf_can_view({}))", sql.claim("folder_id"))), "{edit}");
 }
+
+const KEEPS: &str = "object shelf {\n  table shelves\n  scoped estate\n  permission view = @scoped @rls maps select\n  permission keeping = @scoped and @row(state, \"kept\") @rls predicate\n}\n";
+
+fn on_a_shelf(word: &str) -> String {
+    format!(
+        "{HEAD}{KEEPS}object page {{\n  table pages\n  scoped estate\n  relation shelf: member via object shelf->keeping on shelf_id{word}\n  permission view = @scoped and shelf @rls maps select\n}}\n"
+    )
+}
+
+#[test]
+fn a_borrow_asked_once_at_a_claim_compares_every_row_and_asks_any_other_row_as_before() {
+    let s = compile(&on_a_shelf(" asked once at claim shelf_written")).expect("compiles");
+    let claim = Sql::new(&s).claim("shelf_written");
+    let asked = select_policy(&on_a_shelf(" asked once at claim shelf_written"));
+    let case = format!("(CASE WHEN shelf_id = {claim} THEN (SELECT auth.shelf_can_keeping({claim})) ELSE auth.shelf_can_keeping(shelf_id) END)");
+    assert_eq!(
+        asked.replace(&case, "auth.shelf_can_keeping(shelf_id)"),
+        select_policy(&on_a_shelf("")),
+        "the word changes how the borrow is asked and nothing else"
+    );
+    assert!(asked.contains(&case), "{asked}");
+}
+
+#[test]
+fn a_borrow_asked_once_calls_the_function_where_it_would_have_read_the_rows() {
+    let asked = select_policy(&page("", "estate", "space_id asked once at claim space_written", VIEW));
+    assert!(asked.contains("ELSE auth.space_can_view(space_id) END") && !asked.contains("demesne_borrowed"), "{asked}");
+}
+
+#[test]
+fn a_borrow_is_pinned_or_asked_once_and_not_both() {
+    let e = compile(&page("", "estate > space", "space_id pinned asked once at claim space_written", VIEW)).expect_err("refused");
+    assert!(e.contains("`pinned` asks it at a claim already"), "{e}");
+}

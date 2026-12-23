@@ -972,6 +972,8 @@ pub struct ViaObject {
     pub op: Option<String>,
     /// `pinned`: the object's containment holds `col` equal to the caller's claim, so the borrow is asked once, at the claim.
     pub pinned: bool,
+    /// `asked once at claim <key>`: a policy asks the borrow once a statement for the rows whose `col` holds the claim's value.
+    pub asked_at: Option<String>,
     /// `admits <op>`: the borrow asks whether the object's policies for the operation admit the row, its admit arms and its `require` included.
     pub admits: Option<String>,
 }
@@ -1393,6 +1395,8 @@ pub enum Builtin {
     },
     /// `@row(<column>, null)`: true of a row whose column is NULL.
     RowNull(String),
+    /// `@kept(<column>, …)`: true of a written row whose columns hold what the stored row holds.
+    Kept(Vec<String>),
     /// `@claim("<key>", null)`: true of a request that carries no value for the claim.
     ClaimAbsent(String),
     /// `@within(<level> exact)`: true when the row's column at the level is not distinct from the request's claim.
@@ -1478,6 +1482,7 @@ impl Builtin {
             Builtin::External { func, .. } => format!("@external({func})"),
             Builtin::Row { col, val } => format!("@row({col}, {})", quote(val)),
             Builtin::RowNull(col) => format!("@row({col}, null)"),
+            Builtin::Kept(cols) => format!("@kept({})", cols.join(", ")),
             Builtin::RowHolds { col, claim } => format!("@row({col} holds claim {claim})"),
             Builtin::ClaimAbsent(key) => format!("@claim({}, null)", quote(key)),
             Builtin::WithinExact(level) => format!("@within({level} exact)"),
@@ -1509,6 +1514,7 @@ impl Builtin {
             Builtin::HoldsAt { .. } | Builtin::HoldsAtGiven { .. } => "holds_at",
             Builtin::HoldsEvery { .. } => "holds_every",
             Builtin::Row { .. } | Builtin::RowNull(_) => "row",
+            Builtin::Kept(_) => "kept",
             Builtin::Nearest { .. } => "nearest",
             Builtin::Excluded { .. } => "excluded",
             Builtin::Unexcluded { .. } => "unexcluded",
@@ -1551,6 +1557,15 @@ impl Term {
         match self.builtin_ref() {
             Some(Builtin::Session(Some(r))) => &r.rel,
             _ => "",
+        }
+    }
+
+    /// Returns the columns a `@kept` term holds to the stored row's, empty for any other term.
+    #[must_use]
+    pub fn kept_cols(&self) -> &[String] {
+        match self.builtin_ref() {
+            Some(Builtin::Kept(cols)) => cols,
+            _ => &[],
         }
     }
 

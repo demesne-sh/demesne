@@ -193,6 +193,9 @@ pub(crate) fn check_object_refs(s: &Spec, b: &mut Binder, o: &Object) {
             if !t.row_col().is_empty() {
                 b.req_col(&o.table, t.row_col(), &format!("{oc} @row term"));
             }
+            for col in t.kept_cols() {
+                b.req_col(&o.table, col, &format!("{oc} @kept term"));
+            }
             if t.builtin() == "within" && !t.within_level().is_empty() {
                 b.req_col(&o.table, &s.scope_col(o, t.within_level()), &format!("{oc} @within term"));
             }

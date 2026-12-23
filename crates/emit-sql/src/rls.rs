@@ -97,6 +97,22 @@ impl RlsResult {
     }
 }
 
+/// The columns each `@kept` term of the object holds to the stored row's, each list once.
+pub(crate) fn kept_lists(obj: &Object) -> Vec<&[String]> {
+    let mut lists: Vec<&[String]> = Vec::new();
+    for t in obj.written_require().into_iter().flat_map(|rq| rq.tree.leaves()) {
+        if !t.kept_cols().is_empty() && !lists.contains(&t.kept_cols()) {
+            lists.push(t.kept_cols());
+        }
+    }
+    lists
+}
+
+pub(crate) fn kept_fn(obj: &Object, cols: &[String]) -> String {
+    let at = kept_lists(obj).iter().position(|list| *list == cols).unwrap_or_default();
+    format!("{}_kept_{}", obj.table, at + 1)
+}
+
 fn op_policy(obj: &Object, op: &str, name: String, pred: &str, restrictive: bool) -> Policy {
     let mut pol = Policy { object: obj.name.clone(), table: obj.table.clone(), name, cmd: op_to_cmd(op).to_string(), restrictive, ..Default::default() };
     match op {
@@ -361,7 +377,30 @@ impl Sql<'_> {
         let mut res = policy.rls_policies()?;
         let (fns, _) = policy.outlined(&mut res);
         policy.claims_first(&mut res);
+        policy.borrows_asked_once(&mut res);
         Ok((res, fns))
+    }
+
+    fn borrows_asked_once(&self, res: &mut RlsResult) {
+        for policy in &mut res.policies {
+            let relations = self.s.objects.iter().filter(|o| o.name == policy.object).flat_map(|o| &o.relations);
+            let calls: BTreeMap<String, String> = relations
+                .filter_map(|r| match &r.repr {
+                    Repr::Object(vo) => vo.asked_at.as_ref().map(|key| (vo, self.id_claim(key))),
+                    _ => None,
+                })
+                .map(|(vo, claim)| {
+                    let (f, col) = (format!("{}.{}", self.s.definer_schema(), vo.function_name()), &vo.col);
+                    let each = format!("{f}({col})");
+                    let asked = format!("(CASE WHEN {col} = {claim} THEN (SELECT {f}({claim})) ELSE {each} END)");
+                    (each, asked)
+                })
+                .collect();
+            for (each, asked) in &calls {
+                policy.using = policy.using.replace(each, asked);
+                policy.check = policy.check.replace(each, asked);
+            }
+        }
     }
 
     pub(crate) fn unoutlined_policies(&self) -> R<RlsResult> {
@@ -1798,7 +1837,7 @@ impl Sql<'_> {
     }
 
     pub(crate) fn borrowed_by_its_rows(&self, vo: &ViaObject) -> Option<&Object> {
-        if !matches!(self.borrow, Borrow::ByRows) || self.definer_body || self.reads_per_call() || vo.admits.is_some() {
+        if !matches!(self.borrow, Borrow::ByRows) || self.definer_body || self.reads_per_call() || vo.admits.is_some() || vo.asked_at.is_some() {
             return None;
         }
         let other = self.s.object_by_name(&vo.object)?;
@@ -1928,6 +1967,10 @@ impl Sql<'_> {
         }
         if b == "unexcluded" {
             return Ok(Vec::new());
+        }
+        if b == "kept" {
+            let kept = kept_fn(obj, t.kept_cols());
+            return Ok(vec![format!("{}.{kept}({}, ROW({}))", self.s.definer_schema(), obj.pk(), t.kept_cols().join(", "))]);
         }
         if b == "excluded" {
             return Ok(vec![self.excluded_sql(obj, t)?]);

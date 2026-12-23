@@ -181,6 +181,25 @@ fn accessor_repr_covered(r: &Repr) -> bool {
     }
 }
 
+/// The functions that hold a written row's columns to the stored row's, for the object's `@kept` terms.
+///
+/// They are `VOLATILE`: an update that waited for another's write of the row is judged again, and must then be held to
+/// what that write left and not to what the statement first saw.
+fn kept_definers(obj: &Object) -> Vec<GenFn> {
+    let (table, pk) = (&obj.table, obj.pk());
+    let definer = |cols: &[String]| {
+        let stored: Vec<String> = cols.iter().map(|c| format!("{table}.{c}")).collect();
+        GenFn {
+            name: crate::rls::kept_fn(obj, cols),
+            params: vec![Param::id("demesne_key".to_string()), Param::typed("demesne_kept", "record")],
+            body: format!("EXISTS (SELECT 1 FROM {table} WHERE {table}.{pk} = demesne_key AND ROW({}) *= demesne_kept)", stored.join(", ")),
+            volatile: true,
+            ..Default::default()
+        }
+    };
+    crate::rls::kept_lists(obj).into_iter().map(definer).collect()
+}
+
 fn accessor_gen_fn_named(name: String, id_t: &str, branches: &[String]) -> GenFn {
     GenFn {
         name,
@@ -469,6 +488,7 @@ impl Sql<'_> {
         self.def_emit_nearests(&mut out)?;
         self.def_emit_markers(&mut out)?;
         self.def_emit_projections(&mut out, &virt)?;
+        out.extend(self.s.objects.iter().flat_map(kept_definers));
         self.def_emit_point_checks(&mut out, &virt)?;
         if self.s.outline.is_some() {
             out.extend(Sql { definer_body: false, ..*self }.outlined_policies()?.1);
