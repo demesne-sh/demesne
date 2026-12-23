@@ -37,6 +37,13 @@ each. A level that is `wildcard` or `exact`, one a grant widens and one an `admi
 arm drops with `at` are left out, a level `wildcard` for some operations alone
 counts as open for all, and a `require` is not read.
 
+### Fixed: the listing of an exclusion that only claims answer
+
+Where every kind of an exclusion is `held <claim>` with no rolestore, `v17.0.0`
+and earlier wrote `AND ()` into the listing of an object it covers, which
+Postgres refuses to load. It names nobody there now: whom only a claim excludes
+stays listed, as `docs/exclusions.md` says, and the policy refuses them.
+
 ### Breaking: a relation names subjects of one claim
 
 `relation x: a | b via <column>` compared the column with the claim of `a` alone,
