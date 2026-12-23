@@ -244,6 +244,10 @@ afterwards, and must be held to what that write left: a `STABLE` function would
 refuse the update that leaves the column alone, and let through the one that puts
 the old value back. `@kept` is refused in any other clause and under a `not`.
 
+Whoever may run SQL as the role may call the function itself, and learn whether a row of
+a given key holds given values, a row they can't read included. Name no column whose value
+can be guessed and mustn't be confirmed.
+
 **The application's check sees only the stored row.** `canEdit`, and a borrow of
 the update, ask the part of the rule that the request settles, its `@claim` and
 `@kind` tests. Every other test counts as met there, plain or under a `not`, as

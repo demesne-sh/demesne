@@ -616,7 +616,7 @@ fn check_object_relations<'a>(s: &Spec, o: &'a Object) -> (Rels<'a>, Vec<Finding
             Repr::Object(vo) => {
                 errs.extend(validate_borrow_operation(s, r, vo));
                 errs.extend(validate_admission_borrow(s, r, vo));
-                errs.extend(validate_asked_once(r, vo));
+                errs.extend(validate_asked_once(o, r, vo));
             }
             Repr::Role => errs.extend(check_via_role(s, o, r)),
             _ => {}
@@ -2634,10 +2634,24 @@ fn validate_borrow_operation(s: &Spec, r: &Relation, vo: &ViaObject) -> Vec<Find
     Vec::new()
 }
 
-fn validate_asked_once(r: &Relation, vo: &ViaObject) -> Option<Finding> {
-    let key = vo.asked_at.as_ref().filter(|_| vo.pinned)?;
-    let why = "`pinned` asks it at a claim already, the one its level is held to, so drop one of the two";
-    Some(Finding::at(r.pos.line, format!("relation {} is `pinned` and `asked once at claim {key}`: {why}", quote(&r.name))))
+fn validate_asked_once(o: &Object, r: &Relation, vo: &ViaObject) -> Option<Finding> {
+    let key = vo.asked_at.as_ref()?;
+    if vo.pinned {
+        let why = "`pinned` asks it at a claim already, the one its level is held to, so drop one of the two";
+        return Some(Finding::at(r.pos.line, format!("relation {} is `pinned` and `asked once at claim {key}`: {why}", quote(&r.name))));
+    }
+    let (earlier, other) = o.relations.iter().take_while(|e| e.name != r.name).find_map(|e| match &e.repr {
+        Repr::Object(b) if b.function_name() == vo.function_name() && b.col == vo.col => b.asked_at.as_ref().filter(|k| *k != key).map(|k| (e, k)),
+        _ => None,
+    })?;
+    Some(Finding::at(
+        r.pos.line,
+        format!(
+            "relation {} is `asked once at claim {key}`, and relation {} asks the same borrow on the same column once at claim {other}: a borrow is asked at one claim, so name the same one",
+            quote(&r.name),
+            quote(&earlier.name)
+        ),
+    ))
 }
 
 fn validate_admission_borrow(s: &Spec, r: &Relation, vo: &ViaObject) -> Vec<Finding> {

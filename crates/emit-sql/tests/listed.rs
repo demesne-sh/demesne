@@ -1,7 +1,7 @@
 use demesne_emit_sql::Sql;
 use demesne_syntax::Spec;
 
-const PEOPLE: &str = "object person {\n  table people\n  scoped estate\n  permission view = @scoped @rls maps select\n  projection people_here(id text) = @within(estate) and @self(id)\n  projection people_named(id text) given (word text) where note = word = @within(estate) and @self(id)\n  projection people_known(id text as person, note text) = @within(estate) and @self(id)\n  projection notes_here(note text) = @within(estate) and @self(id)\n}\n";
+const PEOPLE: &str = "object person {\n  table people\n  scoped estate\n  permission view = @scoped @rls maps select\n  permission told = @scoped and @listed(folk_here, id) @rls predicate\n  projection people_here(id text) = @within(estate) and @self(id)\n  projection people_named(id text) given (word text) where note = word = @within(estate) and @self(id)\n  projection people_known(id text as person, note text) = @within(estate) and @self(id)\n  projection notes_here(note text) = @within(estate) and @self(id)\n}\nobject folk {\n  table folks\n  scoped estate\n  permission view = @scoped @rls maps select\n  projection folk_here(id text) = @within(estate) and @self(id)\n}\n";
 
 fn src(rule: &str) -> String {
     format!(
@@ -13,6 +13,11 @@ fn compile(rule: &str) -> Result<Spec, String> {
     let s = demesne_syntax::parse(&src(rule)).map_err(|e| e.to_string())?;
     demesne_emit_sql::validate(&s).map_err(|e| e.to_string())?;
     Ok(s)
+}
+
+#[test]
+fn a_borrow_of_a_right_that_asks_a_listing_is_taken_but_under_a_not() {
+    compile("relation shown: member via object person->told on person_id\n  require view = @within(estate) and shown").expect("compiles");
 }
 
 const ASKED: &str = "addresses.person_id IN (SELECT demesne_listed.id FROM auth.people_here() AS demesne_listed)";
@@ -49,6 +54,10 @@ fn a_listing_that_cannot_be_asked_once_is_refused() {
         ("require view = @listed(notes_here, person_id)", "doesn't return \"id\""),
         ("require view = @within(estate) and not @listed(people_here, person_id)", "under a `not`"),
         ("projection addresses_here(id text) = @within(estate) and @listed(addresses_here, id)", "a listing may not ask another"),
+        (
+            "relation shown: member via object person->told on person_id\n  require view = @within(estate) and not shown",
+            "asks shown under a `not`, and a rule of the object it borrows asks a listing",
+        ),
     ] {
         let got = compile(rule).err().unwrap_or_else(|| panic!("{rule} compiles"));
         assert!(got.contains(why), "{rule}: {got}");

@@ -403,6 +403,29 @@ impl Sql<'_> {
         }
     }
 
+    pub(crate) fn idle_asked_once(&self) -> Vec<demesne_syntax::Finding> {
+        let Ok(res) = self.of_a_policy().rls_policies() else { return Vec::new() };
+        let called = |o: &Object, call: &str| res.policies.iter().any(|p| p.object == o.name && (p.using.contains(call) || p.check.contains(call)));
+        let marked = self.s.objects.iter().flat_map(|o| o.relations.iter().map(move |r| (o, r)));
+        marked
+            .filter_map(|(o, r)| match &r.repr {
+                Repr::Object(vo) => vo.asked_at.as_ref().map(|key| (o, r, vo, key)),
+                _ => None,
+            })
+            .filter(|(o, _, vo, _)| !called(o, &format!("{}.{}({})", self.s.definer_schema(), vo.function_name(), vo.col)))
+            .map(|(o, r, _, key)| {
+                demesne_syntax::Finding::at(
+                    r.pos.line,
+                    format!(
+                        "relation {} of object {} is `asked once at claim {key}`, and no policy of the object asks it by its column, so the words change nothing: drop them",
+                        quote(&r.name),
+                        quote(&o.name)
+                    ),
+                )
+            })
+            .collect()
+    }
+
     pub(crate) fn unoutlined_policies(&self) -> R<RlsResult> {
         self.of_a_policy().rls_policies()
     }

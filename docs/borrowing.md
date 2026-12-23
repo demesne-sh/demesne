@@ -64,7 +64,9 @@ The compiler accepts the marker only where that holds, and refuses it:
   Borrow there without `pinned`.
 
 Without the marker a policy does the same by itself wherever the call stands
-beside `<column> = <claim>` in the same `and`: there the claim is the column.
+beside `<column> = <claim>` in the same `and`: there the claim is the column. That holds
+where `=` means the same value, as it does for text, numbers and ids. For a type whose `=`
+takes two values as one, such as `citext`, the function is asked with the claim's spelling.
 
 ## A borrow asked once for the row a request names
 

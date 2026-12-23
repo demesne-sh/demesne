@@ -146,3 +146,26 @@ fn a_borrow_is_pinned_or_asked_once_and_not_both() {
     let e = compile(&page("", "estate > space", "space_id pinned asked once at claim space_written", VIEW)).expect_err("refused");
     assert!(e.contains("`pinned` asks it at a claim already"), "{e}");
 }
+
+#[test]
+fn a_borrow_asked_once_at_two_claims_is_refused() {
+    let two = |second: &str| {
+        format!(
+            "{HEAD}{KEEPS}object page {{\n  table pages\n  scoped estate\n  relation shelf: member via object shelf->keeping on shelf_id asked once at claim shelf_written\n  relation rack: member via object shelf->keeping on shelf_id asked once at claim {second}\n  permission view = @scoped and shelf and rack @rls maps select\n}}\n"
+        )
+    };
+    let e = compile(&two("rack_written")).expect_err("refused");
+    assert!(e.contains("a borrow is asked at one claim"), "{e}");
+    compile(&two("shelf_written")).expect("the same claim twice compiles");
+}
+
+#[test]
+fn a_borrow_asked_once_that_no_policy_asks_is_warned_of() {
+    let warned = |src: &str| {
+        let s = compile(src).expect("compiles");
+        demesne_emit_sql::validate_warnings(&s).iter().any(|w| w.to_string().contains("so the words change nothing"))
+    };
+    let used = on_a_shelf(" asked once at claim shelf_written");
+    assert!(!warned(&used), "a policy asks it");
+    assert!(warned(&used.replace("@scoped and shelf @rls", "@scoped @rls")), "no policy asks it");
+}
