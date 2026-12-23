@@ -151,8 +151,8 @@ enum Open {
 }
 
 /// Notes the condition a `WHEN` starts, and whether it is the only one its `CASE` has had, with nothing before it.
-fn asks_a_condition(opened: Option<&mut Open>, sql: &str, when: usize) {
-    if let Some(Open::Case { at, alone, asked }) = opened {
+fn asks_a_condition(opened: &mut [Open], sql: &str, when: usize) {
+    if let Some(Open::Case { at, alone, asked }) = opened.last_mut() {
         *alone = sql[*at + "CASE".len()..when].trim().is_empty();
         *asked = Some(when);
     }
@@ -184,7 +184,7 @@ fn parts_of(sql: &str) -> Vec<Part> {
             b';' => taken_away(&mut opened, &mut out, i),
             b'B' if word("BEGIN") => opened.push(Open::Block),
             b'C' if word("CASE") && !ended() => opened.push(Open::Case { at: i, alone: true, asked: None }),
-            b'W' if word("WHEN") => asks_a_condition(opened.last_mut(), sql, i),
+            b'W' if word("WHEN") => asks_a_condition(&mut opened, sql, i),
             b'I' | b'E' if (word("IF") || word("ELSIF")) && !ended() => opened.push(Open::If(i)),
             b'T' if word("THEN") => match opened.last_mut() {
                 Some(Open::Case { alone, asked, .. }) => {
@@ -616,7 +616,7 @@ mod tests {
             assert_eq!(sides(sql), want, "{sql}");
         }
         for (before, compares) in [("x @>", true), ("x <> ALL", true), ("a UNION ALL", false), ("x = ANY", false), ("x ->>", false)] {
-            assert_eq!(compares_the_next(before), compares, "{before}");
+            assert_eq!(super::compares_the_next(before), compares, "{before}");
         }
     }
 
