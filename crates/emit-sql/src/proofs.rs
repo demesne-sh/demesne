@@ -3,7 +3,7 @@ use crate::{GenFn, Sql};
 use demesne_gocompat::quote;
 use demesne_model::SpecExt;
 use demesne_runtime::quote_literal;
-use demesne_syntax::{ClaimProof, Finding, Perm, Repr, Spec, ViaObject};
+use demesne_syntax::{ClaimProof, Finding, Perm, PermNode, Repr, Spec, ViaObject};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 fn function(s: &Spec, p: &ClaimProof) -> String {
@@ -281,11 +281,12 @@ impl Sql<'_> {
         if self.s.grants.iter().any(|g| obj.scoped.contains(&g.level) && proven(g.claim_key(), g.claim_value())) {
             return true;
         }
-        let asked = |pm: &&Perm| match &vo.admits {
-            Some(op) => pm.maps() == op,
-            None => pm.verb == vo.verb,
-        };
-        obj.perms.iter().filter(asked).flat_map(|pm| pm.tree.leaves_deep()).any(|t| {
+        let own = obj.perms.iter().filter(|pm| vo.admits.is_none() && pm.verb == vo.verb);
+        let command = vo.admits.as_deref().or(vo.op.as_deref()).or_else(|| own.clone().next().map(Perm::maps)).unwrap_or_default();
+        let mapped = obj.perms.iter().filter(|pm| vo.admits.is_some() && pm.maps() == command);
+        let arms = obj.admits.iter().filter(|a| a.ops.iter().any(|op| op == command)).map(|a| &a.tree);
+        let trees = own.chain(mapped).map(|pm| &pm.tree).chain(arms).chain(obj.requires.iter().map(|r| &r.tree));
+        trees.flat_map(PermNode::leaves_deep).any(|t| {
             proven(t.claim_key(), t.claim_val())
                 || obj.relations.iter().filter(|r| r.name == t.ident()).any(|r| match &r.repr {
                     Repr::Object(next) => self.reads_a_proven_claim(next, seen),
