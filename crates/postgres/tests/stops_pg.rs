@@ -31,13 +31,13 @@ object in_an_arm {
   table in_an_arm
   scoped estate
   relation shelf: shelf via object shelf->moving on shelf_id
-  permission view = @scoped and (@row(state, "shown") + shelf) @rls maps select
+  permission view = @scoped and ((@within(estate) and @row(state, "shown")) + shelf) @rls maps select
 }
 object by_a_borrow {
   table by_a_borrow
   scoped estate
   relation room: room via object room->clearing on room_id
-  permission view = @scoped and (@row(state, "shown") + room) @rls maps select
+  permission view = @scoped and ((@within(estate) and @row(state, "shown")) + room) @rls maps select
 }
 object under_a_not {
   table under_a_not
@@ -49,7 +49,7 @@ object without_a_claim {
   table without_a_claim
   scoped estate
   relation shelf: shelf via object shelf->unnamed on shelf_id
-  permission view = @scoped and (@row(state, "shown") + shelf) @rls maps select
+  permission view = @scoped and ((@within(estate) and @row(state, "shown")) + shelf) @rls maps select
 }
 "#;
 

@@ -9,7 +9,7 @@ object shelf {
   permission view = @scoped @rls maps select
   permission moving = @claim("act", "move") and @row(state, "open") @rls
   permission sorting = @claim("act", "sort") + (@claim("act", "tidy") and @claim("desk", "front")) @rls
-  permission lending = @claim("act", "lend") + @row(state, "open") @rls
+  permission lending = @claim("act", "lend") + (@within(estate) and @row(state, "open")) @rls
 }
 object room {
   table rooms
@@ -50,7 +50,7 @@ fn what_every_way_through_a_borrowed_rule_needs_is_asked_before_its_call() {
         ("one purpose", "moving", format!("({ACT} = 'move') IS TRUE AND ")),
         ("a purpose for each arm, and no claim one arm alone asks", "sorting", format!("({ACT} = ANY (ARRAY['sort', 'tidy'])) IS TRUE AND ")),
     ] {
-        let got = policy(&format!("relation shelf: shelf via object shelf->{verb} on shelf_id"), "@row(state, \"open\") + shelf");
+        let got = policy(&format!("relation shelf: shelf via object shelf->{verb} on shelf_id"), "(@within(estate) and @row(state, \"open\")) + shelf");
         assert!(got.contains(&format!("({want}auth.shelf_can_{verb}(shelf_id))")), "{what}: {got}");
         assert!(!got.contains(DESK), "{what}: {got}");
     }
@@ -58,13 +58,13 @@ fn what_every_way_through_a_borrowed_rule_needs_is_asked_before_its_call() {
 
 #[test]
 fn a_borrow_of_a_borrow_is_followed() {
-    let got = policy("relation room: room via object room->clearing on room_id", "@row(state, \"open\") + room");
+    let got = policy("relation room: room via object room->clearing on room_id", "(@within(estate) and @row(state, \"open\")) + room");
     assert!(got.contains(&format!("({ACT} = ANY (ARRAY['move', 'sort', 'tidy'])) IS TRUE AND auth.room_can_clearing(room_id)")), "{got}");
 }
 
 #[test]
 fn an_arm_that_needs_no_claim_leaves_the_call_as_it_was() {
-    let got = policy("relation shelf: shelf via object shelf->lending on shelf_id", "@row(state, \"open\") + shelf");
+    let got = policy("relation shelf: shelf via object shelf->lending on shelf_id", "(@within(estate) and @row(state, \"open\")) + shelf");
     assert!(got.contains("auth.shelf_can_lending(shelf_id)") && !got.contains("IS TRUE") && !got.contains(ACT), "{got}");
 }
 
@@ -76,7 +76,7 @@ fn a_claim_already_asked_beside_the_call_is_not_asked_again() {
 
 #[test]
 fn nothing_under_a_not_is_written_otherwise() {
-    let got = policy("relation shelf: shelf via object shelf->moving on shelf_id", "@row(state, \"open\") and not (@claim(\"act\", \"move\") and shelf)");
+    let got = policy("relation shelf: shelf via object shelf->moving on shelf_id", "@within(estate) and not (@claim(\"act\", \"move\") and shelf)");
     assert!(got.contains(&format!("({ACT} = 'move' AND auth.shelf_can_moving(shelf_id)) IS NOT TRUE")), "{got}");
 }
 
@@ -88,7 +88,7 @@ fn a_rule_that_calls_nothing_is_written_as_it_was() {
 
 #[test]
 fn a_borrowed_rule_stops_before_the_calls_of_its_own() {
-    let s = book("relation room: room via object room->clearing on room_id", "@row(state, \"open\") + room");
+    let s = book("relation room: room via object room->clearing on room_id", "(@within(estate) and @row(state, \"open\")) + room");
     let sql = definers_sql(&Sql::new(&s).emit_definers().expect("the definers compile"));
     let body = sql.split("FUNCTION auth.room_can_clearing(").nth(1).expect("the borrowed rule").split("$$;").next().unwrap_or_default();
     assert!(body.contains("((demesne_call.claims ->> 'act') = 'move') IS TRUE AND "), "{body}");
@@ -102,7 +102,7 @@ object left {
   table lefts
   scoped estate
   relation other: right via object right->seen on right_id
-  permission view = @row(state, "open") + (@claim("act", "read") and other) @rls maps select
+  permission view = (@within(estate) and @row(state, "open")) + (@claim("act", "read") and other) @rls maps select
   permission seen = @claim("act", "read") and other @rls
 }
 object right {
