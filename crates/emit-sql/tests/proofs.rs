@@ -1,5 +1,5 @@
-use demesne_emit_sql::{definers_sql, Sql};
-use demesne_syntax::{parse, parse_files, Spec};
+use demesne_emit_sql::{Sql, definers_sql};
+use demesne_syntax::{Spec, parse, parse_files};
 
 const PROVE: &str = "prove claim span = \"estate\" by estates->spans at claim estate_id\n";
 const HEAD: &str = r#"topology { level estate }
@@ -106,7 +106,9 @@ fn a_borrow_has_a_twin_only_where_a_not_asks_it() {
     assert!(turned.contains("FUNCTION auth.shelf_can_across_upper(") && turned.contains("auth.shelf_can_across_upper(shelf_id)"), "{turned}");
     let straight = whole(&spec(PROVE, "permission view = @scoped and shelf @rls maps select"));
     assert!(!straight.contains("_upper(") && !straight.contains(ITS_WORD), "{straight}");
-    let lent = format!("{PROVE}object case {{\n  table cases\n  scoped estate\n  permission view = @scoped and @row(state, \"open\") @rls maps select\n  admit select = @within(estate) and @claim(\"span\", \"estate\")\n}}\n");
+    let lent = format!(
+        "{PROVE}object case {{\n  table cases\n  scoped estate\n  permission view = @scoped and @row(state, \"open\") @rls maps select\n  admit select = @within(estate) and @claim(\"span\", \"estate\")\n}}\n"
+    );
     let s = spec(&lent, "relation case: case via object case->view on case_id\n  permission view = @scoped and shelf and not case @rls maps select");
     assert_eq!(refusals(&s), "", "a right that an `admit` opens by the claim");
     assert!(whole(&s).contains("auth.case_can_view_upper(case_id)"), "{}", whole(&s));

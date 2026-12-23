@@ -1,15 +1,15 @@
+use crate::Sql;
 use crate::error::Error;
-use crate::genfn::{binds_every, definer_call, grant_edge_exists, order_by_calls, render, Arg, Before, Bound, Execute, GenFn, Language, Param};
+use crate::genfn::{Arg, Before, Bound, Execute, GenFn, Language, Param, binds_every, definer_call, grant_edge_exists, order_by_calls, render};
 use crate::rls::{
-    along_fn, declared_fn, held_fn, keyed_edge_fn, membership_fn, nearest_own_fn, owner_col_present_pub, platform_role_fn, scopes_its_level, Virtual,
+    Virtual, along_fn, declared_fn, held_fn, keyed_edge_fn, membership_fn, nearest_own_fn, owner_col_present_pub, platform_role_fn, scopes_its_level,
 };
 use crate::rules_beside::RulesBeside;
 use crate::stops::Stops;
-use crate::Sql;
 use demesne_gocompat::quote;
 use demesne_model::analysis::{
-    access_for, contains, go_type_name, grant_relation, grant_role_or_anyone_definer_name, grant_selector, mapped_perm, object_grant_edge, object_select_perm,
-    object_select_policy_perm, object_uses_store_manage, rels_of, store_manage_name, Rels,
+    Rels, access_for, contains, go_type_name, grant_relation, grant_role_or_anyone_definer_name, grant_selector, mapped_perm, object_grant_edge,
+    object_select_perm, object_select_policy_perm, object_uses_store_manage, rels_of, store_manage_name,
 };
 use demesne_model::closure;
 use demesne_model::conditional::{
@@ -170,11 +170,7 @@ fn claim_arrays(claims: &[ClaimMatch]) -> (String, String) {
 }
 
 fn sql_text_or_null(v: &str) -> String {
-    if v.is_empty() {
-        "NULL::text".into()
-    } else {
-        format!("{}::text", quote_literal(v))
-    }
+    if v.is_empty() { "NULL::text".into() } else { format!("{}::text", quote_literal(v)) }
 }
 
 fn accessor_repr_covered(r: &Repr) -> bool {
@@ -2830,7 +2826,7 @@ fn words_beginning(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{caller_parameter, who_may_run, Execute, GenFn, Param};
+    use super::{Execute, GenFn, Param, caller_parameter, who_may_run};
     use std::collections::BTreeSet;
 
     #[test]

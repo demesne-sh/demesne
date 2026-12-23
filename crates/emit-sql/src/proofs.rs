@@ -300,11 +300,7 @@ impl Sql<'_> {
     }
 
     pub(crate) fn borrow_fn(&self, vo: &ViaObject) -> String {
-        if self.asks_the_twin(vo) {
-            twin_of(&vo.function_name())
-        } else {
-            vo.function_name()
-        }
+        if self.asks_the_twin(vo) { twin_of(&vo.function_name()) } else { vo.function_name() }
     }
 
     pub(crate) fn tell_of_proofs(&self, fns: &mut [GenFn]) {
@@ -367,8 +363,8 @@ impl Sql<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parts_of, side_at, Side, Sql, Texts};
-    use demesne_syntax::{parse, Spec};
+    use super::{Side, Sql, Texts, parts_of, side_at};
+    use demesne_syntax::{Spec, parse};
 
     fn sides(sql: &str) -> Vec<Option<Side>> {
         let parts = parts_of(sql);

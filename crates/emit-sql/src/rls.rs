@@ -1,17 +1,17 @@
 use crate::chains::HOP;
 use crate::error::Error;
-use crate::genfn::{definer_call, Arg, GenFn};
+use crate::genfn::{Arg, GenFn, definer_call};
 use crate::stops::Stops;
-use crate::{Asks, Binds, Borrow, Reads, Sql, BORROWED, CALL, LISTED};
+use crate::{Asks, BORROWED, Binds, Borrow, CALL, LISTED, Reads, Sql};
 use demesne_gocompat::{fmt_slice, quote};
+use demesne_model::SpecExt;
 use demesne_model::analysis::{
-    access_for, contains, grant_role_or_anyone_definer_name, grant_selector, is_perm_key_lit, object_grant_edge, op_to_cmd, rels_of, store_manage_name,
-    term_ref, Rels,
+    Rels, access_for, contains, grant_role_or_anyone_definer_name, grant_selector, is_perm_key_lit, object_grant_edge, op_to_cmd, rels_of, store_manage_name,
+    term_ref,
 };
 use demesne_model::closure::{self, Direction};
-use demesne_model::conditional::{declared_columns, mode_row_sql, row_is_set, row_term_sql, ELEMENT, SLOT};
+use demesne_model::conditional::{ELEMENT, SLOT, declared_columns, mode_row_sql, row_is_set, row_term_sql};
 use demesne_model::topology;
-use demesne_model::SpecExt;
 use demesne_runtime::quote_literal;
 use demesne_syntax::{
     Admit, ArgSrc, Counted, DeclaredSource, Grant, Guard, GuardOp, Level, MarkerLend, Membership, Object, Perm, PermNode, Quantifier, Relation, Repr, Require,
@@ -46,11 +46,7 @@ pub struct RlsResult {
 
 impl RlsResult {
     fn schema(&self) -> &str {
-        if self.table_schema.is_empty() {
-            "public"
-        } else {
-            &self.table_schema
-        }
+        if self.table_schema.is_empty() { "public" } else { &self.table_schema }
     }
 
     pub fn governed_tables(&self) -> Vec<String> {
@@ -1003,11 +999,7 @@ impl Sql<'_> {
     }
 
     fn leaf_frags(&self, (obj, pm, t): (&Object, &Perm, &Term), rels: &Rels, cust_claim: &str, require: bool) -> R<Vec<String>> {
-        if require {
-            self.require_leaf_frags(obj, pm, t, rels, cust_claim)
-        } else {
-            self.rls_leaf_frags(obj, pm, t, rels, cust_claim)
-        }
+        if require { self.require_leaf_frags(obj, pm, t, rels, cust_claim) } else { self.rls_leaf_frags(obj, pm, t, rels, cust_claim) }
     }
 
     fn leaf_frags_by_row(&self, required: &str, at: (&Object, &Perm, &Term), rels: &Rels, cust_claim: &str, require: bool) -> R<Vec<String>> {
@@ -1308,11 +1300,7 @@ impl Sql<'_> {
     }
 
     pub(crate) fn hop_arg(&self, name: &str) -> String {
-        if self.binds == Binds::HopRow {
-            format!("{HOP}.{name}")
-        } else {
-            format!("p_{name}")
-        }
+        if self.binds == Binds::HopRow { format!("{HOP}.{name}") } else { format!("p_{name}") }
     }
 
     pub(crate) fn judged(&self, nest: Option<usize>, upper: bool) -> Self {
