@@ -56,10 +56,15 @@ fn the_ways_in_of_the_other_values_are_kept_in_a_function_called_for_those_value
     assert!(using.contains("= 'plain'") && using.contains("keeper_id") && !using.contains("'front'"), "the others stay: {using}");
     assert!(f.body.contains("'front'") && !f.body.contains("'plain'") && !f.body.contains("keeper_id"), "{}", f.body);
     assert_eq!(f.body.matches("current_setting(").count(), 1, "the claims are read once a call: {}", f.body);
+    assert!(
+        f.body.contains("demesne_typed_row public.shelves := demesne_row;"),
+        "a parameter of the table's type would keep the table from being dropped: {}",
+        f.body
+    );
     assert_eq!(f.security, Security::Invoker, "it runs as the caller, as the policy does");
     let sql = definers_sql(&made);
-    assert!(sql.contains("FUNCTION auth.shelves_select_apart_1(demesne_row public.shelves)\nRETURNS boolean\nLANGUAGE plpgsql"), "{sql}");
-    assert!(sql.contains("GRANT EXECUTE ON FUNCTION auth.shelves_select_apart_1(public.shelves) TO PUBLIC;"), "{sql}");
+    assert!(sql.contains("FUNCTION auth.shelves_select_apart_1(demesne_row record)\nRETURNS boolean\nLANGUAGE plpgsql"), "{sql}");
+    assert!(sql.contains("GRANT EXECUTE ON FUNCTION auth.shelves_select_apart_1(record) TO PUBLIC;"), "{sql}");
 }
 
 #[test]

@@ -163,3 +163,23 @@ fn a_function_called_by_hand_says_no_to_a_caller_without_one_of_its_values() {
         assert_eq!(say(claims), Some(true), "{claims}");
     }
 }
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_table_whose_ways_in_are_kept_apart_can_be_dropped_and_nothing_else_goes_with_it() {
+    let mut db = connect();
+    for (side, shelves) in [("drop", SHELVES), ("drop_parts", SHELVES_IN_PARTS)] {
+        install(&mut db, side, "outline claim act except \"plain\"\n", shelves);
+        let (rows, auth) = schemas(side);
+        let standing = format!(
+            "SELECT (SELECT count(*) FROM pg_proc WHERE pronamespace = '{auth}'::regnamespace), (SELECT count(*) FROM pg_policies WHERE schemaname = '{rows}' AND tablename <> 'shelves')"
+        );
+        let count = |db: &mut Client| -> (i64, i64) {
+            let row = db.query_one(&standing, &[]).expect("what stands");
+            (row.get(0), row.get(1))
+        };
+        let before = count(&mut db);
+        db.batch_execute(&format!("ALTER TABLE {rows}.shelves ADD COLUMN note text; DROP TABLE {rows}.shelves")).expect("the table is dropped without CASCADE");
+        assert!(count(&mut db) == before && before.0 > 0 && before.1 > 0, "{before:?}");
+    }
+}
