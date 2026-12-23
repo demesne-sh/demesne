@@ -15,7 +15,7 @@ object shelf {
   scoped estate
   relation keeper: member via keeper_id
   permission view = @scoped @rls maps select
-  permission keeping = @scoped and (keeper or @row(state, \"open\") or (@row(state, \"sealed\") and @claim(\"purpose\", \"read\"))) @rls predicate
+  permission keeping = (@scoped and keeper) or (@scoped and @row(state, \"open\")) or (@scoped and @row(state, \"sealed\") and @claim(\"purpose\", \"read\")) @rls predicate
 }
 object page {
   table pages
