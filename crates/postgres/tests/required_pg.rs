@@ -19,7 +19,7 @@ fn spec() -> String {
         format!("  relation {name}: member via composition doc_routes(below_id, above_id) where chain = \"{name}\" path route along {hops}\n")
     };
     format!(
-        "definers schema \"{AUTH}\"\ntables schema \"{ROWS}\"\ntopology {{ level estate }}\nsubject member {{ anchor estate; reach self; identifies sub; roles none; binds owner }}\nobject doc {{\n  table docs\n  scoped estate\n  nested 0\n  relation shared: member via edge doc_shares(member_id, doc_id) key rule\n  relation shut: member via edge doc_shut(member_id, doc_id)\n  relation stuck: member via edge doc_stuck(member_id, doc_id)\n  relation kept: member via edge doc_kept(member_id, doc_id)\n{}{}{}  permission view = {view} @rls maps select\n  permission edit = {} and {view} @rls maps update blind\n  permission remove = {} and {view} @rls maps delete blind\n  permission may_pass_change = @claim(\"kind\", \"staff\") and not stuck @rls predicate\n  permission may_pass_delete = @claim(\"kind\", \"staff\") and not stuck and not kept @rls predicate\n  require view = not shut\n}}\n",
+        "definers schema \"{AUTH}\"\ntables schema \"{ROWS}\"\ntopology {{ level estate }}\nsubject member {{ anchor estate; reach self; identifies sub; roles none; binds owner }}\nexclusion barred {{\n  table bars\n  scoped estate\n  covers what what_id\n  principal who who_id\n  access read stops_read, write stops_write, drop stops_drop\n  person member\n  kind \"member\" named\n}}\nobject doc {{\n  table docs\n  scoped estate\n  nested 0\n  relation shared: member via edge doc_shares(member_id, doc_id) key rule\n  excluded by barred covers \"doc\" id\n{}{}{}  permission view = {view} @rls maps select\n  permission edit = {} and {view} @rls maps update blind\n  permission remove = {} and {view} @rls maps delete blind\n  permission may_pass_change = @claim(\"kind\", \"staff\") @rls predicate\n  require may_pass_change = not @excluded(barred, write)\n  permission may_pass_delete = @claim(\"kind\", \"staff\") @rls predicate\n  require may_pass_delete = not @excluded(barred, write) and not @excluded(barred, drop)\n  unexcluded barred for may_pass_change, may_pass_delete \"a route stops at a row the caller may not change, not at one they cannot read\"\n  require view = not @excluded(barred, read)\n  require edit = not @excluded(barred, read) and not @excluded(barred, write)\n  require remove = not @excluded(barred, read) and not @excluded(barred, write) and not @excluded(barred, drop)\n}}\n",
         tree("under", hops("select", "@required_at(doc_id for select)")),
         tree("under_write", hops("update", "@required_at(doc_id, may_pass_change)")),
         tree("under_drop", hops("delete", "@required_at(doc_id, may_pass_delete)")),
@@ -43,9 +43,7 @@ fn install(db: &mut Client) {
          CREATE TABLE docs (id text PRIMARY KEY, estate_id text, rules_live text[], note text);
          CREATE TABLE rule_slots (rule text, role text, kind text, param text);
          CREATE TABLE doc_shares (member_id text, doc_id text, rule text);
-         CREATE TABLE doc_shut (member_id text, doc_id text);
-         CREATE TABLE doc_stuck (member_id text, doc_id text);
-         CREATE TABLE doc_kept (member_id text, doc_id text);
+         CREATE TABLE bars (what text, what_id text, who text, who_id text, estate_id text, stops_read boolean, stops_write boolean, stops_drop boolean);
          CREATE TABLE doc_routes (below_id text, above_id text, chain text, route text);
          CREATE TABLE route_hops (route text, doc_id text, rule text, kind text);
          RESET search_path;"
@@ -98,9 +96,9 @@ fn a_route_holds_only_while_the_caller_passes_the_row_in_its_middle() {
     let url = std::env::var("DEMESNE_PG_URL").ok().filter(|v| !v.is_empty()).expect("set $DEMESNE_PG_URL to run the checks against a live Postgres");
     let mut db = Client::connect(&url, NoTls).expect("connect to $DEMESNE_PG_URL");
     install(&mut db);
-    let shut = "INSERT INTO doc_shut VALUES ('ann', 'mid')";
-    let stuck = "INSERT INTO doc_stuck VALUES ('ann', 'mid')";
-    let kept = "INSERT INTO doc_kept VALUES ('ann', 'mid')";
+    let shut = "INSERT INTO bars VALUES ('doc', 'mid', 'member', 'ann', 'e1', true, false, false)";
+    let stuck = "INSERT INTO bars VALUES ('doc', 'mid', 'member', 'ann', 'e1', false, true, false)";
+    let kept = "INSERT INTO bars VALUES ('doc', 'mid', 'member', 'ann', 'e1', false, false, true)";
     let gone = "DELETE FROM docs WHERE id = 'mid'";
     let cases: [(&str, &str, &str, &str, &[&str]); 16] = [
         ("nothing bars the middle", "", "staff", "select", &["leaf", "low", "mid", "top"]),

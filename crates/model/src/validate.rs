@@ -3090,25 +3090,25 @@ fn required_at_faults(s: &Spec, o: &Object, vc: &ViaComposition) -> Vec<String> 
 }
 
 fn required_at_fault(s: &Spec, o: &Object, asked: &RequiredOf) -> Option<String> {
-    let tree = match asked {
+    let trees = match asked {
         RequiredOf::Operation(op) if !CHAIN_OPS.contains(&op.as_str()) => return Some(format!("{} is not select, update or delete", quote(op))),
         RequiredOf::Operation(op) => {
             let require = o.perms.iter().find(|pm| pm.has_layer("rls") && pm.maps() == op).and_then(|pm| o.require_for(&pm.verb));
             let Some(require) = require else {
                 return Some(format!("object {} has no `require` for {op}, so the hop would ask nothing", quote(&o.name)));
             };
-            &require.tree
+            vec![&require.tree]
         }
         RequiredOf::Permission(verb) => match o.perms.iter().find(|pm| pm.verb == *verb) {
             None => return Some(format!("object {} has no permission {}", quote(&o.name), quote(verb))),
             Some(pm) if !pm.predicate_only || !pm.has_layer("rls") => {
                 return Some(format!("permission {}.{verb} is not marked `@rls predicate`: a hop is asked one written for it", o.name));
             }
-            Some(pm) => &pm.tree,
+            Some(pm) => [&pm.tree].into_iter().chain(o.require_for(verb).map(|rq| &rq.tree)).collect(),
         },
     };
-    let mut way = Vec::new();
-    way_to_a_chain(s, o, tree, &mut way, &mut HashSet::new()).then(|| {
+    let (mut way, mut seen) = (Vec::new(), HashSet::new());
+    trees.into_iter().any(|tree| way_to_a_chain(s, o, tree, &mut way, &mut seen)).then(|| {
         format!(
             "what it asks follows a chain itself, through {}: a chain is followed by its closure rows, not by asking each hop for another",
             way.join(" -> ")
@@ -3126,7 +3126,7 @@ fn way_to_a_chain<'a>(s: &'a Spec, o: &'a Object, tree: &'a PermNode, way: &mut 
             Repr::Object(vo) => s.object_by_name(&vo.object).filter(|other| seen.insert((&other.name, vo.function_name()))).is_some_and(|other| {
                 let op = vo.admits.as_deref();
                 let perms = other.perms.iter().filter(|pm| op.map_or(pm.verb == vo.verb, |op| pm.maps() == op)).map(|pm| &pm.tree);
-                let requires = other.requires.iter().filter(|_| op.is_some()).map(|rq| &rq.tree);
+                let requires = other.requires.iter().filter(|rq| op.is_some() || rq.verb == vo.verb).map(|rq| &rq.tree);
                 let admits = other.admits.iter().filter(|a| op.is_some_and(|op| a.ops.iter().any(|o| o == op))).map(|a| &a.tree);
                 perms.chain(requires).chain(admits).any(|tree| way_to_a_chain(s, other, tree, way, seen))
             }),

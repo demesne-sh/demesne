@@ -96,7 +96,8 @@ The row must exist: a route through a row that is gone doesn't hold. Where a
 composition is followed under a `not` or inside a `none`, a rule that can't be
 decided counts as passed, so the exclusion stands. A `require` or permission
 that itself follows a composition with a `path` is refused, through a borrow
-too, and so is one that isn't there.
+too, and so is one that isn't there. A permission is asked with its own
+`require`, where its exclusions stand.
 
 Because the hop is judged when the row is read, a change at a middle row ends
 or gives access at once, in the same transaction, with nothing to maintain.
