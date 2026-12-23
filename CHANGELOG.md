@@ -11,6 +11,23 @@ there. A route then ends at a middle row that bars the caller. See `docs/chains.
 In the syntax crate `Builtin` has the variant `RequiredAt`, with the enum `RequiredOf`
 and the method `Term::required_at`.
 
+### A chain's far end can be asked a permission of its own
+
+`asks <permission> for <operation>`, after a composition's `path`, asks that permission
+of the row at the far end in place of the object's `require`. The permission may follow
+one step more, so a `require` may itself follow a chain without ending every chain
+through its rows. A permission that isn't shown to admit only whom the `require` admits
+is refused. See `docs/chains.md`. **Breaking for code that builds the syntax tree:**
+`ViaComposition` has the field `asks`, a list of `FarEndAsk`, and is now marked
+`non_exhaustive`. A spec that doesn't write `asks` compiles to the same SQL.
+
+### An exception can outlive the row it names
+
+`@gone(<composition>)` is true where a row names another that is no longer there. In an
+exception, it keeps barring when that row is deleted. It is refused anywhere it could
+admit. See `docs/rules-as-data.md`. In the syntax crate `Builtin` has the variant `Gone`,
+with the method `Term::gone`.
+
 ### A chain goes on remembering
 
 A chain kept the answers of the first 64 ancestors and 64 paths of a statement, and

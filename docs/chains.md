@@ -122,7 +122,9 @@ A row that names nobody is decided: in the upper bound a relation over a column,
 or a keyed edge that stands on one, is false where that column is null. A claim
 the caller doesn't carry decides nothing, since a request may leave it out while a
 person stands behind it, so the relation stays undecided and bars. Where a missing
-claim does mean that nobody is there, say so in the rule, with `@claim`.
+claim does mean that nobody is there, say so in the rule, with `@claim`. A relation
+over a claim that lists several is undecided without that claim even where its
+column is null.
 
 Inside the nesting the two agree and the answer is exact. Size `nested` to the
 rules you accept, and refuse a rule that needs more.
@@ -142,6 +144,36 @@ deeper. The same holds at a write or delete chain's hops. A caller who may
 change the ancestor, and reads it only through one of its read chains, may then
 change the rows beneath it through the write chain; and an exception through a
 write chain bars such a caller.
+
+**`asks`: what the far end is asked.** The row at the far end of a chain is held to
+its own `require`, with the compositions in it cut. A `require` that follows a chain
+itself then admits nobody there by that chain, so a row lent on is lost to callers
+who read its lender. `asks` names a permission to ask there instead, for each
+operation:
+
+```
+relation lent: member via composition doc_routes(below_id, above_id) where chain = "lent" slot field from param
+    path trail along ( … )
+    asks may_pass_read for select, may_pass_edit for update
+relation next_lent: member via composition doc_routes(below_id, above_id) where chain = "next" slot field from param
+
+permission may_pass_read = @within(estate) and some r in rules_live … next_lent … @rls predicate
+```
+
+- The permission takes the place of the `require` alone. The far row's own
+  permission for the operation, its containment and its markers are asked as before.
+- It is marked `@rls predicate` and follows no composition with a `path`, through a
+  borrow or a marker's `lend` either. It may follow one without: that is one step
+  further, and the row it reaches is judged with every composition cut. In an
+  exception, what lies past that step counts as holding, so it bars.
+- It must admit nobody whom the `require` refuses, or the spec is refused. It may be
+  narrower: one of the `require`'s ways alone, say. A composition in it stands for
+  the one the `require` follows over the same table, columns and `slot`, and which
+  rows its `where` picks is not compared: keep those rows to the first step of the
+  chain they stand for.
+- An operation `asks` doesn't name asks the `require`. Name each operation the
+  composition is followed for, a write's reading included: a write's far end is
+  shown to read only where what it is asked shows what reading asks.
 
 **The evaluator.** The permission's `some` brackets, compiled for one element
 at one row, are what a hop judges, and the hop inlines them. No function of

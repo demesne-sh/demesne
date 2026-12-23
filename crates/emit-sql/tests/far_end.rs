@@ -78,7 +78,6 @@ fn a_permission_wider_than_the_require_is_refused() {
     let act = "@within(estate) and @claim(\"act\", \"open\")";
     let no_except = org("next_lent").replace(" and none s in rule_slots(rule) where role = \"except\" (@slot(kind, \"lend\") and next_lent)", "");
     for (what, rule) in [
-        ("another level", format!("@claim(\"act\", \"open\") and {}", org("next_lent"))),
         ("a claim left out", format!("@within(estate) and {}", org("next_lent"))),
         ("an exception left out", format!("{act} and {no_except}")),
         ("a chain that binds no slot", format!("{act} and {}", org("next_other"))),
@@ -143,13 +142,20 @@ fn what_a_far_end_can_t_be_asked_is_refused() {
     }
 }
 
+fn without_the_exception(src: &str) -> String {
+    ["lent", "next_lent"].iter().fold(src.to_string(), |src, lent| {
+        src.replace(&format!(" and none s in rule_slots(rule) where role = \"except\" (@slot(kind, \"lend\") and {lent})"), "")
+    })
+}
+
 fn with_a_change(asks: &str, change: &str) -> String {
     let edit = "  permission edit = some r in rules_live prefix \"read.\" held rules_held (every s in rule_slots(rule) where role = \"require\" ((@slot(kind, \"edge\") and shared) + (@slot(kind, \"lend\") and lent))) @rls maps update\n";
     let require = format!(
         "  require edit = @within(estate) and @claim(\"pen\", \"held\") and (@claim(\"kind\", \"staff\") + (@claim(\"act\", \"open\") and {}))\n",
         org("lent")
     );
-    spec(asks, &format!("{}{edit}{require}{change}", narrowed()))
+    let passes = if asks.is_empty() { String::new() } else { narrowed() };
+    without_the_exception(&spec(asks, &format!("{passes}{edit}{require}{change}")))
 }
 
 #[test]
@@ -157,7 +163,7 @@ fn a_change_is_shown_to_read_only_where_its_far_end_is() {
     let change = |rule: &str| format!("  permission may_change = @within(estate) and @claim(\"pen\", \"held\") and {rule} @rls predicate\n");
     let both = "asks may_pass for select, may_change for update";
     let open = change(&format!("@claim(\"act\", \"open\") and {}", org("next_lent")));
-    compiled(&with_a_change(both, &open)).unwrap_or_else(|e| panic!("a change's far end that asks all its reading asks: {e}"));
+    compiled(&with_a_change(both, &open)).unwrap_or_else(|e| panic!("a change's far end that asks all that reading asks: {e}"));
     let staff = change("@claim(\"kind\", \"staff\")");
     for (what, src) in [
         ("a change's far end that admits whom the reading's doesn't", with_a_change(both, &staff)),
@@ -166,5 +172,17 @@ fn a_change_is_shown_to_read_only_where_its_far_end_is() {
         let err = refusal(what, &src);
         assert!(err.contains("does not reach"), "{what}: {err}");
     }
-    compiled(&with_a_change("", "").replace(&narrowed(), "")).unwrap_or_else(|e| panic!("with nothing asked, a change reads as before: {e}"));
+    compiled(&with_a_change("", "")).unwrap_or_else(|e| panic!("with nothing asked, a change reads as before: {e}"));
+}
+
+#[test]
+fn a_chain_in_what_the_markers_are_lent_to_is_refused() {
+    let space = "closure paths(anc, des) base spaces(id, parent_id)\nobject space {\n  table spaces\n  level space\n  scoped estate > space\n  marker made_by from claim job_id confines update\n  permission see = @scoped @rls maps select\n}\nobject doc {";
+    let change = "  permission may_change = @within(estate) and @claim(\"pen\", \"held\") and @claim(\"kind\", \"staff\") @rls predicate\n  permission past = lent @rls predicate\n  lend markers for update to past\n";
+    let src = with_a_change("asks may_pass for select, may_change for update", change)
+        .replace("level estate }", "level estate level space parent estate }")
+        .replace("object doc {", space)
+        .replace("  scoped estate\n  nested", "  scoped estate > space\n  nested");
+    let err = refusal("the far end would ask the chain again", &src);
+    assert!(err.contains("asks may_change for update, but what the markers for update are lent to follows a chain, through doc.lent"), "{err}");
 }

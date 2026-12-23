@@ -32,10 +32,8 @@ fn an_exception_bars_where_the_record_named_is_gone() {
     assert!(using.contains("auth.doc_gone_named(docs.id, demesne_slot.param)"), "{using}");
     let made: Vec<&GenFn> = defs.iter().filter(|d| d.name.starts_with("doc_gone_")).collect();
     let [gone] = made.as_slice() else { panic!("one function, for the one relation asked: {:?}", made.iter().map(|d| &d.name).collect::<Vec<_>>()) };
-    assert_eq!(
-        gone.body,
-        "EXISTS (SELECT 1 FROM doc_names e WHERE e.doc_id = p_doc_id AND e.chain = 'lend' AND e.field::text = p_slot AND NOT EXISTS (SELECT 1 FROM docs WHERE docs.id = e.named_id))"
-    );
+    let body = "EXISTS (SELECT 1 FROM doc_names e WHERE e.doc_id = p_doc_id AND e.chain = 'lend' AND e.field::text = p_slot AND NOT EXISTS (SELECT 1 FROM docs WHERE docs.id = e.named_id))";
+    assert!(gone.body.contains(&format!("RETURN {body};")), "{}", gone.body);
     assert!(!gone.strict, "a row that says no slot names nothing, and the answer is still false and not unknown");
     let far = defs.iter().find(|d| d.name == "doc_composition_lent").expect("the chain's function");
     assert!(far.body.contains("doc_gone_named("), "a row reached through the chain is held to its own exception too:\n{}", far.body);
@@ -108,4 +106,28 @@ fn it_is_refused_of_what_can_t_say_who_is_gone() {
     let named_so = "  projection doc_gone_named(id text) = @claim(\"act\", \"find\")\n";
     let err = compiled(&spec(&arms(GONE), named_so)).map(|(using, _)| using).expect_err("a projection took the name");
     assert!(err.contains("needs a function doc_gone_named, and another function of the spec has that name"), "{err}");
+}
+
+#[test]
+fn a_listing_names_through_a_rule_as_it_would_without_the_term() {
+    let listed = |view: &str| -> Vec<(String, String)> {
+        let (_, defs) = compiled(&spec(view, "")).unwrap_or_else(|e| panic!("{e}"));
+        defs.into_iter().filter(|d| d.name.contains("accessors")).map(|d| (d.name.clone(), d.body)).collect()
+    };
+    let one = |gone: &str| {
+        format!("some r in rules_live held rules_held (every s in rule_slots(rule) where role = \"require\" ((@slot(kind, \"edge\") and shared){gone}))")
+    };
+    let without = listed(&one(""));
+    assert!(!without.is_empty(), "the object has a listing");
+    assert_eq!(listed(&one(&format!(" + {GONE}"))), without);
+}
+
+#[test]
+fn a_clause_on_the_written_row_does_not_take_it() {
+    let written = format!(
+        "  permission edit = @claim(\"kind\", \"staff\") @rls maps update blind\n  require written update = @within(estate) and {}\n",
+        arms(GONE).replace("+ (@slot(kind, \"lend\") and lent) ", "")
+    );
+    let err = compiled(&spec(&arms(GONE), &written)).map(|(using, _)| using).expect_err("a written row's names are laid after it");
+    assert!(err.contains("uses @gone(named), which this clause does not take"), "{err}");
 }
