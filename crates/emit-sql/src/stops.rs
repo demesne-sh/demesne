@@ -135,7 +135,9 @@ impl<'a> Stops<'a> {
     /// The columns the conditions hold equal to a claim, by name.
     pub(crate) fn columns_of(&self, sql: &Sql<'_>, parts: &[&str], columns: &mut BTreeMap<String, String>) {
         let rewrite = self.rewrite(sql);
-        parts.iter().for_each(|part| rewrite.columns_of_the_request(part, columns));
+        for part in parts {
+            rewrite.columns_of_the_request(part, columns);
+        }
     }
 
     /// Takes a way in apart into the calls asked once a statement, each written so beside the call as it stood, and the
@@ -145,7 +147,9 @@ impl<'a> Stops<'a> {
         joined(way, &mut parts);
         let rewrite = self.rewrite(sql);
         let mut known = Known { columns: columns.clone(), ..Known::default() };
-        parts.iter().for_each(|part| rewrite.columns_of_the_request(part, &mut known.columns));
+        for part in &parts {
+            rewrite.columns_of_the_request(part, &mut known.columns);
+        }
         let (mut settled, mut rest) = (Settled::new(), Vec::new());
         for part in parts {
             let asked = rewrite.asked_once(part, &known);
@@ -325,7 +329,9 @@ impl Rewrite<'_> {
         let mut known = known.clone();
         known.needs = request.iter().map(|p| self.stops.needs(&self.claims, p, 0)).fold(known.needs, both);
         if self.once {
-            rest.iter().for_each(|p| self.columns_of_the_request(p, &mut known.columns));
+            for p in &rest {
+                self.columns_of_the_request(p, &mut known.columns);
+            }
         }
         let mut first: Vec<String> = request.iter().map(|p| if wraps_whole(p) { format!("{p} IS TRUE") } else { format!("({p}) IS TRUE") }).collect();
         for asked in rest.iter().filter_map(|p| self.asked_first(p, &known.needs)) {
@@ -364,12 +370,12 @@ impl Rewrite<'_> {
     }
 
     fn asked_once(&self, atom: &str, known: &Known) -> String {
-        self.probe_of_the_request(atom, known)
+        Self::probe_of_the_request(atom, known)
             .or_else(|| self.call_of_the_request(atom, known))
             .map_or_else(|| atom.to_owned(), |asked| format!("(SELECT {asked})"))
     }
 
-    fn probe_of_the_request(&self, atom: &str, known: &Known) -> Option<String> {
+    fn probe_of_the_request(atom: &str, known: &Known) -> Option<String> {
         let (probe, column) = atom.strip_prefix("EXISTS (SELECT 1 FROM ")?.strip_suffix(')')?.split_once(" = ")?;
         let (table, key) = probe.split_once(" hop WHERE hop.")?;
         let claim = known.columns.get(unqualified(column)).filter(|_| is_column(table) && is_column(key) && is_column(column))?;

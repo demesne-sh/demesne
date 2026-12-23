@@ -391,17 +391,16 @@ impl Sql<'_> {
         let mut out = Vec::new();
         for x in &self.s.exclusions {
             let asks = |o: &&Object| grant_relation(o).is_some() && self.exclusions_of_the_read(o).iter().any(|(j, _)| j.exclusion.name == x.name);
-            let mut tables: Vec<&str> = Vec::new();
-            for o in self.s.objects.iter().filter(asks) {
-                if !tables.contains(&o.table.as_str()) {
-                    tables.push(&o.table);
-                }
-            }
+            let asking: Vec<&str> = self.s.objects.iter().filter(asks).map(|o| o.table.as_str()).collect();
+            let tables: Vec<&str> = asking.iter().enumerate().filter(|(i, table)| !asking[..*i].contains(table)).map(|(_, table)| *table).collect();
             if tables.is_empty() {
                 continue;
             }
-            for k in &x.kinds {
-                let ExcludedBy::Held { claim, store: None } = &k.by else { continue };
+            let held = x.kinds.iter().filter_map(|k| match &k.by {
+                ExcludedBy::Held { claim, store: None } => Some((k, claim)),
+                _ => None,
+            });
+            for (k, claim) in held {
                 out.push(Finding::at(
                     x.pos.line,
                     format!(

@@ -123,26 +123,25 @@ impl Outliner<'_> {
             rows = self.sql.s.table_schema(),
             table = p.table,
         );
-        let name = match self.fns.iter().find(|f| f.body == body && f.name.starts_with(&format!("{}_apart_", p.name))) {
-            Some(made) => made.name.clone(),
-            None => {
-                let made = self.fns.iter().filter(|f| f.name.starts_with(&format!("{}_apart_", p.name))).count();
-                let name = format!("{}_apart_{}", p.name, made + 1);
-                if name.len() > NAME_BYTES {
-                    self.unnamed.insert(name);
-                    return None;
-                }
-                self.fns.push(GenFn {
-                    name: name.clone(),
-                    params: vec![Param::typed(ROW, "record")],
-                    body,
-                    raw_body: true,
-                    language: Language::Plpgsql,
-                    security: Security::Invoker,
-                    ..GenFn::default()
-                });
-                name
+        let named = format!("{}_apart_", p.name);
+        let name = if let Some(made) = self.fns.iter().find(|f| f.body == body && f.name.starts_with(&named)) {
+            made.name.clone()
+        } else {
+            let name = format!("{named}{}", self.fns.iter().filter(|f| f.name.starts_with(&named)).count() + 1);
+            if name.len() > NAME_BYTES {
+                self.unnamed.insert(name);
+                return None;
             }
+            self.fns.push(GenFn {
+                name: name.clone(),
+                params: vec![Param::typed(ROW, "record")],
+                body,
+                raw_body: true,
+                language: Language::Plpgsql,
+                security: Security::Invoker,
+                ..GenFn::default()
+            });
+            name
         };
         let listed: Vec<String> = before.values.iter().map(|v| quote_literal(v)).collect();
         let claim = self.sql.claim(&self.line.claim);

@@ -4,7 +4,6 @@ use demesne_gocompat::quote;
 use demesne_runtime::quote_literal;
 use demesne_syntax::{ClaimProof, Finding, Spec};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::fmt::Write as _;
 
 fn function(s: &Spec, p: &ClaimProof) -> String {
     format!("{}.{}", s.definer_schema(), p.borrow().function_name())
@@ -63,12 +62,9 @@ impl Texts {
         let mut readers: BTreeMap<&str, &str> = self.functions.iter().filter(|(_, t)| t.contains(asked)).map(|(n, _)| (n.as_str(), n.as_str())).collect();
         let mut next: VecDeque<&str> = readers.keys().copied().collect();
         while let Some(reader) = next.pop_front() {
-            for &caller in callers.get(reader).into_iter().flatten() {
-                if !readers.contains_key(caller) {
-                    readers.insert(caller, reader);
-                    next.push_back(caller);
-                }
-            }
+            let found: Vec<&str> = callers.get(reader).into_iter().flatten().copied().filter(|caller| !readers.contains_key(caller)).collect();
+            readers.extend(found.iter().map(|caller| (*caller, reader)));
+            next.extend(found);
         }
         readers
     }
@@ -96,12 +92,11 @@ impl Sql<'_> {
 
     pub(crate) fn tell_of_proofs(&self, fns: &mut [GenFn]) {
         for f in fns.iter_mut().filter(|f| f.returns.contains("via_claim_keys")) {
-            for p in &self.s.proofs {
-                if f.body.contains(&quote_literal(&p.claim)) && f.body.contains(&quote_literal(&p.value)) {
-                    write!(f.body, " /* carrying a listed claim is not enough where {} proves it: it must hold for the caller too */", function(self.s, p))
-                        .expect("fmt::Write for String never fails");
-                }
-            }
+            let named = self.s.proofs.iter().filter(|p| f.body.contains(&quote_literal(&p.claim)) && f.body.contains(&quote_literal(&p.value)));
+            let told: Vec<String> = named
+                .map(|p| format!(" /* carrying a listed claim is not enough where {} proves it: it must hold for the caller too */", function(self.s, p)))
+                .collect();
+            f.body.push_str(&told.concat());
         }
     }
 
@@ -143,13 +138,10 @@ impl Sql<'_> {
             if turned.is_empty() {
                 continue;
             }
-            for (call, reader) in &calls {
-                if text.match_indices(call.as_str()).any(|(at, _)| turned.iter().any(|&(open, close)| open <= at && at < close)) {
-                    let through = reader.map_or_else(String::new, |r| format!(", through {}", path(&readers, r)));
-                    out.insert(format!(
-                        "{site} reads it under a `not`{through}: whoever fails the proof would be let in there. Say the rule without the `not`"
-                    ));
-                }
+            let under_a_not = |call: &str| text.match_indices(call).any(|(at, _)| turned.iter().any(|&(open, close)| open <= at && at < close));
+            for (_, reader) in calls.iter().filter(|(call, _)| under_a_not(call)) {
+                let through = reader.map_or_else(String::new, |r| format!(", through {}", path(&readers, r)));
+                out.insert(format!("{site} reads it under a `not`{through}: whoever fails the proof would be let in there. Say the rule without the `not`"));
             }
         }
         out.into_iter().map(refuse).collect()
