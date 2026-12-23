@@ -41,7 +41,7 @@ const CALLERS: [&str; 6] = [
     r#"{"sub":"ann","estate_id":"e2"}"#,
     r#"{"sub":"cat","estate_id":"e1","purpose":"read"}"#,
     r#"{"estate_id":"e1"}"#,
-    "",
+    "{}",
 ];
 
 const NAMINGS: [&str; 8] =
@@ -136,7 +136,7 @@ fn every_answer_is_the_one_given_without_the_words() {
 fn the_named_rows_are_asked_once_a_statement_and_follow_the_claims() {
     let (_alone, mut db) = connected(ASKED);
     db.batch_execute(&format!(
-        "INSERT INTO {ROWS}.pages SELECT 'many' || n, 'e1', CASE WHEN n % 2 = 0 THEN 'anns' ELSE 'bobs' END FROM generate_series(1, 200) n; SET track_functions = 'all'"
+        "DELETE FROM {ROWS}.pages; INSERT INTO {ROWS}.pages SELECT 'many' || n, 'e1', CASE WHEN n % 2 = 0 THEN 'anns' ELSE 'bobs' END FROM generate_series(1, 200) n; SET track_functions = 'all'"
     ))
     .expect("many rows, and calls counted");
     let calls = |tx: &mut Transaction<'_>, function: &str| -> i64 {
@@ -144,7 +144,7 @@ fn the_named_rows_are_asked_once_a_statement_and_follow_the_claims() {
             .expect("the calls")
             .get(0)
     };
-    let count = "SELECT id FROM pages WHERE id LIKE 'many%'";
+    let count = "SELECT id FROM pages";
     let mut tx = as_caller(&mut db, CALLERS[0], r#"["anns","bobs"]"#);
     assert_eq!(read(&mut tx, count).len(), 100, "ann keeps one of the two shelves");
     assert_eq!((calls(&mut tx, NAMED), calls(&mut tx, "shelf_can_keeping")), (1, 0), "both shelves are named");
