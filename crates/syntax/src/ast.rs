@@ -926,6 +926,9 @@ pub struct ViaComposition {
     pub slot: Option<(String, String)>,
     /// `path <column> along ( <expression> )`: a hop counts only when the expression holds of the rows declared for its path key.
     pub path: Option<CompPath>,
+    /// `followed for <operation>`: the one operation the composition is followed for, whichever rule names it, or `None` where it is
+    /// followed for the operation of the rule it stands in.
+    pub followed_for: Option<String>,
     /// `asks <permission> for <operation>, …`: what the row at the far end is asked for an operation in place of the object's `require`.
     pub asks: Vec<FarEndAsk>,
 }
@@ -936,6 +939,18 @@ impl ViaComposition {
     #[must_use]
     pub fn asked_for(&self, op: &str) -> Option<&str> {
         self.asks.iter().find(|ask| ask.op == op).map(|ask| ask.permission.as_str())
+    }
+
+    /// Returns the operation the composition is followed for in a rule for `op`.
+    #[must_use]
+    pub fn followed_in<'a>(&'a self, op: &'a str) -> &'a str {
+        self.followed_for.as_deref().unwrap_or(op)
+    }
+
+    /// Whether some rule can follow the composition for `op`.
+    #[must_use]
+    pub fn may_follow_for(&self, op: &str) -> bool {
+        self.followed_in(op) == op
     }
 }
 

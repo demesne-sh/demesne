@@ -186,3 +186,42 @@ fn a_chain_in_what_the_markers_are_lent_to_is_refused() {
     let err = refusal("the far end would ask the chain again", &src);
     assert!(err.contains("asks may_change for update, but what the markers for update are lent to follows a chain, through doc.lent"), "{err}");
 }
+
+#[test]
+fn a_composition_followed_for_select_asks_reading_in_every_rule() {
+    let change = |asks: &str| {
+        let edit = "  permission edit = @claim(\"pen\", \"held\") and some r in rules_live prefix \"read.\" held rules_held (every s in rule_slots(rule) where role = \"require\" ((@slot(kind, \"edge\") and shared) + (@slot(kind, \"lend\") and lent))) @rls maps update\n";
+        let require = format!("  require edit = @within(estate) and @claim(\"act\", \"open\") and {}\n", org("lent"));
+        spec(asks, &format!("{}{edit}{require}", narrowed()))
+    };
+    let src = change("followed for select asks may_pass for select");
+    let s = demesne_syntax::parse(&src).expect("parses");
+    demesne_emit_sql::validate(&s).unwrap_or_else(|e| panic!("a change that repeats an exception reads as the read rule does: {e}"));
+    let policies = Sql::new(&s).emit_rls().expect("the policies compile").policies;
+    let update: String = policies.iter().filter(|p| p.name.contains("update")).map(|p| p.using.as_str()).collect();
+    assert!(update.contains("doc_composition_lent(docs.id, 'read', ") && !update.contains("(docs.id, 'write', "), "{update}");
+    let defs = compiled(&src).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!body(&defs, "doc_composition_lent").contains("p_access = 'write'"), "nothing follows it for a change");
+    let err = refusal("followed as a change, the exception bars only who may change the lender", &change(ASKS));
+    assert!(err.contains("refuses") || err.contains("does not reach"), "{err}");
+}
+
+#[test]
+fn what_a_composition_is_followed_for_is_held_to_what_it_can_be() {
+    for (what, asks, want) in [
+        ("another operation", "followed for update", "only `followed for select` can be written"),
+        ("no operation", "followed for reading", "only `followed for select` can be written"),
+        (
+            "a permission for an operation it is never followed for",
+            "followed for select asks may_pass for select, may_pass for update",
+            "asks may_pass for update, but is followed for select alone",
+        ),
+    ] {
+        let err = refusal(what, &with_a_change(asks, ""));
+        assert!(err.contains(want), "{what}: {err}");
+    }
+    let one_path = |followed: &str| with_a_change(&format!("{followed}asks may_pass for select"), "").replace("path trail along", "path select trail along");
+    compiled(&one_path("followed for select ")).unwrap_or_else(|e| panic!("it needs a path for reading alone: {e}"));
+    let err = refusal("followed for a change too, it needs that path", &one_path(""));
+    assert!(err.contains("names no path column for update"), "{err}");
+}

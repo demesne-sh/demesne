@@ -115,7 +115,8 @@ impl Walk<'_> {
         let Repr::Composition(vc) = &r.repr else { return };
         let follows = vc.path.is_some() && obj.nested.unwrap_or(0) > 0;
         let base = ancestor_rule(obj, r, true, follows);
-        let op = arm_op(access);
+        let op = vc.followed_in(arm_op(access));
+        let access = access_for(op);
         let Some(pm) = base.perms.iter().find(|pm| pm.has_layer("rls") && pm.maps() == op) else { return };
         let inlined = Asked { site: asked.site.clone(), via: Some((t.display(), t.pos.line)) };
         self.node(&base, access, &pm.tree, At::UPPER_BOUND, &inlined);

@@ -17,7 +17,11 @@ fn spec(at: &str, asks: &str) -> String {
 
 fn install(db: &mut Client, at: &str, asks: &str) {
     let src = if asks.is_empty() { spec(at, asks).lines().filter(|l| !l.contains("may_pass")).collect::<Vec<_>>().join("\n") } else { spec(at, asks) };
-    let s = demesne_syntax::parse(&src).unwrap_or_else(|e| panic!("the spec parses: {e}\n{src}"));
+    install_spec(db, at, &src);
+}
+
+fn install_spec(db: &mut Client, at: &str, src: &str) {
+    let s = demesne_syntax::parse(src).unwrap_or_else(|e| panic!("the spec parses: {e}\n{src}"));
     demesne_emit_sql::validate(&s).unwrap_or_else(|e| panic!("the spec validates: {e}\n{src}"));
     let sql = demesne_emit_sql::Sql::new(&s);
     let (defs, rls) = (sql.emit_definers().expect("the definers compile"), sql.emit_rls().expect("the policies compile"));
@@ -39,7 +43,7 @@ fn install(db: &mut Client, at: &str, asks: &str) {
         db.batch_execute(&stmt).unwrap_or_else(|e| panic!("apply: {:?}", e.as_db_error().map(|d| (d.message(), d.where_()))));
     }
     db.batch_execute(&format!(
-        "GRANT USAGE ON SCHEMA {at}_rows, {at}_auth TO {at}_caller; GRANT SELECT ON {at}_rows.docs TO {at}_caller; SET search_path = {at}_rows;
+        "GRANT USAGE ON SCHEMA {at}_rows, {at}_auth TO {at}_caller; GRANT SELECT, UPDATE ON {at}_rows.docs TO {at}_caller; SET search_path = {at}_rows;
          INSERT INTO rule_slots VALUES
            ('read.edge', 'require', 'edge', ''), ('read.lend', 'require', 'lend', 'team'),
            ('read.unless', 'require', 'edge', ''), ('read.unless', 'except', 'lend', 'team'),
@@ -64,13 +68,17 @@ fn install(db: &mut Client, at: &str, asks: &str) {
 }
 
 fn reads(db: &mut Client, at: &str, before: &str, who: &str) -> BTreeSet<String> {
+    tried(db, at, before, who, "SELECT id FROM docs")
+}
+
+fn tried(db: &mut Client, at: &str, before: &str, who: &str, sql: &str) -> BTreeSet<String> {
     let mut tx = db.transaction().expect("a transaction");
     tx.batch_execute(before).expect("the change before");
     tx.batch_execute(&format!("SET LOCAL ROLE {at}_caller")).expect("the caller role");
-    let held = ["read.edge", "read.lend", "read.unless", "org.edge", "org.lend", "org.unless"].map(|r| format!("\"{r}\"")).join(",");
+    let held = ["read.edge", "read.lend", "read.unless", "write.edge", "org.edge", "org.lend", "org.unless"].map(|r| format!("\"{r}\"")).join(",");
     tx.execute("SELECT set_config('request.jwt.claims', $1, true)", &[&format!("{{\"sub\":\"{who}\",\"estate_id\":\"e1\",\"rules_held\":[{held}]}}")])
         .expect("the claims");
-    let got = tx.query("SELECT id FROM docs", &[]).unwrap_or_else(|e| panic!("{e}")).iter().map(|r| r.get(0)).collect();
+    let got = tx.query(sql, &[]).unwrap_or_else(|e| panic!("{e}")).iter().map(|r| r.get(0)).collect();
     tx.rollback().expect("rollback");
     got
 }
@@ -168,4 +176,35 @@ fn an_exception_still_bars_when_the_row_it_names_is_deleted() {
     );
     assert_eq!(found, [] as [String; 0]);
     dropped(&mut db, at);
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_change_asks_who_reads_the_lender_where_its_chain_is_followed_for_select() {
+    let mut db = connect();
+    for (at, chain, changed) in [("demesne_followed", "org_lent", ["lender"].as_slice()), ("demesne_followed_as_a_change", "lent", [].as_slice())] {
+        let asks = "asks may_pass for select";
+        let read = spec(at, asks);
+        let lent = read.lines().find(|l| l.contains("relation lent:")).expect("the chain");
+        let org_lent = lent.replace("relation lent:", "relation org_lent:").replace(asks, &format!("followed for select {asks}"));
+        let require = read
+            .lines()
+            .find(|l| l.contains("require view"))
+            .expect("the require")
+            .replace("require view", "require edit")
+            .replace("and lent)", &format!("and {chain})"));
+        let edit = "  permission edit = some r in rules_live prefix \"write.\" held rules_held (every s in rule_slots(rule) where role = \"require\" nonempty (@slot(kind, \"edge\") and shared)) @rls maps update blind";
+        install_spec(&mut db, at, &read.replace("  require view", &format!("{org_lent}\n{edit}\n{require}\n  require view")));
+        db.batch_execute(
+            "INSERT INTO rule_slots VALUES ('write.edge', 'require', 'edge', '');
+             UPDATE docs SET rules_live = rules_live || '{write.edge}'::text[] WHERE id = 'lender';
+             INSERT INTO doc_shares SELECT m, 'lender', 'write.edge' FROM unnest(ARRAY['ann', 'bob']) m",
+        )
+        .expect("the lender may be changed");
+        for (who, want) in [("ann", changed), ("bob", &[])] {
+            let got = tried(&mut db, at, "", who, "UPDATE docs SET estate_id = estate_id RETURNING id");
+            assert_eq!(got, want.iter().map(ToString::to_string).collect(), "{who}, by {chain}");
+        }
+        dropped(&mut db, at);
+    }
 }

@@ -700,7 +700,7 @@ impl<'a> Sql<'a> {
         }
         let possibly = if upper { " IS NOT FALSE" } else { "" };
         let (mut arms, mut memo_arms, mut rests) = (Vec::new(), Vec::new(), Vec::<GenFn>::new());
-        for (access, op) in ARMS {
+        for (access, op) in ARMS.into_iter().filter(|(_, op)| vc.may_follow_for(op)) {
             let never = mapped(obj, op).is_some_and(|pm| !pm.tree.is_nil()) && mapped(&base, op).is_some_and(|pm| pm.tree.is_nil());
             let pred = if never { "false".to_string() } else { judge.op_predicate(&base, op, virt)? };
             if pred.is_empty() {

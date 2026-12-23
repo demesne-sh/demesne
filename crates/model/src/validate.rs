@@ -3089,7 +3089,7 @@ fn path_faults(o: &Object, vc: &ViaComposition) -> Vec<String> {
         }
     }
     for op in CHAIN_OPS {
-        if path.col_for(op).is_none() && o.perms.iter().any(|pm| pm.has_layer("rls") && pm.maps() == op) {
+        if vc.may_follow_for(op) && path.col_for(op).is_none() && o.perms.iter().any(|pm| pm.has_layer("rls") && pm.maps() == op) {
             faults.push(format!("names no path column for {op}, which a permission of the object maps"));
         }
     }
@@ -3113,6 +3113,7 @@ fn path_faults(o: &Object, vc: &ViaComposition) -> Vec<String> {
 }
 
 fn hop_fault(o: &Object, vc: &ViaComposition, hop: &Term) -> Option<String> {
+    let followed = vc;
     if matches!(hop.builtin(), "slot" | "slot_held" | "required_at") {
         return None;
     }
@@ -3145,12 +3146,16 @@ fn hop_fault(o: &Object, vc: &ViaComposition, hop: &Term) -> Option<String> {
         Some(op) if !CHAIN_OPS.contains(&op) => Some(format!("uses {}, but {} is not select, update or delete", hop.display(), quote(op))),
         Some(op) if !judges_elements(o, op) => Some(format!("uses {}, but no permission that maps {op} holds a `some` to judge the element by", hop.display())),
         Some(_) => None,
-        None => CHAIN_OPS.iter().find(|op| o.perms.iter().any(|pm| pm.has_layer("rls") && pm.maps() == **op) && !judges_elements(o, op)).map(|op| {
-            format!(
-                "uses {}, but the permission that maps {op} holds no `some` to judge the element by — write `for <operation>` to judge every hop by one",
-                hop.display()
-            )
-        }),
+        None => CHAIN_OPS
+            .iter()
+            .filter(|op| followed.may_follow_for(op))
+            .find(|op| o.perms.iter().any(|pm| pm.has_layer("rls") && pm.maps() == **op) && !judges_elements(o, op))
+            .map(|op| {
+                format!(
+                    "uses {}, but the permission that maps {op} holds no `some` to judge the element by — write `for <operation>` to judge every hop by one",
+                    hop.display()
+                )
+            }),
     }
 }
 
@@ -3166,11 +3171,17 @@ fn far_end_faults(s: &Spec, o: &Object, vc: &ViaComposition) -> Vec<String> {
     if !vc.asks.is_empty() && vc.path.is_none() {
         faults.push("has `asks`, but no `path`: only a chain with a `path` asks its far end a permission of its own".into());
     }
+    if let Some(op) = vc.followed_for.as_deref().filter(|op| *op != "select") {
+        faults.push(format!("is followed for {}, but only `followed for select` can be written: it asks reading in every rule", quote(op)));
+    }
     let mut ops: HashSet<&str> = HashSet::new();
     for ask in &vc.asks {
         let (verb, op) = (&ask.permission, ask.op.as_str());
         if !ops.insert(op) {
             faults.push(format!("asks two permissions for {op}"));
+        }
+        if !vc.may_follow_for(op) {
+            faults.push(format!("asks {verb} for {op}, but is followed for {} alone, so nothing would ask it", vc.followed_in(op)));
         }
         let lent = || {
             let (mut way, mut seen) = (Vec::new(), HashSet::new());

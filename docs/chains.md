@@ -175,6 +175,22 @@ permission may_pass_read = @within(estate) and some r in rules_live … next_len
   composition is followed for, a write's reading included: a write's far end is
   shown to read only where what it is asked shows what reading asks.
 
+**`followed for select`: a chain that asks reading in every rule.** A composition is
+followed for the operation of the rule it stands in: in `require edit` it asks who
+may change the far row, not who reads it. Written after the `path`, or the `slot`
+where there is none, `followed for select` makes it ask reading wherever it stands:
+
+```
+relation org_lent: member via composition doc_routes(below_id, above_id) where chain = "lent" slot field from param
+    path trail along ( … )
+    followed for select
+    asks may_pass_read for select
+```
+
+It then needs a path column and a permission for reading alone, and no other
+operation can be written after `for`. An exception through it bars whoever reads the
+far row from a change too. To follow one closure both ways, declare two relations.
+
 **The evaluator.** The permission's `some` brackets, compiled for one element
 at one row, are what a hop judges, and the hop inlines them. No function of
 them is emitted, since nothing would call it. To ask whether the caller passes

@@ -1786,7 +1786,7 @@ impl Sql<'_> {
                 Ok(vec![format!("{}.{}({}, {}, {})", schema, e.table, self.id_claim(cust_claim), pk, quote_literal(access))])
             }
             Repr::Composition(vc) => {
-                let call = self.composition_call(obj, r, vc, (schema, &pk, access));
+                let call = self.composition_call(obj, r, vc, (schema, &pk, access_for(vc.followed_in(pm.maps()))));
                 let followed = self.given.is_some_and(|(given, _)| given == r.name);
                 let floor = self.given.is_some_and(|(_, floor)| floor);
                 Ok(vec![match (&vc.slot, followed) {

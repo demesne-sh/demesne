@@ -111,7 +111,8 @@ fn it_is_refused_of_what_can_t_say_who_is_gone() {
 #[test]
 fn a_listing_names_through_a_rule_as_it_would_without_the_term() {
     let listed = |view: &str| -> Vec<(String, String)> {
-        let (_, defs) = compiled(&spec(view, "")).unwrap_or_else(|e| panic!("{e}"));
+        let granted = "  relation grantee: member via grant doc_acl(doc_id, principal_kind, principal_id, access)\n";
+        let (_, defs) = compiled(&spec(&format!("grantee:read + {view}"), granted)).unwrap_or_else(|e| panic!("{e}"));
         defs.into_iter().filter(|d| d.name.contains("accessors")).map(|d| (d.name.clone(), d.body)).collect()
     };
     let one = |gone: &str| {

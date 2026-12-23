@@ -21,6 +21,13 @@ is refused. See `docs/chains.md`. **Breaking for code that builds the syntax tre
 `ViaComposition` has the field `asks`, a list of `FarEndAsk`, and is now marked
 `non_exhaustive`. A spec that doesn't write `asks` compiles to the same SQL.
 
+### A chain can ask reading in a rule for a change
+
+`followed for select` on a composition asks who reads the far row, whichever rule it
+stands in. Without it, a composition in `require edit` still asks who may change that
+row. See `docs/chains.md`. In the syntax crate `ViaComposition` has the field
+`followed_for`, with the methods `followed_in` and `may_follow_for`.
+
 ### An exception can outlive the row it names
 
 `@gone(<composition>)` is true where a row names another that is no longer there. In an

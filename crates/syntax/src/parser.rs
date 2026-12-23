@@ -1178,6 +1178,10 @@ impl Parser {
         if self.accept_kw("path") {
             vc.path = Some(self.parse_comp_path()?);
         }
+        if self.accept_kw("followed") {
+            self.expect_kw("for")?;
+            vc.followed_for = Some(self.ident()?);
+        }
         if self.accept_kw("asks") {
             vc.asks = self.parse_far_end_asks()?;
         }

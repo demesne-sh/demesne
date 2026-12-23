@@ -84,6 +84,7 @@ fn relation_details(repr: &Repr) -> Value {
             ("Slot", r.slot.as_ref().map(|(a, b)| format!("{a} from {b}")).unwrap_or_default()),
             ("Path columns", r.path.as_ref().map(|p| p.cols.iter().map(|(op, col)| format!("{op}: {col}")).collect::<Vec<_>>().join(", ")).unwrap_or_default()),
             ("Path condition", r.path.as_ref().map(|p| p.along.display()).unwrap_or_default()),
+            ("Followed for", r.followed_for.clone().unwrap_or_default()),
             ("Asks at the far end", r.asks.iter().map(|ask| format!("{} for {}", ask.permission, ask.op)).collect::<Vec<_>>().join(", ")),
         ],
         Repr::Closure(r) => vec![
