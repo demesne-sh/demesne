@@ -1803,10 +1803,6 @@ impl Sql<'_> {
                 let claim = self.pinned_claim(obj, r, vo, pm)?;
                 Ok(vec![definer_call(&format!("{schema}.{}", self.borrow_fn(vo)), &[Arg::Fixed(claim)])])
             }
-            Repr::Object(vo) if self.bounds_above() && self.takes_the_claims_word(vo) => {
-                let call = format!("{schema}.{}({})", self.borrow_fn(vo), vo.col);
-                Ok(vec![self.probed(&self.object_probe(obj, vo), call)])
-            }
             Repr::Object(vo) => {
                 if let Some(other) = self.borrowed_by_its_rows(vo) {
                     return Ok(vec![format!(
@@ -1821,7 +1817,7 @@ impl Sql<'_> {
                 if let Some(asked) = self.asked_beside(obj, vo)? {
                     return Ok(vec![asked]);
                 }
-                let call = format!("{}.{}({})", schema, vo.function_name(), vo.col);
+                let call = format!("{}.{}({})", schema, self.borrow_fn(vo), vo.col);
                 Ok(vec![self.probed(&self.object_probe(obj, vo), call)])
             }
             Repr::Grant(vg) => self.emit_grant_relation_frags(obj, r, vg, access_for(pm.maps()), cust_claim),
@@ -1925,6 +1921,7 @@ impl Sql<'_> {
             || vo.admits.is_some()
             || vo.asked_at.is_some()
             || vo.asked_in.is_some()
+            || self.asks_the_twin(vo)
         {
             return None;
         }
@@ -1941,6 +1938,9 @@ impl Sql<'_> {
     }
 
     fn asked_beside(&self, obj: &Object, vo: &ViaObject) -> R<Option<String>> {
+        if self.asks_the_twin(vo) {
+            return Ok(None);
+        }
         let Borrow::Beside { rules, hops } = self.borrow else { return Ok(None) };
         let (Some(hops), Some(other)) = (hops.checked_sub(1), self.s.object_by_name(&vo.object)) else { return Ok(None) };
         let (judge, virt) = (self.borrowed_rule(rules, hops), self.virtual_levels()?);
