@@ -5,7 +5,7 @@ use crate::error::{Error, refuse_any};
 use demesne_gocompat::quote;
 use demesne_syntax::{
     Closure, ExcludedBy, ExcludedUse, Exclusion, ExternalArg, Finding, Grant, Level, Matching, Object, Perm, Projection, Relation, Repr, Require, RoleStore,
-    Spec, Subject, Term, ViaConditions,
+    Spec, Subject, Taken, Term, ViaConditions,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -154,6 +154,9 @@ pub(crate) fn check_object_refs(s: &Spec, b: &mut Binder, o: &Object) {
     for r in &o.relations {
         check_relation_refs(b, o, r);
     }
+    for e in &o.elements {
+        b.req_col(&o.table, &e.col, &format!("{oc} elements {}", e.name));
+    }
     for p in &o.projections {
         for c in &p.columns {
             b.req_col(&o.table, &c.column, &format!("{oc} projection {}", p.name));
@@ -285,13 +288,12 @@ fn check_relation_refs(b: &mut Binder, o: &Object, r: &Relation) {
         Repr::Conditions(c) => check_conditions_refs(b, o, c, &rc),
         Repr::Grant(g) => {
             if b.req_table(&g.table, &rc) {
-                let mut cols = vec![&g.record_col, &g.kind_col, &g.principal_col, &g.access_col];
-                if let Some(d) = &g.discrim_col {
-                    cols.push(d);
-                }
-                for c in cols {
+                for c in [&g.record_col, &g.kind_col, &g.principal_col, &g.access_col].into_iter().chain(&g.discrim_col) {
                     b.req_col(&g.table, c, &rc);
                 }
+            }
+            for held in &g.held {
+                b.req_col(&o.table, &held.within_col, &rc);
             }
         }
         Repr::MemberIn(mi) => {
@@ -437,6 +439,10 @@ fn matched_columns<'a>(p: &'a Projection, m: &'a Matching) -> Vec<&'a String> {
         | Matching::Holds { col, .. }
         | Matching::Starts { col, .. }
         | Matching::Near { col, .. } => vec![col],
+        Matching::Through(through) => match &through.taken {
+            Taken::Window { by } => by.iter().map(|c| &c.column).collect(),
+            _ => Vec::new(),
+        },
         Matching::External { args, .. } => args.iter().filter(|a| !p.given.iter().any(|g| &g.name == *a)).collect(),
         _ => Vec::new(),
     }
@@ -621,6 +627,28 @@ pub(crate) fn exported_columns(s: &Spec, row: &Object) -> BTreeSet<String> {
 #[must_use]
 pub fn exclusion_scope_warnings(s: &Spec, sc: &Schema) -> Vec<String> {
     s.objects.iter().flat_map(|o| o.excluded.iter().flat_map(|u| scope_warnings_of(s, sc, o, u))).collect()
+}
+
+/// Names each column a projection's window is ordered by that may be NULL: a row where it is can be passed over, and nothing says so.
+#[must_use]
+pub fn window_order_warnings(s: &Spec, sc: &Schema) -> Vec<String> {
+    let windows = s.objects.iter().flat_map(|o| o.projections.iter().map(move |p| (o, p))).filter_map(|(o, p)| match &p.through()?.taken {
+        Taken::Window { by } => Some((o, p, by)),
+        _ => None,
+    });
+    windows
+        .flat_map(|(o, p, by)| {
+            let nullable = by.iter().filter_map(|c| sc.column(&o.table, &c.column)).filter(|c| c.nullable);
+            nullable.map(move |c| {
+                format!(
+                    "projection {} takes its window by {}.{}, which may be NULL: a row where it is can be passed over, and nothing says so. Make the column NOT NULL, or order by another",
+                    quote(&p.name),
+                    o.table,
+                    c.name
+                )
+            })
+        })
+        .collect()
 }
 
 fn scope_warnings_of(s: &Spec, sc: &Schema, o: &Object, u: &ExcludedUse) -> Vec<String> {

@@ -311,6 +311,13 @@ fn grant_details(r: &demesne_syntax::ViaGrant) -> Vec<(&'static str, String)> {
         let at = if anyone.at.is_empty() { "every class".to_string() } else { anyone.at.join(", ") };
         details.extend([("Anyone kind", anyone.kind.clone()), ("Anyone at", at)]);
     }
+    for held in &r.held {
+        details.extend([
+            ("Held kind", held.kind.clone()),
+            ("Held by claim", held.claim.clone()),
+            ("Held within", format!("{} from claim {}", held.within_col, held.within_claim)),
+        ]);
+    }
     details
 }
 

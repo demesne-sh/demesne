@@ -118,8 +118,32 @@ at its class, where either can admit there.
 Leaving `read` out of `at` keeps a read a column check: here the application
 sets `visibility` to `public` while a grant to anyone stands, and a list never
 looks a grant up per row. A write or a delete is judged one row at a time, so
-the grant's definer costs little there. The resource-access surface lists both
-kinds among its grant kinds. A grant to anyone has a null principal: the
+the grant's definer costs little there. The resource-access surface lists each
+kind among its grant kinds. A grant to anyone has a null principal: the
 surface's `grant_insert_for` and `revoke_delete_for` take the principal as an
 `Option`, and finding one standing takes a unique key on the grant table that
 treats nulls as equal (`NULLS NOT DISTINCT`).
+
+A grant can also go to whoever holds a word, such as everybody who is signed in:
+
+```demesne context=record-grants-to-anyone
+relation grantee: customer via grant record_acl(record_id, principal_kind, principal_id, access)
+  held "signed_in" by granted_words within team_id from claim team_id
+```
+
+A row whose kind is `signed_in` and whose principal is null admits each caller whose
+`granted_words` claim, a JSON array, lists `signed_in`. `within` holds it to a place: the
+record the grant is on must name no team, or the team of the caller's `team_id` claim. A
+caller with no such claim is admitted only to a record that names none. The record is
+found by the id the term asks by, so with `on <column> or <key>` a copy is judged by the
+place of the record it copies. A relation may have several such lines, one for each kind,
+and each admits at every class. They are arms of the same definer. The object's own scope
+is asked beside a grant as ever, so a word opens no row that the scope keeps shut.
+
+The place is read from the stored row, not from the row as it is being written. An
+`UPDATE` that moves a record to another place is therefore judged, in its `WITH CHECK`
+too, by the place it leaves. Keep the column from being changed by whoever a word lets
+in, with a trigger or a rule of its own.
+
+A list that reads the grant table alone doesn't ask any of this: compare the place there
+too, and by the record's own column, unless a key holds the grant's copy of it to that.

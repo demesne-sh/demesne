@@ -219,6 +219,9 @@ out stay listed too, though the policy refuses them:
 
 - one who is let in by a role or by a grant to anyone. The listing names the
   role, not its people;
+- one who is let in by a grant to whoever holds a word. The listing gives the
+  grant's kind with no principal and says nothing of the place the grant is
+  held to, so a screen that shows it adds the place where the row names one;
 - one excluded by something only a claim says. Write `held <claim> by
   <rolestore>` for roles, and the listing reads who holds one there. It counts
   only a role held for the exclusion's whole scope, since a narrower one is not

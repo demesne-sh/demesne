@@ -103,10 +103,14 @@ fn claims(member: &str, roles: Option<&[&str]>) -> String {
 }
 
 fn rows(db: &mut Client, at: &Schemas, doc: &str, member: &str, roles: Option<&[&str]>, verb: Verb) -> u64 {
+    rows_with(db, at, doc, &claims(member, roles), verb)
+}
+
+fn rows_with(db: &mut Client, at: &Schemas, doc: &str, given: &str, verb: Verb) -> u64 {
     let rows = &at.rows;
     let mut tx = db.transaction().expect("a transaction");
     tx.batch_execute("SET LOCAL ROLE gr_caller").expect("the caller role");
-    tx.execute("SELECT set_config('request.jwt.claims', $1, true)", &[&claims(member, roles)]).expect("the claims");
+    tx.execute("SELECT set_config('request.jwt.claims', $1, true)", &[&given]).expect("the claims");
     let n = match verb {
         Verb::Read => tx.query(&format!("SELECT id FROM {rows}.docs WHERE id = $1"), &[&doc]).expect("the read").len() as u64,
         Verb::Update => tx.execute(&format!("UPDATE {rows}.docs SET status = 'edited' WHERE id = $1"), &[&doc]).expect("the update"),
@@ -251,4 +255,53 @@ fn a_grant_to_anyone_is_given_once_and_revoked_through_the_surface() {
     let (sql, args) = surface.revoke_delete_for("d_roles", "role", Some("r_write"), "");
     let params: Vec<&(dyn postgres::types::ToSql + Sync)> = args.iter().map(|a| a as &(dyn postgres::types::ToSql + Sync)).collect();
     assert_eq!(db.execute(&sql, &params).expect("a role's revoke"), 1, "a named principal is revoked as before: {sql}");
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_grant_to_who_holds_a_word_opens_what_is_at_the_callers_place_or_at_none() {
+    let mut db = connect();
+    let words = "    held \"signed_in\" by words within org_id from claim org_id\n    held \"account\" by words within org_id from claim org_id\n    read admits write, delete";
+    let at = install_spec(&mut db, &SPEC.replacen("    read admits write, delete", words, 1), "words", false);
+    let rows = &at.rows;
+    db.batch_execute(&format!(
+        "ALTER TABLE {rows}.docs ADD COLUMN org_id text;
+         INSERT INTO {rows}.docs (id, tenant_id, project_id, owner_id, visibility, status, org_id) VALUES
+           ('w_none', 't1', 'p1', 'm_owner', 'private', 'open', NULL), ('w_a', 't1', 'p1', 'm_owner', 'private', 'open', 'a'),
+           ('w_named', 't1', 'p1', 'm_owner', 'private', 'open', NULL), ('w_far', 't1', 'p2', 'm_owner', 'private', 'open', NULL);
+         INSERT INTO {rows}.doc_acl (resource, doc_id, principal_kind, principal_id, access)
+           SELECT 'doc', d, k, NULL, x FROM (VALUES ('w_none', 'signed_in', 'read'), ('w_none', 'account', 'write'), ('w_a', 'signed_in', 'write'), ('w_a', 'account', 'delete'), ('w_far', 'signed_in', 'read')) AS g(d, k, x);
+         INSERT INTO {rows}.doc_acl (resource, doc_id, principal_kind, principal_id, access) VALUES ('doc', 'w_named', 'signed_in', 'm_b', 'write')"
+    ))
+    .expect("the rows");
+    let unset: bool = {
+        let mut tx = db.transaction().expect("a transaction");
+        tx.execute("SELECT set_config('request.jwt.claims', '', true)", &[]).expect("no claims");
+        tx.query_one(&format!("SELECT {}.doc_acl_grants_doc_to_role_or_anyone('w_none', 'read')", at.auth), &[]).expect("the call answers").get(0)
+    };
+    assert!(!unset, "a request with no claims holds no word, and is answered");
+    let mut failures = Vec::new();
+    for (doc, words, org, what, want) in [
+        ("w_none", r#""words":["signed_in"]"#, None, "a word opens what names no place", [1, 0, 0]),
+        ("w_none", r#""words":["signed_in"]"#, Some("a"), "from a place too", [1, 0, 0]),
+        ("w_none", r#""words":["account"]"#, Some("b"), "each word at the classes granted to it", [1, 1, 0]),
+        ("w_none", r#""words":["account","signed_in"]"#, None, "and both together", [1, 1, 0]),
+        ("w_none", r#""words":["other"]"#, None, "another word opens nothing", [0, 0, 0]),
+        ("w_none", r#""words":[]"#, None, "nor does none", [0, 0, 0]),
+        ("w_none", r#""other":["signed_in"]"#, None, "nor a request without the claim", [0, 0, 0]),
+        ("w_a", r#""words":["signed_in"]"#, Some("a"), "what is at a place opens there", [1, 1, 0]),
+        ("w_a", r#""words":["account"]"#, Some("a"), "at the class granted", [1, 0, 1]),
+        ("w_a", r#""words":["signed_in","account"]"#, Some("b"), "and not from another", [0, 0, 0]),
+        ("w_a", r#""words":["signed_in","account"]"#, None, "nor from none", [0, 0, 0]),
+        ("w_named", r#""words":["signed_in"]"#, None, "a row of the kind that names a principal opens nothing", [0, 0, 0]),
+        ("w_far", r#""words":["signed_in"]"#, None, "a word opens nothing the object's scope keeps shut", [0, 0, 0]),
+    ] {
+        let place = org.map(|o| format!(r#","org_id":"{o}""#)).unwrap_or_default();
+        let given = format!(r#"{{"member_id":"m_b","tenant_id":"t1","project_id":"p1",{words}{place}}}"#);
+        let got = [Verb::Read, Verb::Update, Verb::Delete].map(|v| rows_with(&mut db, &at, doc, &given, v));
+        if got != want {
+            failures.push(format!("{doc} {words} at {org:?}: {what}: read/update/delete gave {got:?}, want {want:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

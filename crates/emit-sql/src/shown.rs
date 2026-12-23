@@ -1,6 +1,6 @@
 use crate::write_reach::{DNF_LIMIT, Expr, Implications};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TooLarge;
@@ -79,6 +79,26 @@ impl Held {
     }
 }
 
+#[derive(Default)]
+struct AsWritten(HashMap<(*const Held, *const Wanted), bool>);
+
+impl AsWritten {
+    fn meets(&mut self, held: &Held, wanted: &Wanted) -> bool {
+        let pair = (std::ptr::from_ref(held), std::ptr::from_ref(wanted));
+        if let Some(known) = self.0.get(&pair) {
+            return *known;
+        }
+        let by_part = match wanted {
+            Wanted::Literal(i) => held.given.contains(i),
+            Wanted::All(kids) => kids.iter().all(|k| self.meets(held, k)),
+            Wanted::Any(kids) => kids.iter().any(|k| self.meets(held, k)),
+        };
+        let meets = by_part || held.choices.iter().any(|ways| ways.iter().all(|way| self.meets(way, wanted)));
+        self.0.insert(pair, meets);
+        meets
+    }
+}
+
 pub(crate) struct Shown<'a> {
     imp: &'a Implications<'a>,
     literals: BTreeMap<Literal, usize>,
@@ -95,8 +115,11 @@ impl<'a> Shown<'a> {
 
     pub(crate) fn every_way(&self, all: &[&Expr]) -> Result<Asked, TooLarge> {
         let held = Held::all(all.iter().map(|e| self.held(e, false)));
-        let shown = self.each_choice(&held.given, held.choices.iter().collect(), &mut { DNF_LIMIT })?;
-        Ok(if shown { Asked::Shown } else { Asked::NotShown })
+        match self.each_choice(&held.given, held.choices.iter().collect(), &mut { DNF_LIMIT }) {
+            Ok(shown) => Ok(if shown { Asked::Shown } else { Asked::NotShown }),
+            Err(TooLarge) if AsWritten::default().meets(&held, &self.wanted) => Ok(Asked::Shown),
+            Err(TooLarge) => Err(TooLarge),
+        }
     }
 
     fn gives(&self, neg: bool, atom: &str) -> Given {
@@ -138,7 +161,7 @@ impl<'a> Shown<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Asked, Shown};
+    use super::{AsWritten, Asked, Held, Shown, TooLarge};
     use crate::write_reach::{Expr, Implications, implications};
     use std::collections::BTreeSet;
 
@@ -191,7 +214,7 @@ mod tests {
         let imp = implications(&spec);
         assert!(imp.atom(ATOMS[4], ATOMS[5]) && !imp.atom(ATOMS[5], ATOMS[4]), "writing implies reading, and not the other way");
         let mut draw = Draw(7);
-        let mut met = [0usize; 2];
+        let (mut met, mut written) = ([0usize; 2], 0usize);
         for _ in 0..20_000 {
             let (write, requirement, rule) = (draw.expr(3), draw.expr(2), draw.expr(3));
             let (held, wanted) = (ways(&Expr::And(vec![write.clone(), requirement.clone()]), false), ways(&rule, false));
@@ -201,9 +224,14 @@ mod tests {
             let by_hand = held.iter().all(|h| wanted.iter().any(|w| gives(&imp, h, w)));
             let asked = Shown::by(&imp, &rule).every_way(&[&write, &requirement]);
             assert_eq!(asked, Ok(if by_hand { Asked::Shown } else { Asked::NotShown }), "{write:?} with {requirement:?} against {rule:?}");
+            let shown = Shown::by(&imp, &rule);
+            let as_written = AsWritten::default().meets(&Held::all([&write, &requirement].iter().map(|e| shown.held(e, false))), &shown.wanted);
+            assert!(by_hand || !as_written, "as written it shows what it doesn't: {write:?} with {requirement:?} against {rule:?}");
+            written += usize::from(as_written);
             met[usize::from(by_hand)] += 1;
         }
         assert!(met.iter().all(|n| *n > 1_000), "both answers must be met often: {met:?}");
+        assert!(written > 1_000, "what is shown as written must be met often: {written}");
     }
 
     #[test]
@@ -220,5 +248,28 @@ mod tests {
             }
             assert_eq!(Shown::by(&imp, &more).every_way(&[&requirement]), Ok(Asked::NotShown), "{pairs} pairs with a write that can hold");
         }
+    }
+
+    #[test]
+    fn a_rule_too_large_to_write_out_is_shown_where_it_is_one_of_the_ways_as_written() {
+        let atom = |a: String| Expr::Atom(a);
+        let spec = demesne_syntax::parse("topology { level space }").expect("the spec parses");
+        let imp = implications(&spec);
+        let pairs =
+            |n: usize| (0..n).map(|i| Expr::Or(vec![atom(format!("p{i}")), Expr::And(vec![atom(format!("q{i}")), atom(format!("r{i}"))])])).collect::<Vec<_>>();
+        let rule = Expr::Or(vec![atom("other".into()), Expr::Or(vec![Expr::And(pairs(40)), Expr::Not(Box::new(atom("n".into())))])]);
+        let asked = |held: &Expr| Shown::by(&imp, &rule).every_way(&[held]);
+        assert_eq!(asked(&Expr::And(pairs(40))), Ok(Asked::Shown), "the way itself");
+        assert_eq!(asked(&Expr::And(pairs(41))), Ok(Asked::Shown), "and with more asked");
+        assert_eq!(asked(&Expr::Or(vec![Expr::And(pairs(40)), atom("other".into())])), Ok(Asked::Shown), "either of two ways");
+        assert_ne!(asked(&Expr::And(pairs(39))), Ok(Asked::Shown), "with less asked");
+        let mut wider = pairs(40);
+        wider[20] = Expr::Or(vec![atom("p20".into()), atom("q20".into())]);
+        assert_ne!(asked(&Expr::And(wider)), Ok(Asked::Shown), "with a part of one way left out");
+        let far = Expr::Or(vec![Expr::And(pairs(40)), atom("n".into())]);
+        assert_ne!(asked(&far), Ok(Asked::Shown), "with a way that only its opposite has");
+        let same = Expr::And((0..12).map(|i| Expr::Or(vec![atom(format!("p{i}")), atom(format!("q{i}"))])).chain([atom("a".into())]).collect());
+        let split = Expr::Or(["p0", "q0"].map(|x| Expr::And(vec![atom(x.into()), same.clone()])).to_vec());
+        assert_eq!(Shown::by(&imp, &split).every_way(&[&same]), Err(TooLarge), "what only writing it out would show is still too large");
     }
 }

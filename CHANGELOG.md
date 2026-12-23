@@ -1,5 +1,50 @@
 # Changelog
 
+## v20.0.0
+
+### A projection can take a window of rows through a chain
+
+`through <composition> window by <column> <type> [descending], …` makes a projection
+answer which of a number of rows reach a row the caller is shown, with those rows, and
+where it stopped looking. The rows are taken in order before any far row is judged, so
+the work is bounded by the window. A second function, `<name>_back`, takes them in the
+reverse order. `through <composition> sample <rows>` answers one word of the first rows:
+`few`, `all` or `some`. See `docs/projections.md`. In the syntax crate `Matching` has the
+variant `Through`, with the types `Through`, `Taken` and `WindowColumn` and the methods
+`Projection::through` and `Projection::functions`.
+
+### A generated column can be worked out by the elements a row holds
+
+`elements <function> = <column> prefix "<text>" [except …] joined` makes an immutable
+function that joins those elements into one text, and `any` one that says whether there
+is one. See `docs/array-permissions.md`. **Breaking for code that builds the syntax tree
+or a `GenFn`:** `Object` has the field `elements`, a list of `ElementsFn`, and `GenFn` has
+`volatility`, a `Volatility`, in place of the field `volatile`. A spec that writes neither compiles to the same SQL.
+
+### A projection whose function's name Postgres would cut is refused
+
+Postgres keeps 63 bytes of a name. A projection with a longer one is refused, and so is a
+window whose second function, `<name>_back`, would have one. `demesne validate` with a
+database warns of a window ordered by a column that may be null.
+
+### Long rules are compared as they are written
+
+What a composition's `asks` names must admit nobody whom the `require` refuses, and a
+write must reach only rows that a read shows. Both were refused where the rules had more
+than 512 ways to hold. Past 512 ways they are now compared as they are written, and
+refused only where that doesn't show it either. So a rule that is one of the other's
+alternatives, or asks more than one of them, is taken whatever its length.
+
+### A grant can go to whoever holds a word
+
+`held "<kind>" by <claim> within <column> from claim <claim>` in a `via grant` relation
+admits, by a grant row of that kind with no principal, each caller whose first claim
+lists the kind, where the row the grant is on names no place in the column or names the
+one the caller stands at. See `docs/spec-language.md`. **Breaking for code that builds
+the syntax tree:** `ViaGrant` has the field `held`, a list of `GrantHeld`. An access
+class named `held` can no longer begin an `admits` clause, as one named `role` or
+`anyone` can't. Any other spec that doesn't write it compiles to the same SQL.
+
 ## v19.0.0
 
 ### A hop can ask a rule of the row it names

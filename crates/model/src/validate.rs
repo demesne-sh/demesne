@@ -12,8 +12,8 @@ use crate::vocab::to_runtime;
 use demesne_gocompat::{fmt_slice, quote};
 use demesne_syntax::{
     Admit, ArgSrc, Changelog, DeclaredScope, DeclaredSource, ExcludedBy, ExcludedScopes, Exclusion, Finding, Grant, GrantUse, Level, Marker, MarkerClosure,
-    Matching, Object, Perm, PermNode, PermissionExport, PointCheck, ProbeAnswer, Projection, Quantifier, Relation, Repr, Require, RequiredOf, Spec, Subject,
-    Term, TextLanguage, TrackOwner, ViaClosure, ViaComposition, ViaGrant, ViaMemberIn, ViaObject, Vocabulary,
+    Matching, Object, Perm, PermNode, PermissionExport, PointCheck, ProbeAnswer, Projection, Quantifier, Relation, Repr, Require, RequiredOf, SomeScope, Spec,
+    Subject, Taken, Term, TextLanguage, Through, TrackOwner, ViaClosure, ViaComposition, ViaGrant, ViaMemberIn, ViaObject, Vocabulary, WindowColumn,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -96,6 +96,7 @@ pub fn validate_structure(s: &Spec) -> Structure {
     errs.extend(validate_probes(s));
     errs.extend(validate_nearests(s));
     errs.extend(validate_projections(s));
+    errs.extend(validate_elements(s));
     errs.extend(crate::listed::validate_listed(s));
     errs.extend(validate_point_checks(s));
     errs.extend(validate_markers(s));
@@ -687,10 +688,11 @@ fn check_grant_principals(o: &Object, r: &Relation, g: &ViaGrant) -> Vec<Finding
     let mut errs = Vec::new();
     let mut kinds: Vec<(&str, &str)> = r.types.iter().map(|t| (t.as_str(), "names a subject")).collect();
     kinds.extend(g.group_kind_val.as_deref().map(|k| (k, "marks a grant to a group")));
-    let clauses = [
+    let mut clauses = vec![
         ("role", g.role.as_ref().map(|role| role.kind.as_str()), "marks a grant to a role"),
         ("anyone", g.anyone.as_ref().map(|anyone| anyone.kind.as_str()), "marks a grant to anyone"),
     ];
+    clauses.extend(g.held.iter().map(|held| ("held", Some(held.kind.as_str()), "marks a grant to who holds a word")));
     for (clause, kind, marks) in clauses {
         let Some(kind) = kind else { continue };
         if kind.is_empty() {
@@ -711,14 +713,17 @@ fn check_grant_principals(o: &Object, r: &Relation, g: &ViaGrant) -> Vec<Finding
             }
         }
     }
-    if (g.role.is_some() || g.anyone.is_some()) && r.types.iter().skip(1).any(|t| t == GRANT_TO_ROLE_OR_ANYONE) {
+    if g.goes_beyond_subjects() && r.types.iter().skip(1).any(|t| t == GRANT_TO_ROLE_OR_ANYONE) {
         errs.push(at(format!(
-            "names the subject {} beside grants to a role or to anyone — their functions would share a name; rename the subject",
+            "names the subject {} beside grants to a role, to anyone or to who holds a word — their functions would share a name; rename the subject",
             quote(GRANT_TO_ROLE_OR_ANYONE)
         )));
     }
-    if g.is_async && (g.role.is_some() || g.anyone.is_some()) {
-        errs.push(at("is `async` with grants to a role or to anyone — the async index answers one principal's rows, and these grants name none".into()));
+    if g.is_async && g.goes_beyond_subjects() {
+        errs.push(at(
+            "is `async` with grants to a role, to anyone or to who holds a word — the async index answers one principal's rows, and these grants name none"
+                .into(),
+        ));
     }
     errs
 }
@@ -2801,6 +2806,9 @@ fn validate_projections(s: &Spec) -> Vec<Finding> {
         if !names.insert(p.name.clone()) {
             errs.push(at("shares its name with another generated function of the spec".into()));
         }
+        for name in p.functions().iter().filter(|name| name.len() > NAME_BYTES) {
+            errs.push(at(format!("makes {}, whose name is {} bytes, and Postgres cuts one at {NAME_BYTES}", quote(name), name.len())));
+        }
         let mut returned = HashSet::new();
         for c in &p.columns {
             if !returned.insert(c.name.as_deref().unwrap_or(&c.column)) {
@@ -2811,6 +2819,12 @@ fn validate_projections(s: &Spec) -> Vec<Finding> {
             }
         }
         errs.extend(projection_value_faults(s, p).into_iter().map(at));
+        if let Some(through) = p.through() {
+            for name in p.functions().into_iter().skip(1).filter(|name| !names.insert(name.clone())) {
+                errs.push(at(format!("makes {} for its window's other order, a name another generated function of the spec has", quote(&name))));
+            }
+            errs.extend(through_faults(obj, p, through).into_iter().map(at));
+        }
         let pm = p.admit().perm("select");
         errs.extend(check_perm_polarity(obj, &pm));
         errs.extend(excluded_faults(s, obj, &p.tree, false, true).into_iter().map(at));
@@ -2854,6 +2868,72 @@ fn reasons_alone(n: &PermNode) -> bool {
         PermNode::And(kids) => kids.iter().all(reasons_alone) || kids.iter().any(|k| k.term().is_none() && reasons_alone(k)),
         PermNode::Or(kids) => kids.iter().any(reasons_alone),
     }
+}
+
+fn validate_elements(s: &Spec) -> Vec<Finding> {
+    let mut errs = Vec::new();
+    let taken = |o: &Object| -> Vec<String> {
+        let named = o.exports.iter().map(|e| &e.name).chain(o.probes.iter().map(|p| &p.name)).chain(o.nearests.iter().map(|n| &n.name));
+        named.chain(o.point_checks.iter().map(|c| &c.name)).cloned().chain(o.projections.iter().flat_map(Projection::functions)).collect()
+    };
+    let mut names: HashSet<String> = s.objects.iter().flat_map(taken).collect();
+    for (obj, e) in s.objects.iter().flat_map(|o| o.elements.iter().map(move |e| (o, e))) {
+        let mut at = |msg: String| errs.push(Finding::at(e.pos.line, format!("elements {} {msg}", quote(&e.name))));
+        if !names.insert(e.name.clone()) {
+            at("shares its name with another generated function of the spec".into());
+        }
+        if e.name.len() > NAME_BYTES {
+            at(format!("has a name of {} bytes, and Postgres cuts one at {NAME_BYTES}", e.name.len()));
+        }
+        let trees = obj.perms.iter().map(|p| &p.tree).chain(obj.requires.iter().map(|r| &r.tree)).chain(obj.admits.iter().map(|a| &a.tree));
+        let reads = |scope: &SomeScope| scope.col == e.col && scope.prefix.as_ref() == Some(&e.prefix);
+        if !trees.flat_map(PermNode::leaves_deep).filter_map(Term::some_scope).any(reads) {
+            at(format!("looks at the elements of {} that start with {}, and no `some` of the object binds those", quote(&e.col), quote(&e.prefix)));
+        }
+        for except in e.except.iter().filter(|x| !x.text().starts_with(&e.prefix)) {
+            at(format!("passes over {}, which doesn't start with {}", quote(except.text()), quote(&e.prefix)));
+        }
+    }
+    errs
+}
+
+fn through_faults(obj: &Object, p: &Projection, through: &Through) -> Vec<String> {
+    let (mut faults, pk) = (Vec::new(), obj.pk());
+    match obj.relations.iter().find(|r| r.name == through.relation).map(|r| &r.repr) {
+        Some(Repr::Composition(_)) => {}
+        Some(_) => faults.push(format!("goes through {}, which is no `via composition` of the object", quote(&through.relation))),
+        None => faults.push(format!("goes through {}, which the object doesn't declare", quote(&through.relation))),
+    }
+    let key = match p.columns.as_slice() {
+        [key] if key.column == pk && key.name.is_none() => Some(key),
+        _ => {
+            faults.push(format!("goes through a chain, so it returns {} and nothing else", quote(pk)));
+            None
+        }
+    };
+    match &through.taken {
+        Taken::Window { by } => {
+            if by.last().is_none_or(|last| last.column != pk || key.is_some_and(|key| key.ty != last.ty)) {
+                faults.push(format!("takes a window that doesn't end by {} as it returns it: rows alike in the rest would be passed over", quote(pk)));
+            }
+            let mut ordered = HashSet::new();
+            for c in by {
+                if !ordered.insert(&c.column) {
+                    faults.push(format!("takes its window by {} twice", quote(&c.column)));
+                }
+                if !EXPORT_PARAMETER_TYPES.contains(&c.ty.as_str()) {
+                    faults.push(format!("takes its window by {} of unsupported type {}", quote(&c.column), quote(&c.ty)));
+                }
+            }
+            let own: Vec<String> = by.iter().map(WindowColumn::parameter).chain(["p_most".to_string()]).collect();
+            faults.extend(
+                p.given.iter().filter(|g| own.contains(&g.parameter())).map(|g| format!("takes {}, the name of a parameter its window has", quote(&g.name))),
+            );
+        }
+        Taken::Sample { rows: 0 } => faults.push("looks at a sample of no rows".into()),
+        _ => {}
+    }
+    faults
 }
 
 fn projection_value_faults(s: &Spec, p: &Projection) -> Vec<String> {

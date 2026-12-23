@@ -82,7 +82,9 @@ fn refused(obj: &Object, r: &Relation, ask: &FarEndAsk, shown: Result<Asked, Too
             "{permission} admits a caller whom `require {require}` refuses: write into {permission} what `require {require}` asks, following a chain only where it does, over the same table and slot"
         ),
         Err(TooLarge) => {
-            format!("the two expand past {DNF_LIMIT} conjunctions, too many to check that {permission} admits nobody whom `require {require}` refuses")
+            format!(
+                "the two expand past {DNF_LIMIT} conjunctions, too many to check that {permission} admits nobody whom `require {require}` refuses: write {permission} as one of the alternatives of `require {require}`, word for word but for the chains it follows, and it is compared as written"
+            )
         }
     };
     Some(Finding::at(r.pos.line, format!("object {}: relation {} asks {permission} for {op} in place of `require {require}`, but {why}", obj.name, r.name)))

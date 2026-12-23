@@ -30,7 +30,7 @@ fn install_spec(db: &mut Client, at: &str, src: &str) {
         "DROP SCHEMA IF EXISTS {at}_rows CASCADE; DROP SCHEMA IF EXISTS {at}_auth CASCADE; CREATE SCHEMA {at}_rows; CREATE SCHEMA {at}_auth;
          DO $$ BEGIN CREATE ROLE {at}_caller NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$;
          SET search_path = {at}_rows;
-         CREATE TABLE docs (id text PRIMARY KEY, estate_id text, rules_live text[], root_id text REFERENCES docs ON DELETE CASCADE);
+         CREATE TABLE docs (id text PRIMARY KEY, estate_id text, rules_live text[], root_id text REFERENCES docs ON DELETE CASCADE, made integer, alone text);
          CREATE TABLE rule_slots (rule text, role text, kind text, param text);
          CREATE TABLE doc_shares (member_id text, doc_id text, rule text);
          CREATE TABLE doc_routes (below_id text REFERENCES docs ON DELETE CASCADE, above_id text REFERENCES docs ON DELETE CASCADE, chain text, field text, trail text);
@@ -290,4 +290,186 @@ fn a_copy_is_asked_by_its_records_grants_in_a_rule_alone() {
     }
     dropped(&mut db, at);
     dropped(&mut db, by_id);
+}
+
+fn install_through(db: &mut Client, at: &str) {
+    let rule = "@within(estate) and @claim(\"estate_id\", \"e1\") and @row(alone, \"true\")";
+    let made = format!(
+        "  projection lent_ids(id text) through lent window by made integer descending, id text = {rule}\n  projection lent_old(id text) through lent window by made integer, id text = {rule}\n  projection lent_word(id text) through lent sample 5 = {rule}\n  permission may_pass"
+    );
+    install_spec(db, at, &spec(at, "asks may_pass for select").replacen("  permission may_pass", &made, 1));
+    db.batch_execute(&format!("UPDATE docs SET made = length(id) % 3, alone = 'true'; CREATE FUNCTION {at}_auth.every_doc() RETURNS SETOF {at}_rows.docs LANGUAGE sql SECURITY DEFINER AS 'SELECT * FROM {at}_rows.docs'; GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA {at}_auth TO {at}_caller"))
+        .expect("the order and the leave to call");
+}
+
+type Place = Option<(i32, String)>;
+
+const ORDERS: [(&str, &str); 4] =
+    [("lent_ids", "made DESC, id"), ("lent_ids_back", "made, id DESC"), ("lent_old", "made, id"), ("lent_old_back", "made DESC, id DESC")];
+
+fn window(db: &mut Client, at: &str, before: &str, who: &str, (name, most): (&str, i32), from: &Place) -> (Vec<String>, bool, Place) {
+    let place = from.as_ref().map_or("NULL, NULL".to_string(), |(made, id)| format!("{made}, '{id}'"));
+    let sql = format!(
+        "SELECT concat_ws('|', (SELECT string_agg(i || '<' || f, ',') FROM unnest(ids, far_ids) AS u(i, f)), 'end ' || ended, 'at ' || stopped_made, 'id ' || stopped_id) FROM {at}_auth.{name}({place}, {most})"
+    );
+    let answers = tried(db, at, before, who, &sql);
+    let answer = answers.first().expect("one answer").clone();
+    let of = |what: &str| answer.split('|').find_map(|part| part.strip_prefix(what)).map(str::to_owned);
+    let pairs = answer.split('|').filter(|part| part.contains('<')).flat_map(|part| part.split(',')).map(str::to_owned).collect();
+    let place = of("at ").zip(of("id ")).map(|(made, id)| (made.parse().expect("the order's number"), id));
+    (pairs, of("end ").as_deref() == Some("true"), place)
+}
+
+const HOPS: &str = "UPDATE doc_routes SET trail = 'far' WHERE below_id = 'unless_one'; INSERT INTO trail_hops VALUES ('far', 'deeper', 'org.edge', 'live', 'team'), ('far', 'deeper', 'org.edge', 'live', 'none')";
+
+fn found_by_windows(db: &mut Client, at: &str, before: &str, who: &str, by: (&str, i32)) -> BTreeSet<String> {
+    let (mut found, mut from) = (BTreeSet::new(), None);
+    for _ in 0..20 {
+        let (pairs, ended, stopped) = window(db, at, before, who, by, &from);
+        found.extend(pairs.iter().map(|pair| pair.split('<').next().expect("a row").to_owned()));
+        assert_eq!(ended, stopped.is_none(), "an answer says where it stopped, or that it ended");
+        if ended {
+            return found;
+        }
+        from = stopped;
+    }
+    panic!("{by:?} goes on after 20 windows");
+}
+
+fn stops_of(db: &mut Client, at: &str, before: &str, by: (&str, i32)) -> Vec<String> {
+    let (mut stops, mut from) = (Vec::new(), None);
+    while let (_, false, Some(place)) = window(db, at, before, "ann", by, &from) {
+        stops.push(place.1.clone());
+        assert!(stops.len() <= 11, "{by:?} goes on: {stops:?}");
+        from = Some(place);
+    }
+    stops
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_window_names_the_rows_the_chain_lets_the_caller_reach_whatever_its_size_and_direction() {
+    let (mut db, at) = (connect(), "demesne_through");
+    install_through(&mut db, at);
+    let mut named = 0;
+    for (before, who) in ["", SOURCE_BORROWS, HOPS].into_iter().flat_map(|before| ["ann", "bob", "cat", "dan"].map(|who| (before, who))) {
+        let reached = tried(
+            &mut db,
+            at,
+            before,
+            who,
+            &format!(
+                "SELECT id FROM unnest(ARRAY['source', 'lender', 'borrower', 'deeper', 'barring', 'under_barring', 'unless_one', 'unless_two', 'unless_none', 'unless_elsewhere', 'unless_org']) AS id WHERE {at}_auth.doc_composition_lent(id, 'read', 'team')"
+            ),
+        );
+        for (name, most) in ORDERS.into_iter().map(|(name, _)| name).flat_map(|name| [1, 3, 11, 50].map(|most| (name, most))) {
+            let found = found_by_windows(&mut db, at, before, who, (name, most));
+            assert_eq!(found, reached, "{who}, {name} by {most}, after {before:?}");
+        }
+        named += reached.len();
+    }
+    assert!(named > 0, "somebody reaches something");
+    dropped(&mut db, at);
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_window_names_each_far_row_shown_and_stops_at_the_last_row_it_looked_at() {
+    let (mut db, at) = (connect(), "demesne_through_stop");
+    install_through(&mut db, at);
+    let pairs = |found: (Vec<String>, bool, Place)| found.0;
+    let all = pairs(window(&mut db, at, "", "ann", ("lent_ids", 50), &None));
+    assert!(["unless_two<deeper", "unless_two<source"].iter().all(|pair| all.iter().any(|p| p == pair)), "both far rows are named: {all:?}");
+    let bob = pairs(window(&mut db, at, "", "bob", ("lent_ids", 50), &None));
+    assert!(
+        bob.iter().any(|p| p == "unless_two<deeper") && !bob.iter().any(|p| p.ends_with("<source")),
+        "a far row the caller isn't shown is not named: {bob:?}"
+    );
+    let order = "UPDATE docs SET made = 1; UPDATE docs SET made = 9 WHERE id = 'source'; UPDATE docs SET made = 0 WHERE id = 'deeper'";
+    let newest = window(&mut db, at, order, "bob", ("lent_ids", 1), &None);
+    assert_eq!(newest, (vec![], false, Some((9, "source".into()))), "the last row looked at, though the caller isn't shown it");
+    let oldest = window(&mut db, at, order, "bob", ("lent_ids_back", 1), &None);
+    assert_eq!(oldest.2, Some((0, "deeper".into())), "the other order begins at the other end");
+    let elsewhere = window(&mut db, at, "UPDATE docs SET estate_id = 'e2'", "ann", ("lent_ids", 1), &None);
+    assert_eq!(elsewhere, (vec![], true, None), "rows of another estate are not looked at");
+    let unmarked = window(&mut db, at, "UPDATE docs SET alone = 'false'", "ann", ("lent_ids", 1), &None);
+    assert_eq!(unmarked, (vec![], true, None), "nor rows the rule leaves out");
+    for (what, args) in
+        [("no rows", "NULL, NULL, 0"), ("no number", "NULL, NULL, NULL"), ("half a place", "1, NULL, 5"), ("the other half", "NULL, 'source', 5")]
+    {
+        for (name, _) in ORDERS {
+            let refused = db.query(&format!("SELECT * FROM {at}_auth.{name}({args})"), &[]).map(|_| ()).expect_err(what);
+            assert_eq!(refused.code().map(postgres::error::SqlState::code), Some("22023"), "{what}: {refused}");
+        }
+    }
+    dropped(&mut db, at);
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_sample_says_whether_every_row_of_it_reaches_one_the_caller_is_shown() {
+    let (mut db, at) = (connect(), "demesne_through_word");
+    install_through(&mut db, at);
+    let only = |ids: &str| format!("UPDATE docs SET alone = CASE WHEN id IN ({ids}) THEN 'true' ELSE 'false' END");
+    let (reached, one_not) = ("'lender', 'borrower', 'barring', 'unless_one', 'unless_two'", "'lender', 'borrower', 'barring', 'unless_one', 'source'");
+    for (what, ids, who, want) in [
+        ("every one reaches a row ann is shown", reached, "ann", "all"),
+        ("bob isn't shown the source", reached, "bob", "some"),
+        ("a row with no chain counts as not reached", one_not, "ann", "some"),
+        ("one row fewer than the sample", "'lender', 'borrower', 'barring', 'unless_one'", "ann", "few"),
+        ("no row at all", "''", "ann", "few"),
+    ] {
+        let said = tried(&mut db, at, &only(ids), who, &format!("SELECT {at}_auth.lent_word()"));
+        assert_eq!(said.into_iter().collect::<Vec<_>>(), [want], "{what}");
+    }
+    dropped(&mut db, at);
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_window_passes_each_row_once_in_its_order_where_many_are_made_at_one_moment() {
+    let (mut db, at) = (connect(), "demesne_through_ties");
+    install_through(&mut db, at);
+    for before in ["UPDATE docs SET made = 1", ""] {
+        for (name, order) in ORDERS {
+            let all = tried(&mut db, at, before, "ann", &format!("SELECT string_agg(id, ',' ORDER BY {order}) FROM {at}_auth.every_doc()"));
+            let want: Vec<String> = all.first().expect("the rows in order").split(',').map(str::to_owned).collect();
+            assert_eq!(want.len(), 11, "every row, seen or not");
+            for most in [1, 2, 5] {
+                let stops = stops_of(&mut db, at, before, (name, most));
+                let passed: Vec<String> = want.chunks_exact(usize::try_from(most).expect("a size")).filter_map(|w| w.last().cloned()).collect();
+                assert_eq!(stops, passed, "{name} by {most}, after {before:?}");
+            }
+        }
+    }
+    dropped(&mut db, at);
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_generated_column_is_worked_out_by_the_elements_a_row_holds() {
+    let (mut db, at) = (connect(), "demesne_elements");
+    let lines = "  elements ways = rules_live prefix \"read.\" joined\n  elements others = rules_live prefix \"read.\" except prefix \"read.s.\", \"read.standard\" any\n  permission may_pass";
+    install_spec(&mut db, at, &spec(at, "asks may_pass for select").replacen("  permission may_pass", lines, 1));
+    db.batch_execute(&format!(
+        "ALTER TABLE {at}_rows.docs ADD COLUMN ways text NOT NULL GENERATED ALWAYS AS ({at}_auth.ways(rules_live)) STORED, ADD COLUMN others boolean NOT NULL GENERATED ALWAYS AS ({at}_auth.others(rules_live)) STORED; GRANT INSERT, UPDATE ON {at}_rows.docs TO {at}_caller"
+    ))
+    .expect("the columns");
+    for (what, elements, ways, others) in [
+        ("none", "NULL", "", false),
+        ("an empty one", "'{}'", "", false),
+        ("each once, in byte order, without the rest", "'{write.a,read.b,read.B,read.a,read.b,org.a,borrowed}'", "read.B read.a read.b", true),
+        ("a null among them", "ARRAY[NULL, 'read.a']", "read.a", true),
+        ("those passed over", "'{read.s.x,read.standard}'", "read.s.x read.standard", false),
+        ("one beside them", "'{read.s.x,read.standard,read.standards}'", "read.s.x read.standard read.standards", true),
+        ("one that only holds the prefix", "'{x.read.a}'", "", false),
+    ] {
+        let row = db.query_one(&format!("UPDATE {at}_rows.docs SET rules_live = {elements} WHERE id = 'source' RETURNING ways, others"), &[]).expect(what);
+        assert_eq!((row.get::<_, &str>(0), row.get::<_, bool>(1)), (ways, others), "{what}");
+    }
+    let mut tx = db.transaction().expect("a transaction");
+    tx.batch_execute(&format!("ALTER TABLE {at}_rows.docs DISABLE ROW LEVEL SECURITY; SET LOCAL ROLE {at}_caller; INSERT INTO {at}_rows.docs (id, estate_id, rules_live) VALUES ('new', 'e1', '{{read.a}}')"))
+        .expect("whoever writes a row may run what its columns call");
+    tx.rollback().expect("rollback");
+    dropped(&mut db, at);
 }

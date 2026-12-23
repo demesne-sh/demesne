@@ -359,6 +359,10 @@ pub(crate) fn first_of(row: &str, column: &str, key: &str) -> String {
     format!("COALESCE({row}.{column}, {row}.{key})")
 }
 
+pub(crate) fn kind_filter(vc: &ViaComposition) -> String {
+    vc.kind_col.as_ref().map(|k| format!(" AND e.{k} = {}", quote_literal(vc.kind_val.as_deref().unwrap_or("")))).unwrap_or_default()
+}
+
 pub(crate) fn asked_by(row: &str, vc: &ViaComposition, pk: &str) -> String {
     match &vc.on {
         Some((column, key)) => first_of(row, column, key),
@@ -366,7 +370,7 @@ pub(crate) fn asked_by(row: &str, vc: &ViaComposition, pk: &str) -> String {
     }
 }
 
-fn path_col<'p>((obj, r): (&Object, &Relation), path: &'p CompPath, op: &str) -> R<&'p str> {
+pub(crate) fn path_col<'p>((obj, r): (&Object, &Relation), path: &'p CompPath, op: &str) -> R<&'p str> {
     path.col_for(op).ok_or_else(|| format!("object {}: relation {} names no path column for {op}", quote(&obj.name), quote(&r.name)))
 }
 
@@ -699,10 +703,7 @@ impl<'a> Sql<'a> {
         let follows = vc.path.is_some() && level > 0;
         let judge = self.judged(level.checked_sub(1), upper);
         let base = ancestor_rule(obj, r, upper, follows);
-        let mut kind_filter = match &vc.kind_col {
-            Some(k) => format!(" AND e.{k} = {}", quote_literal(vc.kind_val.as_deref().unwrap_or(""))),
-            None => String::new(),
-        };
+        let mut kind_filter = kind_filter(vc);
         if let Some((col, _)) = &vc.slot {
             write!(kind_filter, " AND e.{col}::text = p_slot").expect("fmt::Write for String never fails");
         }
@@ -763,6 +764,21 @@ impl<'a> Sql<'a> {
         Ok((arms, memo_arms, rests))
     }
 
+    pub(crate) fn far_row_admits(&self, (obj, r, vc): (&Object, &Relation, &ViaComposition), level: usize, op: &str, virt: &Virtual) -> R<String> {
+        let base = ancestor_rule(obj, r, false, vc.path.is_some() && level > 0);
+        if mapped(obj, op).is_some_and(|pm| !pm.tree.is_nil()) && mapped(&base, op).is_some_and(|pm| pm.tree.is_nil()) {
+            return Ok("false".into());
+        }
+        let pred = self.op_predicate(&base, op, virt)?;
+        if pred.is_empty() {
+            return Err(format!("object {} composition relation {}: object has no cascadable @rls verb predicate", quote(&obj.name), quote(&r.name)));
+        }
+        let asked = vc.asked_for(op).map_or_else(String::new, |verb| {
+            format!(" AND ({}.{}({}.{}))", self.s.definer_schema(), required_fn(obj, RowRule::Passes { verb, op }, false), obj.table, obj.pk())
+        });
+        Ok(format!("({pred}){asked}"))
+    }
+
     fn ancestor_admits(
         &self,
         judge: Sql<'_>,
@@ -785,7 +801,7 @@ impl<'a> Sql<'a> {
         Ok(admits)
     }
 
-    fn path_node(&self, on: (&'a Object, &'a Relation), n: &PermNode, key: &str, at: (usize, &str), virt: &Virtual) -> R<String> {
+    pub(crate) fn path_node(&self, on: (&'a Object, &'a Relation), n: &PermNode, key: &str, at: (usize, &str), virt: &Virtual) -> R<String> {
         let each = |kids: &[PermNode], joint: &str| -> R<String> {
             let parts = kids.iter().map(|k| self.path_node(on, k, key, at, virt).map(|sql| format!("({sql})"))).collect::<R<Vec<_>>>()?;
             Ok(parts.join(joint))

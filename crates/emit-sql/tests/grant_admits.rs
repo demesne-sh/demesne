@@ -142,3 +142,44 @@ fn the_held_claim_is_read_in_a_scalar_subquery_of_its_own_once_per_statement() {
     assert!(!subquery.contains(" FROM "), "the claim's subquery reads more than the setting: {subquery}");
     assert!(to_role[..open].ends_with('('), "the claim's subquery sits under ARRAY, EXISTS or IN, where it is read once a row: {to_role}");
 }
+
+const WORDS: &str = " held \"signed_in\" by words within org_id from claim org held \"account\" by words within org_id from claim org read admits write";
+
+#[test]
+fn a_grant_to_who_holds_a_word_is_an_arm_of_that_definer_held_to_the_place_of_its_row() {
+    let worded = sql(WORDS);
+    let one = definer(&worded, "doc_acl_grants_doc_to_role_or_anyone");
+    let list = HELD.replace("held_roles", "words");
+    let arm = |kind: &str| {
+        format!(
+            "(principal_kind = '{kind}' AND principal_id IS NULL AND '{kind}' = ANY({list}) AND EXISTS (SELECT 1 FROM docs thing WHERE thing.id = p_doc_id AND (thing.org_id IS NULL OR thing.org_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'org'))))"
+        )
+    };
+    assert!(one.contains(&format!("AND ({} OR {}) AND (access = p_access", arm("signed_in"), arm("account"))), "{one}");
+    for (cmd, access) in [("SELECT", "read"), ("UPDATE", "write")] {
+        assert!(policy(&worded, cmd).contains(&format!("_to_role_or_anyone(docs.id, '{access}')")), "asked at every class: {worded}");
+    }
+    let beside = sql(&format!(" role \"role\" held held_roles anyone \"anyone\" at write{WORDS}"));
+    let all = definer(&beside, "doc_acl_grants_doc_to_role_or_anyone");
+    assert!(
+        all.contains(&format!("(principal_kind = 'role' AND principal_id = ANY({HELD})) OR (principal_kind = 'anyone'")) && all.contains(&arm("account")),
+        "{all}"
+    );
+}
+
+#[test]
+fn a_kind_two_grants_share_or_a_word_with_no_place_is_refused() {
+    let refused = |grant: &str| {
+        let s = parse(&spec(grant)).unwrap_or_else(|e| panic!("{grant:?} doesn't parse: {e}"));
+        demesne_emit_sql::validate(&s).expect_err(grant).to_string()
+    };
+    let word = |kind: &str| format!(" held \"{kind}\" by words within org_id from claim org");
+    assert!(refused(&word("")).contains("gives its `held` grants an empty kind"));
+    for taken in [word("member"), format!(" anyone \"open\"{}", word("open")), format!(" role \"open\" held roles{}", word("open")), word("open").repeat(2)] {
+        assert!(refused(&taken).contains("each kind of grant needs its own value"), "{taken}");
+    }
+    assert!(refused(&format!("{} tracked async", word("open"))).contains("the async index answers one principal's rows"));
+    for short in [" held \"open\" by words", " held \"open\" within org_id from claim org", " held \"open\" by words within org_id"] {
+        parse(&spec(short)).expect_err(short);
+    }
+}

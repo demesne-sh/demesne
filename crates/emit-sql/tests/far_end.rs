@@ -257,3 +257,21 @@ fn what_a_composition_is_followed_for_is_held_to_what_it_can_be() {
     let err = refusal("followed for a change too, it needs that path", &one_path(""));
     assert!(err.contains("names no path column for update"), "{err}");
 }
+
+#[test]
+fn a_permission_that_is_one_way_of_a_long_require_is_compared_as_it_is_written() {
+    let long = |n: usize| {
+        (0..n).map(|i| format!("(@claim(\"a{i}\", \"open\") + (@claim(\"b{i}\", \"open\") and @claim(\"c{i}\", \"open\")))")).collect::<Vec<_>>().join(" and ")
+    };
+    let of = |rule: &str| {
+        let src = spec(ASKS, &passes(&format!("@within(estate) and @claim(\"act\", \"open\") and {rule} and {}", org("next_lent"))));
+        let asked = format!("(@claim(\"act\", \"open\") and {})", org("lent"));
+        assert_eq!(src.matches(&asked).count(), 1, "{src}");
+        src.replace(&asked, &format!("(@claim(\"act\", \"open\") and {} and {})", long(12), org("lent")))
+    };
+    compiled(&of(&long(12))).unwrap_or_else(|e| panic!("one way of the require, but for the chain it follows: {e}"));
+    let less = refusal("a part left out", &of(&long(11)));
+    assert!(less.contains("relation lent asks may_pass for select in place of `require view`"), "{less}");
+    let wider = refusal("one way more in a part", &of(&long(12).replacen("@claim(\"b5\", \"open\") and ", "", 1)));
+    assert!(wider.contains("relation lent asks may_pass for select in place of `require view`"), "{wider}");
+}

@@ -426,9 +426,25 @@ fn edited(view: &str, pairs: usize, blind: &str) -> String {
     note(&format!("  permission view = {view} @rls maps select\n  permission edit = owner and {} @rls maps update{blind}", alternatives(pairs)))
 }
 
+fn told_apart(first: [&str; 2], rest: &str) -> String {
+    first.map(|way| format!("(owner and {way} and {rest})")).join(" + ")
+}
+
+const FIRST: [&str; 2] = [r#"@row(s0, "a")"#, r#"@row(s0, "b")"#];
+
+#[test]
+fn a_write_that_reads_as_the_select_permission_does_is_taken_past_the_limit() {
+    for pairs in [9, 10, 40] {
+        assert_eq!(check(&edited(&format!("owner and {}", alternatives(pairs)), pairs, "")), (Ok(()), Vec::new()), "{pairs} pairs");
+        let wider = edited(&format!("owner and {}", alternatives(pairs).replace(r#"s5, "b""#, r#"s5, "c""#)), pairs, "");
+        let errs = errors(&wider);
+        assert!(!errs.is_empty() && errs.iter().all(|e| e.contains("permission note.edit maps update")), "wider in one part, {pairs} pairs: {errs:#?}");
+    }
+}
+
 #[test]
 fn a_write_at_the_conjunction_limit_is_checked_and_one_past_it_is_refused() {
-    let edit = |pairs, blind| edited(&format!("owner and {}", alternatives(pairs)), pairs, blind);
+    let edit = |pairs, blind| edited(&told_apart(FIRST, &alternatives(pairs)), pairs, blind);
     assert_eq!(check(&edit(9, "")), (Ok(()), Vec::new()));
     let errs = errors(&edit(10, ""));
     assert_eq!(errs.len(), 1, "{errs:#?}");
@@ -474,9 +490,10 @@ fn a_write_outside_a_select_permission_or_requirement_of_any_size_is_refused_for
 
 #[test]
 fn an_admit_arm_past_the_limit_is_refused() {
-    let arm = |pairs| arm_errors(&format!("owner and {}", alternatives(pairs)), &format!("admit update = owner and {}", alternatives(pairs)));
-    assert_eq!(arm(9), [] as [String; 0]);
-    let errs = arm(10);
+    let arm = |view: &str, pairs| arm_errors(view, &format!("admit update = owner and {}", alternatives(pairs)));
+    assert_eq!(arm(&told_apart(FIRST, &alternatives(9)), 9), [] as [String; 0]);
+    assert_eq!(arm(&format!("owner and {}", alternatives(10)), 10), [] as [String; 0], "as the select permission reads");
+    let errs = arm(&told_apart(FIRST, &alternatives(10)), 10);
     assert_eq!(errs.len(), 1, "{errs:#?}");
     assert!(errs[0].contains("permission note.admit maps update, but its admit arm `owner and "), "{errs:#?}");
     assert!(errs[0].contains(PAST_LIMIT), "{errs:#?}");
@@ -518,9 +535,11 @@ fn an_arm_select_shows_only_with_its_requirement_is_taken_up_to_the_limit_and_re
         ),
         [] as [String; 0]
     );
-    let both = |pairs| arm_errors(&format!("owner and {}", kinds(pairs)), &format!("{TWO_WAYS}\n  require edit = {}", kinds(pairs)));
-    assert_eq!(both(9), [] as [String; 0]);
-    let errs = both(10);
+    let both = |view: &str, pairs| arm_errors(view, &format!("{TWO_WAYS}\n  require edit = {}", kinds(pairs)));
+    let first = [r#"@kind("a0")"#, r#"@kind("b0")"#];
+    assert_eq!(both(&told_apart(first, &kinds(9)), 9), [] as [String; 0]);
+    assert_eq!(both(&format!("owner and {}", kinds(10)), 10), [] as [String; 0], "as the select permission reads");
+    let errs = both(&told_apart(first, &kinds(10)), 10);
     assert!(errs.len() == 1 && errs[0].contains(PAST_LIMIT), "{errs:#?}");
 }
 

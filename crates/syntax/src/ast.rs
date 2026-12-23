@@ -601,6 +601,8 @@ pub struct Object {
     pub probes: Vec<Probe>,
     pub nearests: Vec<Nearest>,
     pub projections: Vec<Projection>,
+    /// `elements <function> = …`: what a generated column says of the elements a row holds.
+    pub elements: Vec<ElementsFn>,
     pub point_checks: Vec<PointCheck>,
     pub markers: Vec<Marker>,
     pub excluded: Vec<ExcludedUse>,
@@ -1090,6 +1092,8 @@ pub struct ViaGrant {
     pub role: Option<GrantRole>,
     /// `anyone "<kind>" [at <class>, …]`: a grant row of this kind, with no principal, admits every caller.
     pub anyone: Option<GrantAnyone>,
+    /// Each `held "<kind>" by <claim> within <column> from claim <claim>`.
+    pub held: Vec<GrantHeld>,
     pub tracked: bool,
     pub is_async: bool,
 }
@@ -1116,6 +1120,34 @@ pub struct GrantAnyone {
     pub kind: String,
     /// The access classes at which such a grant admits every caller; empty for every class.
     pub at: Vec<String>,
+}
+
+/// A `via grant` relation's grants to whoever holds a word: rows of `kind` whose principal is null.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct GrantHeld {
+    /// The value of the grant table's kind column that marks such a grant, and the word the caller's claim must list.
+    pub kind: String,
+    /// The caller's claim that lists, as a JSON array, the words the caller holds.
+    pub claim: String,
+    /// The column of the object the grant is on that says where it is: the grant admits where it is null or is the caller's.
+    pub within_col: String,
+    /// The claim that says where the caller stands.
+    pub within_claim: String,
+}
+
+impl ViaGrant {
+    /// Whether a grant may name nobody by its principal: one to anyone, or to whoever holds a word.
+    #[must_use]
+    pub fn may_name_nobody(&self) -> bool {
+        self.anyone.is_some() || !self.held.is_empty()
+    }
+
+    /// Whether a grant may go to other than a subject or a group: to a role, to anyone, or to whoever holds a word.
+    #[must_use]
+    pub fn goes_beyond_subjects(&self) -> bool {
+        self.role.is_some() || self.may_name_nobody()
+    }
 }
 
 impl GrantAnyone {
@@ -2147,6 +2179,49 @@ impl GivenValue {
     }
 }
 
+/// `through <composition> …`: a projection's rows, taken in order before any far row is judged, and kept where the caller is shown one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Through {
+    pub relation: String,
+    pub taken: Taken,
+}
+
+impl Through {
+    /// Returns the name of the function that takes the window of a projection called `name` in the reverse order.
+    #[must_use]
+    pub fn backwards(&self, name: &str) -> String {
+        format!("{name}_back")
+    }
+}
+
+/// Which of a `through` projection's rows are looked at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Taken {
+    /// `window by <column> <type> [descending], …`: a number of rows the caller gives, from a place in the order or from its start.
+    Window { by: Vec<WindowColumn> },
+    /// `sample <rows>`: the first rows by the object's key.
+    Sample { rows: u32 },
+}
+
+/// A column a window's rows are ordered by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WindowColumn {
+    pub column: String,
+    pub ty: String,
+    pub descending: bool,
+}
+
+impl WindowColumn {
+    /// Returns the name of the parameter that says where in the column's order a window begins.
+    #[must_use]
+    pub fn parameter(&self) -> String {
+        format!("p_from_{}", self.column)
+    }
+}
+
 /// How a row must match the values a `projection` takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -2165,6 +2240,8 @@ pub enum Matching {
     Near { col: String, value: String },
     /// `(<test> or <test> …)`: at least one of the tests holds.
     Any(Vec<Matching>),
+    /// `through <composition> …`: the row counts where the caller is shown a row its chain reaches.
+    Through(Through),
 }
 
 impl Matching {
@@ -2229,11 +2306,68 @@ pub struct Projection {
 }
 
 impl Projection {
+    /// Returns the composition the projection's rows are kept through, `None` where it answers every row its rule admits.
+    #[must_use]
+    pub fn through(&self) -> Option<&Through> {
+        self.matching.iter().find_map(|m| if let Matching::Through(through) = m { Some(through) } else { None })
+    }
+
+    /// Returns the names of the functions the projection makes.
+    #[must_use]
+    pub fn functions(&self) -> Vec<String> {
+        let back = self.through().filter(|t| matches!(t.taken, Taken::Window { .. })).map(|t| t.backwards(&self.name));
+        std::iter::once(self.name.clone()).chain(back).collect()
+    }
+
     /// Returns the projection's expression as the select arm it is compiled as.
     #[must_use]
     pub fn admit(&self) -> Admit {
         Admit { ops: vec!["select".to_string()], tree: self.tree.clone(), at: None, pos: self.pos }
     }
+}
+
+/// An `elements` line: an immutable function of an array column's elements, for a generated column to be worked out by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ElementsFn {
+    pub name: String,
+    pub col: String,
+    /// `prefix "<text>"`: the elements it looks at.
+    pub prefix: String,
+    /// `except …`: the elements among them it passes over.
+    pub except: Vec<ElementsExcept>,
+    pub answer: ElementsAnswer,
+    pub pos: Pos,
+}
+
+/// Which elements an `elements` line passes over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ElementsExcept {
+    /// `"<text>"`: that element.
+    Element(String),
+    /// `prefix "<text>"`: every element that starts with the text.
+    Prefix(String),
+}
+
+impl ElementsExcept {
+    /// Returns the text as the spec writes it.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Element(text) | Self::Prefix(text) => text,
+        }
+    }
+}
+
+/// What an `elements` line answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ElementsAnswer {
+    /// `joined`: the elements, each once in byte order, with a space between.
+    Joined,
+    /// `any`: whether there is one.
+    Any,
 }
 
 /// A `check`: whether the caller passes a predicate-only permission on one row, named by its key.

@@ -157,6 +157,19 @@ pub struct KeptClaim {
     pub body: String,
 }
 
+/// What a call of a function may read, as Postgres names it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Volatility {
+    /// `STABLE`: the tables as the statement found them.
+    #[default]
+    Stable,
+    /// `VOLATILE`: the tables as they stand at the moment of the call.
+    Volatile,
+    /// `IMMUTABLE`: its arguments and nothing else, so that a generated column may be worked out by it.
+    Immutable,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GenFn {
     pub name: String,
@@ -176,8 +189,8 @@ pub struct GenFn {
     /// Whose rights the function runs with.
     pub security: Security,
     pub bound: Option<Bound>,
-    /// Whether each call reads the tables as they stand at that moment and not as the statement found them.
-    pub volatile: bool,
+    /// What a call may read.
+    pub volatility: Volatility,
     /// What a copy of the function in PL/pgSQL reads in place of the claims.
     pub kept: Option<KeptClaim>,
     /// The parameter the generator filled from a principal. A function PUBLIC may run answers only when it is one of the caller's own claims.
@@ -235,7 +248,11 @@ impl GenFn {
             self.sig(),
             returns,
             lang,
-            if self.volatile { "VOLATILE" } else { "STABLE" },
+            match self.volatility {
+                Volatility::Stable => "STABLE",
+                Volatility::Volatile => "VOLATILE",
+                Volatility::Immutable => "IMMUTABLE",
+            },
             strict,
             match self.security {
                 Security::Definer => "DEFINER",

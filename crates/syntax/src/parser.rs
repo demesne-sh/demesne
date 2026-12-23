@@ -2,12 +2,13 @@ use crate::Error;
 use crate::ast::Outline;
 use crate::ast::{
     Admit, ArgSrc, Beneath, Builtin, Changelog, ClaimProof, ClaimsAccessor, Closure, ClosureBase, CompPath, Comparison, Counted, Covered, DeclaredScope,
-    DeclaredSource, ExcludedBy, ExcludedKind, ExcludedScopes, ExcludedUse, Exclusion, ExportParameter, Extension, External, ExternalArg, FarEndAsk, FieldRule,
-    FieldScopeEntry, FieldScopes, Gate, GivenValue, Grant, GrantAdmits, GrantAnyone, GrantRole, GrantScope, GrantUse, Guard, GuardOp, Implication, Level,
-    Marker, MarkerClosure, MarkerLend, Matching, Membership, Nearest, Object, Perm, PermNode, PermissionExport, PointCheck, Pos, Preset, Probe, ProbeAnswer,
-    ProcEntry, Procedures, Projection, Quantifier, Relation, RelationKind, Repr, Require, RequiredOf, RoleForm, RoleStore, SessionRel, SomeScope, Spec,
-    Subject, Template, Term, TermKind, TextLanguage, Topology, TrackOwner, Unexcluded, UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition,
-    ViaConditions, ViaEdge, ViaGrant, ViaGroup, ViaMemberIn, ViaObject, Vocabulary,
+    DeclaredSource, ElementsAnswer, ElementsExcept, ElementsFn, ExcludedBy, ExcludedKind, ExcludedScopes, ExcludedUse, Exclusion, ExportParameter, Extension,
+    External, ExternalArg, FarEndAsk, FieldRule, FieldScopeEntry, FieldScopes, Gate, GivenValue, Grant, GrantAdmits, GrantAnyone, GrantHeld, GrantRole,
+    GrantScope, GrantUse, Guard, GuardOp, Implication, Level, Marker, MarkerClosure, MarkerLend, Matching, Membership, Nearest, Object, Perm, PermNode,
+    PermissionExport, PointCheck, Pos, Preset, Probe, ProbeAnswer, ProcEntry, Procedures, Projection, Quantifier, Relation, RelationKind, Repr, Require,
+    RequiredOf, RoleForm, RoleStore, SessionRel, SomeScope, Spec, Subject, Taken, Template, Term, TermKind, TextLanguage, Through, Topology, TrackOwner,
+    Unexcluded, UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant, ViaGroup, ViaMemberIn, ViaObject, Vocabulary,
+    WindowColumn,
 };
 use crate::lexer::{Tok, Token, is_plain_identifier, lex, lex_from};
 use demesne_gocompat::quote;
@@ -889,6 +890,8 @@ impl Parser {
             o.nested = Some(n.lit.parse().map_err(|e| Error::at(n.line, format!("nested {}: {e}", n.lit)))?);
         } else if self.is_kw("projection") {
             self.parse_projection(o)?;
+        } else if self.is_kw("elements") {
+            self.parse_elements(o)?;
         } else if self.is_kw("check") {
             self.parse_point_check(o)?;
         } else if self.is_kw("nearest") {
@@ -1395,6 +1398,9 @@ impl Parser {
             let at = if self.accept_kw("at") { self.ident_list()? } else { Vec::new() };
             vg.anyone = Some(GrantAnyone { kind, at });
         }
+        while self.accept_kw("held") {
+            vg.held.push(self.parse_grant_held()?);
+        }
         while self.peek() == Tok::Ident && self.next_is_kw("admits") {
             let access = self.ident()?;
             let line = self.advance().line;
@@ -1411,6 +1417,17 @@ impl Parser {
         vg.tracked = self.accept_kw("tracked");
         vg.is_async = self.accept_kw("async");
         Ok(Repr::Grant(vg))
+    }
+
+    fn parse_grant_held(&mut self) -> PResult<GrantHeld> {
+        let kind = self.string()?;
+        self.expect_kw("by")?;
+        let claim = self.ident()?;
+        self.expect_kw("within")?;
+        let within_col = self.ident()?;
+        self.expect_kw("from")?;
+        self.expect_kw("claim")?;
+        Ok(GrantHeld { kind, claim, within_col, within_claim: self.ident()? })
     }
 
     fn parse_repr_column(&mut self) -> PResult<Repr> {
@@ -2301,6 +2318,9 @@ impl Parser {
                 matching.push(self.parse_matching()?);
             }
         }
+        if self.accept_kw("through") {
+            matching.push(Matching::Through(self.parse_through()?));
+        }
         let mut unexcluded = Vec::new();
         while self.is_kw("unexcluded") {
             unexcluded.push(self.parse_unexcluded(false)?);
@@ -2309,6 +2329,58 @@ impl Parser {
         let tree = self.parse_perm_union()?;
         o.projections.push(Projection { name, columns, given, matching, unexcluded, tree, pos });
         Ok(())
+    }
+
+    fn parse_elements(&mut self, o: &mut Object) -> PResult<()> {
+        let pos = self.pos();
+        self.advance();
+        let name = self.ident()?;
+        self.expect(Tok::Eq)?;
+        let col = self.ident()?;
+        self.expect_kw("prefix")?;
+        let prefix = self.string()?;
+        let mut except = Vec::new();
+        if self.accept_kw("except") {
+            except.push(self.parse_elements_except()?);
+            while self.peek() == Tok::Comma {
+                self.advance();
+                except.push(self.parse_elements_except()?);
+            }
+        }
+        let answer = if self.accept_kw("any") {
+            ElementsAnswer::Any
+        } else {
+            self.expect_kw("joined")?;
+            ElementsAnswer::Joined
+        };
+        o.elements.push(ElementsFn { name, col, prefix, except, answer, pos });
+        Ok(())
+    }
+
+    fn parse_elements_except(&mut self) -> PResult<ElementsExcept> {
+        Ok(if self.accept_kw("prefix") { ElementsExcept::Prefix(self.string()?) } else { ElementsExcept::Element(self.string()?) })
+    }
+
+    fn parse_through(&mut self) -> PResult<Through> {
+        let relation = self.ident()?;
+        if self.accept_kw("sample") {
+            let rows = self.expect(Tok::Int)?;
+            let rows = rows.lit.parse().map_err(|e| Error::at(rows.line, format!("sample {}: {e}", rows.lit)))?;
+            return Ok(Through { relation, taken: Taken::Sample { rows } });
+        }
+        self.expect_kw("window")?;
+        self.expect_kw("by")?;
+        let mut by = vec![self.parse_window_column()?];
+        while self.peek() == Tok::Comma {
+            self.advance();
+            by.push(self.parse_window_column()?);
+        }
+        Ok(Through { relation, taken: Taken::Window { by } })
+    }
+
+    fn parse_window_column(&mut self) -> PResult<WindowColumn> {
+        let (column, ty) = (self.ident()?, self.ident()?);
+        Ok(WindowColumn { column, ty, descending: self.accept_kw("descending") })
     }
 
     fn parse_given_values(&mut self) -> PResult<Vec<GivenValue>> {
