@@ -1,15 +1,15 @@
-use crate::Sql;
 use crate::error::Error;
-use crate::genfn::{Arg, Before, Bound, Execute, GenFn, Language, Param, binds_every, definer_call, grant_edge_exists, order_by_calls, render};
+use crate::genfn::{binds_every, definer_call, grant_edge_exists, order_by_calls, render, Arg, Before, Bound, Execute, GenFn, Language, Param};
 use crate::rls::{
-    Virtual, along_fn, declared_fn, held_fn, keyed_edge_fn, membership_fn, nearest_own_fn, owner_col_present_pub, platform_role_fn, scopes_its_level,
+    along_fn, declared_fn, held_fn, keyed_edge_fn, membership_fn, nearest_own_fn, owner_col_present_pub, platform_role_fn, scopes_its_level, Virtual,
 };
 use crate::rules_beside::RulesBeside;
 use crate::stops::Stops;
+use crate::Sql;
 use demesne_gocompat::quote;
 use demesne_model::analysis::{
-    Rels, access_for, contains, go_type_name, grant_relation, grant_role_or_anyone_definer_name, grant_selector, mapped_perm, object_grant_edge,
-    object_select_perm, object_select_policy_perm, object_uses_store_manage, rels_of, store_manage_name,
+    access_for, contains, go_type_name, grant_relation, grant_role_or_anyone_definer_name, grant_selector, mapped_perm, object_grant_edge, object_select_perm,
+    object_select_policy_perm, object_uses_store_manage, rels_of, store_manage_name, Rels,
 };
 use demesne_model::closure;
 use demesne_model::conditional::{
@@ -170,7 +170,11 @@ fn claim_arrays(claims: &[ClaimMatch]) -> (String, String) {
 }
 
 fn sql_text_or_null(v: &str) -> String {
-    if v.is_empty() { "NULL::text".into() } else { format!("{}::text", quote_literal(v)) }
+    if v.is_empty() {
+        "NULL::text".into()
+    } else {
+        format!("{}::text", quote_literal(v))
+    }
 }
 
 fn accessor_repr_covered(r: &Repr) -> bool {
@@ -1492,6 +1496,7 @@ impl Sql<'_> {
             _ => None,
         });
         for vo in related.chain(&proofs) {
+            self.def_emit_twin(defs, vo, virt)?;
             if let Some((setting, name)) = vo.asked_in.as_ref().zip(vo.named_function_name()) {
                 self.def_emit_named(defs, &stops, vo, (setting, name), virt)?;
             }
@@ -1519,6 +1524,25 @@ impl Sql<'_> {
                 defs.fns.push(GenFn { name, params, body, strict, ..Default::default() });
             }
         }
+        Ok(())
+    }
+
+    fn def_emit_twin(&self, defs: &mut Definers, vo: &ViaObject, virt: &Virtual) -> R<()> {
+        let name = crate::proofs::twin_of(&vo.function_name());
+        if !self.takes_the_claims_word(vo) || !defs.claim(&name) {
+            return Ok(());
+        }
+        let Some(other) = self.s.object_by_name(&vo.object) else { return Ok(()) };
+        let call = Sql { upper: true, ..self.per_call() };
+        let rule = match &vo.admits {
+            Some(op) => call.object_admission_for(other, op, virt)?,
+            None => call.object_verb_predicate_for(other, &vo.verb, vo.op.as_deref().unwrap_or(""), virt)?,
+        };
+        let params = vec![Param::id(format!("p_{}_id", vo.object))];
+        let key = format!("{}.{} = p_{}_id", other.table, other.pk(), vo.object);
+        let strict = binds_every(&render(&params, self.s.id_type()), &[std::slice::from_ref(&key)]);
+        let body = call.call_body(&grant_edge_exists(&other.table, &[key, format!("({rule})")]), None);
+        defs.fns.push(GenFn { name, params, body, strict, ..Default::default() });
         Ok(())
     }
 
@@ -2806,7 +2830,7 @@ fn words_beginning(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Execute, GenFn, Param, caller_parameter, who_may_run};
+    use super::{caller_parameter, who_may_run, Execute, GenFn, Param};
     use std::collections::BTreeSet;
 
     #[test]

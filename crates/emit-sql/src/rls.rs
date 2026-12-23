@@ -1,17 +1,17 @@
 use crate::chains::HOP;
 use crate::error::Error;
-use crate::genfn::{Arg, GenFn, definer_call};
+use crate::genfn::{definer_call, Arg, GenFn};
 use crate::stops::Stops;
-use crate::{Asks, BORROWED, Binds, Borrow, CALL, LISTED, Reads, Sql};
+use crate::{Asks, Binds, Borrow, Reads, Sql, BORROWED, CALL, LISTED};
 use demesne_gocompat::{fmt_slice, quote};
-use demesne_model::SpecExt;
 use demesne_model::analysis::{
-    Rels, access_for, contains, grant_role_or_anyone_definer_name, grant_selector, is_perm_key_lit, object_grant_edge, op_to_cmd, rels_of, store_manage_name,
-    term_ref,
+    access_for, contains, grant_role_or_anyone_definer_name, grant_selector, is_perm_key_lit, object_grant_edge, op_to_cmd, rels_of, store_manage_name,
+    term_ref, Rels,
 };
 use demesne_model::closure::{self, Direction};
-use demesne_model::conditional::{ELEMENT, SLOT, declared_columns, mode_row_sql, row_is_set, row_term_sql};
+use demesne_model::conditional::{declared_columns, mode_row_sql, row_is_set, row_term_sql, ELEMENT, SLOT};
 use demesne_model::topology;
+use demesne_model::SpecExt;
 use demesne_runtime::quote_literal;
 use demesne_syntax::{
     Admit, ArgSrc, Counted, DeclaredSource, Grant, Guard, GuardOp, Level, MarkerLend, Membership, Object, Perm, PermNode, Quantifier, Relation, Repr, Require,
@@ -46,7 +46,11 @@ pub struct RlsResult {
 
 impl RlsResult {
     fn schema(&self) -> &str {
-        if self.table_schema.is_empty() { "public" } else { &self.table_schema }
+        if self.table_schema.is_empty() {
+            "public"
+        } else {
+            &self.table_schema
+        }
     }
 
     pub fn governed_tables(&self) -> Vec<String> {
@@ -389,9 +393,9 @@ impl Sql<'_> {
         for policy in &mut res.policies {
             let relations = self.s.objects.iter().filter(|o| o.name == policy.object).flat_map(|o| &o.relations);
             let calls: BTreeMap<String, String> = relations
-                .filter_map(|r| match &r.repr {
-                    Repr::Object(vo) => self.asked_once_a_statement(vo),
-                    _ => None,
+                .flat_map(|r| match &r.repr {
+                    Repr::Object(vo) => self.asked_once_a_statement(vo).into_iter().chain(self.twin_asked_once_a_statement(vo)).collect(),
+                    _ => Vec::new(),
                 })
                 .collect();
             for (each, asked) in &calls {
@@ -399,6 +403,12 @@ impl Sql<'_> {
                 policy.check = policy.check.replace(each, asked);
             }
         }
+    }
+
+    fn twin_asked_once_a_statement(&self, vo: &ViaObject) -> Option<(String, String)> {
+        let key = vo.asked_at.as_ref().filter(|_| self.takes_the_claims_word(vo))?;
+        let (f, col, claim) = (format!("{}.{}", self.s.definer_schema(), crate::proofs::twin_of(&vo.function_name())), &vo.col, self.id_claim(key));
+        Some((format!("{f}({col})"), format!("(CASE WHEN {col} = {claim} THEN (SELECT {f}({claim})) ELSE {f}({col}) END)")))
     }
 
     fn asked_once_a_statement(&self, vo: &ViaObject) -> Option<(String, String)> {
@@ -993,7 +1003,11 @@ impl Sql<'_> {
     }
 
     fn leaf_frags(&self, (obj, pm, t): (&Object, &Perm, &Term), rels: &Rels, cust_claim: &str, require: bool) -> R<Vec<String>> {
-        if require { self.require_leaf_frags(obj, pm, t, rels, cust_claim) } else { self.rls_leaf_frags(obj, pm, t, rels, cust_claim) }
+        if require {
+            self.require_leaf_frags(obj, pm, t, rels, cust_claim)
+        } else {
+            self.rls_leaf_frags(obj, pm, t, rels, cust_claim)
+        }
     }
 
     fn leaf_frags_by_row(&self, required: &str, at: (&Object, &Perm, &Term), rels: &Rels, cust_claim: &str, require: bool) -> R<Vec<String>> {
@@ -1294,7 +1308,11 @@ impl Sql<'_> {
     }
 
     pub(crate) fn hop_arg(&self, name: &str) -> String {
-        if self.binds == Binds::HopRow { format!("{HOP}.{name}") } else { format!("p_{name}") }
+        if self.binds == Binds::HopRow {
+            format!("{HOP}.{name}")
+        } else {
+            format!("p_{name}")
+        }
     }
 
     pub(crate) fn judged(&self, nest: Option<usize>, upper: bool) -> Self {
@@ -1783,7 +1801,11 @@ impl Sql<'_> {
             }
             Repr::Object(vo) if vo.pinned => {
                 let claim = self.pinned_claim(obj, r, vo, pm)?;
-                Ok(vec![definer_call(&format!("{schema}.{}", vo.function_name()), &[Arg::Fixed(claim)])])
+                Ok(vec![definer_call(&format!("{schema}.{}", self.borrow_fn(vo)), &[Arg::Fixed(claim)])])
+            }
+            Repr::Object(vo) if self.bounds_above() && self.takes_the_claims_word(vo) => {
+                let call = format!("{schema}.{}({})", self.borrow_fn(vo), vo.col);
+                Ok(vec![self.probed(&self.object_probe(obj, vo), call)])
             }
             Repr::Object(vo) => {
                 if let Some(other) = self.borrowed_by_its_rows(vo) {

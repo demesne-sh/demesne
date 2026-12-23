@@ -1,5 +1,5 @@
-use demesne_emit_sql::{Sql, definers_sql};
-use demesne_syntax::{Spec, parse, parse_files};
+use demesne_emit_sql::{definers_sql, Sql};
+use demesne_syntax::{parse, parse_files, Spec};
 
 const PROVE: &str = "prove claim span = \"estate\" by estates->spans at claim estate_id\n";
 const HEAD: &str = r#"topology { level estate }
@@ -85,18 +85,29 @@ impl WithoutTheLentProof for Spec {
     }
 }
 
+const ITS_WORD: &str = "(/* auth.estates_can_spans is not asked here */ ";
+
 #[test]
-fn a_proven_value_is_refused_under_a_not_at_any_depth() {
+fn under_a_not_a_proven_value_is_taken_at_its_word() {
     for (what, rule) in [
         ("directly", "@scoped and shelf and not @claim(\"span\", \"estate\")"),
         ("inside a group", "@scoped and shelf and not (@row(state, \"shut\") and @claim(\"span\", \"estate\"))"),
         ("through a borrow", "@scoped and not shelf"),
     ] {
-        let said = refusals(&spec(PROVE, &format!("permission view = {rule} @rls maps select")));
-        assert!(said.contains("reads it under a `not`"), "{what}: {said}");
+        let s = spec(PROVE, &format!("permission view = {rule} @rls maps select"));
+        assert_eq!(refusals(&s), "", "{what}");
+        assert!(whole(&s).contains(ITS_WORD), "{what}: {}", whole(&s));
     }
-    let said = refusals(&spec(PROVE, "permission view = @scoped and not shelf @rls maps select"));
-    assert!(said.contains("through auth.shelf_can_across"), "{said}");
+}
+
+#[test]
+fn a_borrow_has_a_twin_only_where_a_not_asks_it() {
+    let turned = whole(&spec(PROVE, "permission view = @scoped and not shelf @rls maps select"));
+    assert!(turned.contains("FUNCTION auth.shelf_can_across_upper(") && turned.contains("auth.shelf_can_across_upper(shelf_id)"), "{turned}");
+    let straight = whole(&spec(PROVE, "permission view = @scoped and shelf @rls maps select"));
+    assert!(!straight.contains("_upper(") && !straight.contains(ITS_WORD), "{straight}");
+    let unproved = whole(&spec("", "permission view = @scoped and not shelf @rls maps select"));
+    assert!(!unproved.contains("_upper(") && unproved.contains("auth.shelf_can_across(shelf_id)"), "{unproved}");
 }
 
 #[test]
