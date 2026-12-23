@@ -12,13 +12,13 @@ use crate::vocab::to_runtime;
 use demesne_gocompat::{fmt_slice, quote};
 use demesne_syntax::{
     Admit, ArgSrc, Changelog, DeclaredSource, ExcludedBy, Exclusion, Finding, Grant, GrantUse, Level, Marker, MarkerClosure, Matching, Object, Perm, PermNode,
-    PermissionExport, PointCheck, ProbeAnswer, Projection, Quantifier, Relation, Repr, Require, Spec, Subject, Term, TextLanguage, TrackOwner, ViaClosure,
-    ViaComposition, ViaGrant, ViaMemberIn, ViaObject, Vocabulary,
+    PermissionExport, PointCheck, ProbeAnswer, Projection, Quantifier, Relation, Repr, Require, RequiredOf, Spec, Subject, Term, TextLanguage, TrackOwner,
+    ViaClosure, ViaComposition, ViaGrant, ViaMemberIn, ViaObject, Vocabulary,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const KNOWN_LAYERS: [&str; 4] = ["rls", "pdp", "kernel", "check"];
-const KNOWN_BUILTINS: [&str; 28] = [
+const KNOWN_BUILTINS: [&str; 29] = [
     "row_holds",
     "row_contains",
     "unexcluded",
@@ -47,6 +47,7 @@ const KNOWN_BUILTINS: [&str; 28] = [
     "slot",
     "slot_held",
     "holds_at",
+    "required_at",
 ];
 const EXPORT_PARAMETER_TYPES: [&str; 12] =
     ["text", "uuid", "smallint", "integer", "bigint", "boolean", "json", "jsonb", "numeric", "timestamptz", "timestamp", "date"];
@@ -429,6 +430,10 @@ fn validate_predicate_only_referenced(s: &Spec) -> Vec<Finding> {
                 referenced.insert(format!("{}.{}", vo.object, vo.verb));
             }
         }
+        referenced.extend(required_at_hops(obj).filter_map(|(_, asked)| match asked {
+            RequiredOf::Permission(verb) => Some(format!("{}.{verb}", obj.name)),
+            RequiredOf::Operation(_) => None,
+        }));
         referenced.extend(obj.point_checks.iter().map(|c| format!("{}.{}", obj.name, c.verb)));
         referenced.extend(obj.marker_lends.iter().map(|l| format!("{}.{}", obj.name, l.verb)));
     }
@@ -1086,8 +1091,8 @@ fn check_declared_scope(some: &str, t: &Term, rels: &Rels) -> Vec<String> {
     for inner in scope.body.leaves() {
         if matches!(inner.builtin(), "some" | "declared") {
             errs.push(format!("nests {} inside `{what}` in `some {some}` — one element and one declared row are bound at a time", inner.display()));
-        } else if inner.builtin() == "holds_at" {
-            errs.push(format!("uses {} outside a composition's `path` — it judges an element at a row the path declares", inner.display()));
+        } else if let Some(fault) = outside_a_path(inner) {
+            errs.push(fault);
         } else if slot_bound_relation(rels, inner) && !keyed_relation(rels, inner) && rels.get(inner.ident()).is_some_and(|r| matches!(r.repr, Repr::Edge(_))) {
             errs.push(format!("uses relation {}, which binds a slot without a key", quote(inner.ident())));
         }
@@ -1095,13 +1100,22 @@ fn check_declared_scope(some: &str, t: &Term, rels: &Rels) -> Vec<String> {
     errs
 }
 
+fn outside_a_path(t: &Term) -> Option<String> {
+    let does = match t.builtin() {
+        "holds_at" => "judges an element at",
+        "required_at" => "asks a rule of",
+        _ => return None,
+    };
+    Some(format!("uses {} outside a composition's `path` — it {does} a row the path declares", t.display()))
+}
+
 fn check_some_scopes(tree: &PermNode, rels: &Rels) -> Vec<String> {
     let mut errs = Vec::new();
     for t in tree.leaves() {
         if matches!(t.builtin(), "element" | "element_held") {
             errs.push(format!("uses {} outside a `some` — it tests the element a `some` has bound", t.display()));
-        } else if t.builtin() == "holds_at" {
-            errs.push(format!("uses {} outside a composition's `path` — it judges an element at a row the path declares", t.display()));
+        } else if let Some(fault) = outside_a_path(t) {
+            errs.push(fault);
         } else if matches!(t.builtin(), "declared" | "slot" | "slot_held") {
             errs.push(format!("uses {} outside a `some` — `every`, `none` and `@slot` read the rows declared for the element a `some` has bound", t.display()));
         } else if keyed_relation(rels, t) {
@@ -1112,8 +1126,8 @@ fn check_some_scopes(tree: &PermNode, rels: &Rels) -> Vec<String> {
         for inner in scope.body.leaves() {
             if inner.builtin() == "some" {
                 errs.push(format!("nests a `some` inside `some {}` — one element is bound at a time", scope.var));
-            } else if inner.builtin() == "holds_at" {
-                errs.push(format!("uses {} outside a composition's `path` — it judges an element at a row the path declares", inner.display()));
+            } else if let Some(fault) = outside_a_path(inner) {
+                errs.push(fault);
             } else if matches!(inner.builtin(), "slot" | "slot_held") {
                 errs.push(format!("uses {} outside an `every` or `none` — it tests the declared row one of them has bound", inner.display()));
             } else if slot_bound_relation(rels, inner) {
@@ -1465,7 +1479,7 @@ fn check_perm_terms(s: &Spec, o: &Object, pm: &Perm, rels: &Rels) -> Vec<Finding
     let at = |what: &str| Finding::at(pm.pos.line, format!("permission {}.{} {what}", o.name, pm.verb));
     errs.extend(check_some_scopes(&pm.tree, rels).iter().map(|e| at(e)));
     for t in pm.tree.leaves_deep() {
-        if matches!(t.builtin(), "some" | "element" | "element_held" | "declared" | "slot" | "slot_held" | "holds_at") {
+        if matches!(t.builtin(), "some" | "element" | "element_held" | "declared" | "slot" | "slot_held" | "holds_at" | "required_at") {
             continue;
         }
         if !t.grant_ref().is_empty() {
@@ -1888,7 +1902,7 @@ fn check_require_terms(s: &Spec, o: &Object, rq: &Require, rels: &Rels) -> Vec<F
     }
     for t in rq.tree.leaves_deep() {
         let b = t.builtin();
-        if matches!(b, "some" | "element" | "element_held" | "declared" | "slot" | "slot_held" | "holds_at") {
+        if matches!(b, "some" | "element" | "element_held" | "declared" | "slot" | "slot_held" | "holds_at" | "required_at") {
             continue;
         }
         errs.extend(check_holds_every(s, o, t).into_iter().map(&at));
@@ -2975,7 +2989,7 @@ fn validate_chains(s: &Spec) -> Vec<Finding> {
             if o.nested.is_none() {
                 errs.push(at("declares a `path`, but the object declares no `nested <n>` to say how many compositions deep a hop is judged".into()));
             }
-            errs.extend(path_faults(o, vc).into_iter().map(at));
+            errs.extend(path_faults(o, vc).into_iter().chain(required_at_faults(s, o, vc)).map(at));
         }
     }
     errs
@@ -3020,11 +3034,11 @@ fn path_faults(o: &Object, vc: &ViaComposition) -> Vec<String> {
 }
 
 fn hop_fault(o: &Object, vc: &ViaComposition, hop: &Term) -> Option<String> {
-    if matches!(hop.builtin(), "slot" | "slot_held") {
+    if matches!(hop.builtin(), "slot" | "slot_held" | "required_at") {
         return None;
     }
     let Some((_, _, op)) = hop.holds_at() else {
-        return Some(format!("uses {} in its `path` — a hop is tested with `@slot` and `@holds_at`", hop.display()));
+        return Some(format!("uses {} in its `path` — a hop is tested with `@slot`, `@holds_at` and `@required_at`", hop.display()));
     };
     let (vc, which) = match hop.holds_at_given() {
         None => (vc, "the composition".to_string()),
@@ -3059,6 +3073,71 @@ fn hop_fault(o: &Object, vc: &ViaComposition, hop: &Term) -> Option<String> {
             )
         }),
     }
+}
+
+/// Every `@required_at` in the paths of the object's compositions.
+fn required_at_hops(o: &Object) -> impl Iterator<Item = (&Term, &RequiredOf)> {
+    o.relations
+        .iter()
+        .filter_map(|r| if let Repr::Composition(vc) = &r.repr { vc.path.as_ref() } else { None })
+        .flat_map(|path| path.along.leaves_deep())
+        .filter_map(|t| t.required_at().map(|(_, asked)| (t, asked)))
+}
+
+fn required_at_faults(s: &Spec, o: &Object, vc: &ViaComposition) -> Vec<String> {
+    let hops = vc.path.iter().flat_map(|path| path.along.leaves_deep()).filter_map(|t| t.required_at().map(|(_, asked)| (t, asked)));
+    hops.filter_map(|(t, asked)| required_at_fault(s, o, asked).map(|fault| format!("uses {}, but {fault}", t.display()))).collect()
+}
+
+fn required_at_fault(s: &Spec, o: &Object, asked: &RequiredOf) -> Option<String> {
+    let tree = match asked {
+        RequiredOf::Operation(op) if !CHAIN_OPS.contains(&op.as_str()) => return Some(format!("{} is not select, update or delete", quote(op))),
+        RequiredOf::Operation(op) => {
+            let require = o.perms.iter().find(|pm| pm.has_layer("rls") && pm.maps() == op).and_then(|pm| o.require_for(&pm.verb));
+            let Some(require) = require else {
+                return Some(format!("object {} has no `require` for {op}, so the hop would ask nothing", quote(&o.name)));
+            };
+            &require.tree
+        }
+        RequiredOf::Permission(verb) => match o.perms.iter().find(|pm| pm.verb == *verb) {
+            None => return Some(format!("object {} has no permission {}", quote(&o.name), quote(verb))),
+            Some(pm) if !pm.predicate_only || !pm.has_layer("rls") => {
+                return Some(format!("permission {}.{verb} is not marked `@rls predicate`: a hop is asked one written for it", o.name));
+            }
+            Some(pm) => &pm.tree,
+        },
+    };
+    let mut way = Vec::new();
+    way_to_a_chain(s, o, tree, &mut way, &mut HashSet::new()).then(|| {
+        format!(
+            "what it asks follows a chain itself, through {}: a chain is followed by its closure rows, not by asking each hop for another",
+            way.join(" -> ")
+        )
+    })
+}
+
+/// Whether the tree asks a composition that has a `path`, itself or through what it borrows, and the relations on the way there.
+fn way_to_a_chain<'a>(s: &'a Spec, o: &'a Object, tree: &'a PermNode, way: &mut Vec<String>, seen: &mut HashSet<(&'a str, String)>) -> bool {
+    for t in tree.leaves_deep() {
+        let Some(r) = o.relations.iter().find(|r| r.name == t.ident()) else { continue };
+        way.push(format!("{}.{}", o.name, r.name));
+        let follows = match &r.repr {
+            Repr::Composition(vc) => vc.path.is_some(),
+            Repr::Object(vo) => s.object_by_name(&vo.object).filter(|other| seen.insert((&other.name, vo.function_name()))).is_some_and(|other| {
+                let op = vo.admits.as_deref();
+                let perms = other.perms.iter().filter(|pm| op.map_or(pm.verb == vo.verb, |op| pm.maps() == op)).map(|pm| &pm.tree);
+                let requires = other.requires.iter().filter(|_| op.is_some()).map(|rq| &rq.tree);
+                let admits = other.admits.iter().filter(|a| op.is_some_and(|op| a.ops.iter().any(|o| o == op))).map(|a| &a.tree);
+                perms.chain(requires).chain(admits).any(|tree| way_to_a_chain(s, other, tree, way, seen))
+            }),
+            _ => false,
+        };
+        if follows {
+            return true;
+        }
+        way.pop();
+    }
+    false
 }
 
 fn validate_markers(s: &Spec) -> Vec<Finding> {

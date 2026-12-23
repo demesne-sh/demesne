@@ -15,12 +15,13 @@ pub(crate) const STATEMENT: &str = "(SELECT gen_random_uuid()::text)";
 pub(crate) const OWN_STATEMENT: &str = "p_statement";
 const MEMO_HEAD_CHANGED: &str = "__demesne_memo_head_changed__";
 const MEMO_HEAD_KEPT: &str = "__demesne_memo_head_kept__";
+const NAME_BYTES: usize = 63;
 const MEMO_SLOTS: usize = 8;
 const MEMO_ENTRIES: usize = 64;
 const MEMO_ONCE_BYTES: usize = 512;
 const ROUTE: &str = "demesne_route";
 use demesne_runtime::quote_literal;
-use demesne_syntax::{CompPath, Object, Perm, PermNode, Quantifier, Relation, Repr, SomeScope, Subject, Term, ViaComposition};
+use demesne_syntax::{CompPath, Object, Perm, PermNode, Quantifier, Relation, Repr, RequiredOf, SomeScope, Subject, Term, ViaComposition};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
@@ -352,6 +353,14 @@ pub(crate) fn evaluator_fn(obj: &Object, op: &str) -> String {
     format!("{}_{op}_holds_at", obj.name)
 }
 
+fn required_fn(obj: &Object, asked: &RequiredOf, upper: bool) -> String {
+    let what = match asked {
+        RequiredOf::Operation(op) => format!("required_for_{op}"),
+        RequiredOf::Permission(verb) => format!("passes_{verb}"),
+    };
+    format!("{}_{what}{}", obj.name, if upper { "_upper" } else { "" })
+}
+
 fn kept_plan(f: &mut GenFn) {
     if f.language != Language::Sql || !f.arms.is_empty() {
         return;
@@ -496,6 +505,46 @@ impl<'a> Sql<'a> {
             }
         }
         names
+    }
+
+    /// Emits what the paths' `@required_at` terms ask, once as a lower bound and once as an upper one.
+    pub(crate) fn def_emit_required(&self, defs: &mut Definers, virt: &Virtual) -> R<()> {
+        for (obj, r) in self.s.relations() {
+            let Repr::Composition(vc) = &r.repr else { continue };
+            let asked = vc.path.iter().flat_map(|path| path.along.leaves_deep()).filter_map(Term::required_at);
+            for ((_, asked), upper) in asked.flat_map(|asked| [(asked, false), (asked, true)]) {
+                let name = required_fn(obj, asked, upper);
+                if name.len() > NAME_BYTES {
+                    return Err(format!(
+                        "object {}: a hop asks {name}, whose name is {} bytes, and Postgres cuts a name at {NAME_BYTES}",
+                        quote(&obj.name),
+                        name.len()
+                    ));
+                }
+                if defs.claim(&name) {
+                    let call = Sql { upper, ..self.per_call() };
+                    defs.fns.push(call.required_definer(obj, asked, name, virt)?);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn required_definer(&self, obj: &Object, asked: &RequiredOf, name: String, virt: &Virtual) -> R<GenFn> {
+        let rule = match asked {
+            RequiredOf::Permission(verb) => self.object_verb_predicate_for(obj, verb, "", virt)?,
+            RequiredOf::Operation(op) => match mapped(obj, op) {
+                Some(pm) => self.perm_require_sql(obj, pm, self.s.owner_subject(leaf(obj)))?,
+                None => String::new(),
+            },
+        };
+        if rule.is_empty() {
+            return Err(format!("object {}: a hop asks {name}, which would ask nothing", quote(&obj.name)));
+        }
+        let undecided = if self.bounds_above() { " IS NOT FALSE" } else { "" };
+        let row = format!("p_{}_id", obj.name);
+        let body = format!("EXISTS (SELECT 1 FROM {table} WHERE {table}.{} = {row} AND ({rule}){undecided})", obj.pk(), table = obj.table);
+        Ok(GenFn { name, params: vec![Param::id(row)], body: self.call_body(&body, None), strict: true, ..Default::default() })
     }
 
     pub(crate) fn def_emit_composition(&self, defs: &mut Definers, virt: &Virtual) -> R<()> {
@@ -702,8 +751,15 @@ impl<'a> Sql<'a> {
         if let Some((col, claim)) = t.slot_held() {
             return Ok(self.held_sql(&format!("{SLOT}.{col}"), claim));
         }
+        if let Some((record, asked)) = t.required_at() {
+            return Ok(format!("{}.{}({SLOT}.{record}{})", self.s.definer_schema(), required_fn(obj, asked, self.bounds_above()), self.s.id_cast()));
+        }
         let Some((record, element, hop_op)) = t.holds_at() else {
-            return Err(format!("object {}: a `path` tests its declared rows with `@slot` and `@holds_at`, not {}", quote(&obj.name), t.display()));
+            return Err(format!(
+                "object {}: a `path` tests its declared rows with `@slot`, `@holds_at` and `@required_at`, not {}",
+                quote(&obj.name),
+                t.display()
+            ));
         };
         let hop_op = hop_op.unwrap_or(op);
         let Some(pm) = mapped(obj, hop_op).filter(|pm| !widening_somes(&pm.tree).is_empty()) else {

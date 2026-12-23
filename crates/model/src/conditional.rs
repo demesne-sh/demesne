@@ -168,7 +168,7 @@ pub fn admission_names(adms: &[ConditionalAdmission]) -> String {
 
 /// Returns the columns of a declared row an `every` or `none` reads.
 ///
-/// They are its `where`, its `@slot` tests, the `@holds_at` columns a composition's path names, and the columns a
+/// They are its `where`, its `@slot` tests, the `@holds_at` and `@required_at` columns a composition's path names, and the columns a
 /// slot-bound relation matches, in that order, repeats kept.
 #[must_use]
 pub fn declared_columns(scope: &DeclaredScope, rels: &Rels) -> Vec<String> {
@@ -182,7 +182,8 @@ pub fn declared_columns(scope: &DeclaredScope, rels: &Rels) -> Vec<String> {
     let leaves = scope.body.leaves();
     let tested = leaves.iter().filter_map(|t| t.slot_test().or_else(|| t.slot_held())).map(|(col, _)| col.to_string());
     let hops = leaves.iter().filter_map(|t| t.holds_at()).flat_map(|(record, element, _)| [record.to_string(), element.to_string()]);
+    let required = leaves.iter().filter_map(|t| t.required_at()).map(|(record, _)| record.to_string());
     let followed = leaves.iter().filter_map(|t| t.holds_at_slot()).map(str::to_string);
     let matched = leaves.iter().filter_map(bound).map(|(_, from)| from.clone());
-    scope.filter.iter().map(|(col, _)| col.clone()).chain(tested).chain(hops).chain(followed).chain(matched).collect()
+    scope.filter.iter().map(|(col, _)| col.clone()).chain(tested).chain(hops).chain(required).chain(followed).chain(matched).collect()
 }

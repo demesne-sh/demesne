@@ -478,6 +478,7 @@ impl Sql<'_> {
         defs.add_each_once(self.conditions_definers());
         defs.add_each_once(self.exclusion_definers()?);
         self.def_emit_cross_object(&mut defs, &virt)?;
+        self.def_emit_required(&mut defs, &virt)?;
         self.def_emit_composition(&mut defs, &virt)?;
         self.def_emit_evaluators(&mut defs, &virt)?;
         self.def_emit_store_manage(&mut defs, &virt)?;

@@ -1343,6 +1343,15 @@ pub struct SessionRel {
     pub subjects: Vec<String>,
 }
 
+/// What `@required_at` asks of the row a hop names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RequiredOf {
+    /// The object's whole `require` for the operation.
+    Operation(String),
+    /// A permission of the object marked `@rls predicate`.
+    Permission(String),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Builtin {
@@ -1400,6 +1409,13 @@ pub enum Builtin {
         slot: Option<String>,
         given: String,
         op: Option<String>,
+    },
+    /// `@required_at(<record column> for <operation>)` and `@required_at(<record column>, <permission>)`: the row the bound declared row
+    /// names passes the object's `require` for the operation, or the permission.
+    #[non_exhaustive]
+    RequiredAt {
+        record: String,
+        asked: RequiredOf,
     },
     /// `@holds(<perm> every <column> at <level>)`: the permission is held at every value an array column names at a level.
     HoldsEvery {
@@ -1506,6 +1522,8 @@ impl Builtin {
                 let op = op.as_ref().map(|op| format!(" for {op}")).unwrap_or_default();
                 format!("@holds_at({record}, {element}{slot} given {given}{op})")
             }
+            Builtin::RequiredAt { record, asked: RequiredOf::Operation(op) } => format!("@required_at({record} for {op})"),
+            Builtin::RequiredAt { record, asked: RequiredOf::Permission(verb) } => format!("@required_at({record}, {verb})"),
             Builtin::HoldsEvery { perm, col, level } => format!("@holds({perm} every {col} at {level})"),
             Builtin::External { func, .. } => format!("@external({func})"),
             Builtin::Row { col, val } => format!("@row({col}, {})", quote(val)),
@@ -1542,6 +1560,7 @@ impl Builtin {
             Builtin::Slot { .. } => "slot",
             Builtin::SlotHeld { .. } => "slot_held",
             Builtin::HoldsAt { .. } | Builtin::HoldsAtGiven { .. } => "holds_at",
+            Builtin::RequiredAt { .. } => "required_at",
             Builtin::HoldsEvery { .. } => "holds_every",
             Builtin::Row { .. } | Builtin::RowNull(_) => "row",
             Builtin::Kept(_) => "kept",
@@ -1805,6 +1824,15 @@ impl Term {
     pub fn holds_at_given(&self) -> Option<&str> {
         match self.builtin_ref() {
             Some(Builtin::HoldsAtGiven { given, .. }) => Some(given),
+            _ => None,
+        }
+    }
+
+    /// Returns the record column of `@required_at(…)` and what it asks of the row.
+    #[must_use]
+    pub fn required_at(&self) -> Option<(&str, &RequiredOf)> {
+        match self.builtin_ref() {
+            Some(Builtin::RequiredAt { record, asked }) => Some((record, asked)),
             _ => None,
         }
     }

@@ -1108,7 +1108,9 @@ impl Sql<'_> {
                 Ok(vec![self.held_sql(&format!("{SLOT}.{col}"), claim)])
             }
             "element_held" => Ok(vec![self.held_sql(ELEMENT, t.element_held().expect("an element_held term carries its claim"))]),
-            "holds_at" => Err(format!("{} on {}: it reads the rows a composition's `path` declares, and is written only there", t.display(), quote(&obj.name))),
+            "holds_at" | "required_at" => {
+                Err(format!("{} on {}: it reads the rows a composition's `path` declares, and is written only there", t.display(), quote(&obj.name)))
+            }
             "within" => {
                 let col = self.s.scope_col(obj, t.within_level());
                 let claim = self.id_claim(&self.s.claim_key_for_level(t.within_level()));

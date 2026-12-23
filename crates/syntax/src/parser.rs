@@ -5,9 +5,9 @@ use crate::ast::{
     DeclaredSource, ExcludedBy, ExcludedKind, ExcludedUse, Exclusion, ExportParameter, Extension, External, ExternalArg, FieldRule, FieldScopeEntry,
     FieldScopes, Gate, GivenValue, Grant, GrantAdmits, GrantAnyone, GrantRole, GrantScope, GrantUse, Guard, GuardOp, Implication, Level, Marker, MarkerClosure,
     MarkerLend, Matching, Membership, Nearest, Object, Perm, PermNode, PermissionExport, PointCheck, Pos, Preset, Probe, ProbeAnswer, ProcEntry, Procedures,
-    Projection, Quantifier, Relation, RelationKind, Repr, Require, RoleForm, RoleStore, SessionRel, SomeScope, Spec, Subject, Template, Term, TermKind,
-    TextLanguage, Topology, TrackOwner, Unexcluded, UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant, ViaGroup,
-    ViaMemberIn, ViaObject, Vocabulary,
+    Projection, Quantifier, Relation, RelationKind, Repr, Require, RequiredOf, RoleForm, RoleStore, SessionRel, SomeScope, Spec, Subject, Template, Term,
+    TermKind, TextLanguage, Topology, TrackOwner, Unexcluded, UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant,
+    ViaGroup, ViaMemberIn, ViaObject, Vocabulary,
 };
 use crate::lexer::{Tok, Token, is_plain_identifier, lex, lex_from};
 use demesne_gocompat::quote;
@@ -1689,6 +1689,7 @@ impl Parser {
             "listed" => self.parse_term_listed()?,
             "slot" => self.parse_term_slot()?,
             "holds_at" => self.parse_term_holds_at()?,
+            "required_at" => self.parse_term_required_at()?,
             "element" => {
                 if self.accept_kw("held") {
                     return Ok(Builtin::ElementHeld(self.ident()?));
@@ -1787,6 +1788,19 @@ impl Parser {
             Some(given) => Builtin::HoldsAtGiven { record, element, slot, given, op },
             None => Builtin::HoldsAt { record, element, slot, op },
         })
+    }
+
+    fn parse_term_required_at(&mut self) -> PResult<Builtin> {
+        self.expect(Tok::LParen)?;
+        let record = self.ident()?;
+        let asked = if self.accept_kw("for") {
+            RequiredOf::Operation(self.ident()?)
+        } else {
+            self.expect(Tok::Comma)?;
+            RequiredOf::Permission(self.ident()?)
+        };
+        self.expect(Tok::RParen)?;
+        Ok(Builtin::RequiredAt { record, asked })
     }
 
     fn parse_term_holds(&mut self) -> PResult<Builtin> {
