@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v19.0.0
 
 ### A hop can ask a rule of the row it names
 
@@ -88,8 +88,6 @@ same to the byte.
 This was so from 18.0.0 and is said here for tools that read the SQL: the ways in of
 an `or` and the conditions of an `and` are written cheapest first, not in the order
 the spec lists them. Find a way in by what it asks, never by its place.
-
-## v18.2.0
 
 ### A proven claim under a `not`
 
