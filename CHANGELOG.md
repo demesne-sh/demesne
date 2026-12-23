@@ -34,6 +34,18 @@ kept from, for a query that passes over those rows before the policy judges the 
 See `docs/exclusions.md`. In the syntax crate `ExcludedUse` has the field `scopes`,
 with the struct `ExcludedScopes`.
 
+### Compiling takes far less time
+
+18.0.0 took a rule's text apart again at every bracket, and searched the whole of
+the generated SQL for each function's name. Both are now done once. The SQL is the
+same to the byte.
+
+### The order of a policy's ways in
+
+This was so from 18.0.0 and is said here for tools that read the SQL: the ways in of
+an `or` and the conditions of an `and` are written cheapest first, not in the order
+the spec lists them. Find a way in by what it asks, never by its place.
+
 ## v18.2.0
 
 ### A proven claim under a `not`
