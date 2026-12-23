@@ -220,14 +220,17 @@ fn a_way_in_by_a_claim_alone_is_asked_before_any_call_and_a_plain_test_before_a_
 }
 
 #[test]
-fn a_yes_or_no_function_another_calls_keeps_its_plan_and_one_only_a_policy_calls_stays_as_it_was() {
+fn a_yes_or_no_function_keeps_its_plan_and_one_that_answers_rows_stays_as_it_was() {
     let src = format!(
         "{HEAD}object cupboard {{\n  table cupboards\n  scoped estate\n  relation shelf: shelf via object shelf->lending on shelf_id\n  permission open = @scoped and shelf @rls predicate\n}}\nobject book {{\n  table books\n  scoped estate\n  relation cupboard: cupboard via object cupboard->open on cupboard_id\n  permission view = @scoped and cupboard @rls maps select\n}}\n"
     );
     let s = parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
     let fns = Sql::new(&s).emit_definers().expect("the functions compile");
     let text = |name: &str| fns.iter().find(|f| f.name == name).unwrap_or_else(|| panic!("{name}")).create_sql();
-    let (called, asked) = (text("shelf_can_lending"), text("books_admits"));
-    assert!(called.contains("LANGUAGE plpgsql") && called.contains("force_generic_plan") && called.contains("  RETURN EXISTS ("), "{called}");
-    assert!(asked.contains("LANGUAGE sql") && asked.contains("auth.shelf_can_lending("), "{asked}");
+    for name in ["shelf_can_lending", "cupboard_can_open"] {
+        let kept = text(name);
+        assert!(kept.contains("LANGUAGE plpgsql") && kept.contains("force_generic_plan") && kept.contains("  RETURN EXISTS ("), "{kept}");
+    }
+    let rows: Vec<_> = fns.iter().filter(|f| !f.returns.is_empty()).map(demesne_emit_sql::GenFn::create_sql).collect();
+    assert!(rows.iter().all(|sql| !sql.contains("  RETURN EXISTS (")), "{rows:?}");
 }

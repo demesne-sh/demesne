@@ -145,7 +145,7 @@ fn markers_lent_at_a_level_drop_that_levels_containment_and_no_other() {
     let both = insert(&format!("{writing}\n{closing}"));
     let within =
         |text: &str| text.strip_prefix('(').and_then(|rest| rest.strip_suffix(&format!(" OR ({marked}))"))).expect("one lending beside the markers").to_owned();
-    assert_eq!(both, format!("({} OR {} OR ({marked}))", within(&at_space), within(&plain)), "either lending passes the markers");
+    assert_eq!(both, format!("({} OR {} OR ({marked}))", within(&plain), within(&at_space)), "either lending passes the markers");
 }
 
 #[test]

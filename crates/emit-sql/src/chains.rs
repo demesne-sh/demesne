@@ -373,24 +373,15 @@ fn kept_plan(f: &mut GenFn) {
 
 /// Writes each yes-or-no function that another one calls in PL/pgSQL, whose plan the session keeps: Postgres plans an SQL
 /// function that isn't folded into its caller again at each such call.
-fn borrowed_plans_kept(fns: &mut [GenFn]) {
-    let Some(schema) = fns.first().map(|f| format!("{}.", f.schema())) else { return };
-    let mut called = BTreeSet::new();
-    for text in fns.iter().map(GenFn::create_sql) {
-        let body = text.split_once("AS $$").map_or("", |(_, body)| body);
-        for call in body.split(&schema).skip(1) {
-            called.extend(call.split_once('(').map(|(name, _)| name.to_owned()));
-        }
-    }
-    let yes_or_no = |f: &GenFn| f.language == Language::Sql && f.returns.is_empty() && !f.raw_body && f.arms.is_empty();
-    for f in fns.iter_mut().filter(|f| yes_or_no(f) && called.contains(&f.name)) {
+fn answers_plans_kept(fns: &mut [GenFn]) {
+    for f in fns.iter_mut().filter(|f| f.language == Language::Sql && f.returns.is_empty() && !f.raw_body && f.arms.is_empty()) {
         f.language = Language::Plpgsql;
     }
 }
 
 pub(crate) fn plans_kept(fns: Vec<GenFn>, chains: &[String]) -> Vec<GenFn> {
     let mut fns = if chains.is_empty() { fns } else { chain_plans_kept(fns, chains) };
-    borrowed_plans_kept(&mut fns);
+    answers_plans_kept(&mut fns);
     fns
 }
 
