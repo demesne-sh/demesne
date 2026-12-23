@@ -35,7 +35,7 @@ fn a_key_returned_under_another_name_is_read_by_that_name() {
 
 #[test]
 fn a_require_can_ask_a_listing() {
-    let s = compile("require select = @listed(people_here, person_id)").unwrap_or_else(|e| panic!("{e}"));
+    let s = compile("require view = @listed(people_here, person_id)").unwrap_or_else(|e| panic!("{e}"));
     let policies = Sql::new(&s).emit_rls().expect("the policies compile").policies;
     let rule = &policies.iter().find(|p| p.name == "addresses_select_require").expect("the clause's policy").using;
     assert!(rule.contains(ASKED), "{rule}");
@@ -44,10 +44,10 @@ fn a_require_can_ask_a_listing() {
 #[test]
 fn a_listing_that_cannot_be_asked_once_is_refused() {
     for (rule, why) in [
-        ("require select = @listed(nobody_here, person_id)", "names no projection"),
-        ("require select = @listed(people_named, person_id)", "takes values"),
-        ("require select = @listed(notes_here, person_id)", "doesn't return \"id\""),
-        ("require select = @within(estate) and not @listed(people_here, person_id)", "under a `not`"),
+        ("require view = @listed(nobody_here, person_id)", "names no projection"),
+        ("require view = @listed(people_named, person_id)", "takes values"),
+        ("require view = @listed(notes_here, person_id)", "doesn't return \"id\""),
+        ("require view = @within(estate) and not @listed(people_here, person_id)", "under a `not`"),
         ("projection addresses_here(id text) = @within(estate) and @listed(addresses_here, id)", "a listing may not ask another"),
     ] {
         let got = compile(rule).err().unwrap_or_else(|| panic!("{rule} compiles"));

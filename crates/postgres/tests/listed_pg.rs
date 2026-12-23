@@ -16,7 +16,7 @@ object address {
   table addresses
   scoped estate
   permission view = @scoped @rls maps select
-  require select = @listed(people_here, person_id)
+  require view = @listed(people_here, person_id)
   projection addresses_noting(id text) = @within(estate) and @row(note contains claim thing)
   projection addresses_here(id text) = @within(estate) and @listed(people_here, person_id)
 }
