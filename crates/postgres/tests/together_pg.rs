@@ -15,8 +15,7 @@ object shelf {
   scoped estate
   relation keeper: member via keeper_id
   permission view = @scoped @rls maps select
-  permission keeping = keeper or (@scoped and @row(state, \"open\")) @rls predicate
-  require select = not (@row(state, \"sealed\") and @claim(\"purpose\", \"read\"))
+  permission keeping = @scoped and (keeper or @row(state, \"open\") or (@row(state, \"sealed\") and @claim(\"purpose\", \"read\"))) @rls predicate
 }
 object page {
   table pages
@@ -63,7 +62,7 @@ fn install(db: &mut Client, words: &str) {
          CREATE TABLE pages (id text PRIMARY KEY, estate_id text, shelf_id text);
          CREATE TABLE loose_pages (id text PRIMARY KEY, estate_id text, shelf_id text);
          INSERT INTO shelves VALUES ('anns', 'e1', 'ann', 'shut'), ('bobs', 'e1', 'bob', 'shut'), ('open', 'e1', NULL, 'open'),
-           ('sealed', 'e1', 'cat', 'sealed'), ('far', 'e2', 'bob', 'open');
+           ('sealed', 'e1', 'dan', 'sealed'), ('far', 'e2', 'bob', 'open');
          INSERT INTO pages SELECT s || n, 'e' || e, s FROM unnest(ARRAY['anns', 'bobs', 'open', 'sealed', 'far', 'gone', NULL]) s, generate_series(1, 2) n, generate_series(1, 2) e
            ON CONFLICT DO NOTHING;
          INSERT INTO pages VALUES ('none', 'e1', NULL), ('far-here', 'e1', 'far'), ('open-there', 'e2', 'open');
