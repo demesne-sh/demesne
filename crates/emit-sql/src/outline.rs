@@ -21,6 +21,14 @@ struct Apart<'t> {
     arm: &'t str,
     rest: String,
     values: BTreeSet<String>,
+    held: Columns,
+}
+
+/// What a policy asks before it calls the function of its ways in.
+struct Before<'s> {
+    values: BTreeSet<String>,
+    settled: &'s Settled,
+    held: Columns,
 }
 
 struct Outliner<'o> {
@@ -53,7 +61,8 @@ impl Outliner<'_> {
     }
 
     /// The ways in, those only the outlined values open first and through a call. What such a way asks of the claims
-    /// alone stays in the policy, where Postgres asks it once a statement; the function would ask it of every row.
+    /// alone stays in the policy, where Postgres asks it once a statement; the function would ask it of every row. So does
+    /// each `column = claim` that every way of the function holds, which an index of the table can serve.
     fn arms(&mut self, arms: Vec<&str>, p: &Policy, columns: &Columns) -> Vec<String> {
         let mut apart: BTreeMap<Settled, Vec<Apart<'_>>> = BTreeMap::new();
         for arm in &arms {
@@ -64,7 +73,10 @@ impl Outliner<'_> {
                     (false, true) => "true".to_owned(),
                     (false, false) => rest.join(" AND "),
                 };
-                apart.entry(settled).or_default().push(Apart { arm, rest, values });
+                let mut held = Columns::new();
+                self.stops.columns_of(self.sql, &[arm], &mut held);
+                held.retain(|column, claim| columns.get(column) != Some(claim));
+                apart.entry(settled).or_default().push(Apart { arm, rest, values, held });
             }
         }
         let (mut calls, mut moved) = (Vec::new(), BTreeSet::new());
@@ -72,9 +84,12 @@ impl Outliner<'_> {
             if ways.iter().map(|way| self.claims.reads(&way.rest)).sum::<usize>() < WORTH_A_CALL {
                 continue;
             }
-            let values: BTreeSet<String> = ways.iter().flat_map(|way| way.values.iter().cloned()).collect();
+            let values = ways.iter().flat_map(|way| way.values.iter().cloned()).collect();
+            let mut held = ways[0].held.clone();
+            held.retain(|column, claim| ways.iter().all(|way| way.held.get(column) == Some(claim)));
+            let before = Before { values, settled: &settled, held };
             let rest: Vec<String> = ways.iter().map(|way| if ways.len() > 1 { format!("({})", way.rest) } else { way.rest.clone() }).collect();
-            if let Some(call) = self.call(&rest.join(" OR "), &values, &settled, p) {
+            if let Some(call) = self.call(&rest.join(" OR "), &before, p) {
                 calls.push(call);
                 moved.extend(ways.iter().map(|way| way.arm));
             }
@@ -100,7 +115,7 @@ impl Outliner<'_> {
             || self.sql.s.externals.iter().any(|e| external(&e.name))
     }
 
-    fn call(&mut self, ways: &str, values: &BTreeSet<String>, settled: &Settled, p: &Policy) -> Option<String> {
+    fn call(&mut self, ways: &str, before: &Before<'_>, p: &Policy) -> Option<String> {
         let ways = self.claims.read_as(&ClaimText::in_a_column(CALL, CLAIMS), &self.stops.before_calls(self.sql, ways));
         let setting = quote_literal(self.sql.claims_setting().0);
         let body = format!(
@@ -129,14 +144,15 @@ impl Outliner<'_> {
                 name
             }
         };
-        let listed: Vec<String> = values.iter().map(|v| quote_literal(v)).collect();
+        let listed: Vec<String> = before.values.iter().map(|v| quote_literal(v)).collect();
         let claim = self.sql.claim(&self.line.claim);
-        let known = Needs::from([(self.line.claim.clone(), values.clone())]);
-        let mut settled = self.stops.asked_after_their_needs(self.sql, settled, &known);
-        if !settled.is_empty() {
-            settled.push_str(" AND ");
+        let known = Needs::from([(self.line.claim.clone(), before.values.clone())]);
+        let mut first: Vec<String> = before.held.iter().map(|(column, claim)| format!("{column} = {claim}")).collect();
+        if !before.settled.is_empty() {
+            first.push(self.stops.asked_after_their_needs(self.sql, before.settled, &known));
         }
-        Some(format!("(({claim} = ANY (ARRAY[{}])) IS TRUE AND {settled}{}.{name}({}.*))", listed.join(", "), self.sql.s.definer_schema(), p.table))
+        first.push(format!("{}.{name}({}.*)", self.sql.s.definer_schema(), p.table));
+        Some(format!("(({claim} = ANY (ARRAY[{}])) IS TRUE AND {})", listed.join(", "), first.join(" AND ")))
     }
 }
 

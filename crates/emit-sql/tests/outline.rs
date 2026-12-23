@@ -154,26 +154,30 @@ fn a_question_left_in_the_policy_comes_after_the_tests_of_the_claims_it_makes_it
     assert_eq!(using.matches(&asked).count(), 1, "the call isn't made where its own test of the claims fails: {using}");
 }
 
-/// The text inside the brackets that `at` stands in.
+/// The brackets that `at` stands in, and what is inside them.
 fn enclosed(text: &str, at: usize) -> &str {
-    let mut depth = 0;
-    let open = text[..at].char_indices().rev().find(|(_, c)| {
-        depth += i32::from(*c == ')') - i32::from(*c == '(');
-        depth < 0
-    });
-    &text[open.expect("an open bracket").0 + 1..at]
+    let step = |depth: &mut i32, c: char, opens: char, closes: char| {
+        *depth += i32::from(c == opens) - i32::from(c == closes);
+        *depth > 0
+    };
+    let (mut back, mut on) = (0, 0);
+    let open = text[..at].char_indices().rev().find(|(_, c)| step(&mut back, *c, '(', ')')).expect("an open bracket").0;
+    let close = text[at..].char_indices().find(|(_, c)| step(&mut on, *c, ')', '(')).expect("a closed bracket").0;
+    &text[open..=at + close]
 }
 
 #[test]
 fn an_or_with_a_some_in_it_keeps_its_brackets_beside_a_question_left_in_the_policy() {
-    let src = shelf(LINE, "@scoped and (keeper + (@claim(\"act\", \"sort\") and estate and (@row(state, \"open\") + some r in tags (@row(kind, \"listed\"))) and @claim(\"desk\", \"front\") and @claim(\"door\", \"shut\") and @claim(\"bell\", \"rung\") and @claim(\"hall\", \"dark\") and @claim(\"lamp\", \"lit\")))")
+    let src = shelf(LINE, "@scoped and (keeper + (@claim(\"act\", \"sort\") and estate and ((@row(state, \"open\") and keeper) + some r in tags (keeper)) and @claim(\"desk\", \"front\") and @claim(\"door\", \"shut\") and @claim(\"bell\", \"rung\") and @claim(\"hall\", \"dark\") and @claim(\"lamp\", \"lit\")))")
         .replace("object shelf {", "object estate_rules {\n  table estates\n  scoped estate\n  permission view = @scoped @rls maps select\n  permission open = @within(estate) and @row(state, \"open\") @rls predicate\n}\nobject shelf {")
         .replace("  permission view = @scoped and (keeper", "  relation estate: estate_rules via object estate_rules->open on estate_id\n  permission view = @scoped and (keeper");
     let s = checked(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
     let made = Sql::new(&s).emit_definers().expect("the functions compile");
     let body = &made.iter().find(|f| f.name.contains("_apart_")).expect("the way in has a function").body;
     let at = body.find(" OR CASE WHEN ").unwrap_or_else(|| panic!("the `or` stands as written: {body}"));
-    assert_eq!(enclosed(body, at).trim_matches(['(', ')']), "state = 'open'", "nothing else is in the brackets of the `or`: {body}");
+    let or = enclosed(body, at);
+    assert!(or.contains("state = 'open'") && or.ends_with("ELSE false END)"), "the brackets of the `or` close after its last way: {body}");
+    assert!(!["desk", "door", "bell", "hall", "lamp"].iter().any(|key| or.contains(key)), "nothing else is in the brackets of the `or`: {body}");
 }
 
 #[test]
@@ -187,6 +191,27 @@ fn a_way_in_that_asks_the_claims_alone_shares_a_function_that_postgres_takes() {
         made.iter().filter(|f| f.name.contains("_apart_")).all(|f| !f.body.contains("()) OR") && !f.body.contains("(() OR") && !f.body.contains("OR ()")),
         "{made:?}"
     );
+}
+
+#[test]
+fn a_column_every_way_holds_to_a_claim_stays_in_the_policy_for_an_index() {
+    let using = |other: &str| {
+        let src = shelf(
+            LINE,
+            &format!(
+                "keeper + (@within(estate) and @claim(\"act\", \"sort\") and @claim(\"desk\", \"front\") and @claim(\"door\", \"shut\") and @claim(\"bell\", \"rung\") and @claim(\"hall\", \"dark\") and @claim(\"lamp\", \"lit\")) + ({other}@claim(\"act\", \"move\") and @row(state, \"open\"))"
+            ),
+        );
+        let s = checked(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        let sql = Sql::new(&s);
+        let held = format!("IS TRUE AND estate_id = {} AND auth.shelves_select_apart_1(shelves.*)", sql.claim("estate_id"));
+        let using = sql.emit_rls().expect("the policies compile").policies.into_iter().find(|p| p.name == "shelves_select").expect("the select policy").using;
+        (using.contains(&held), using)
+    };
+    let (both, text) = using("@within(estate) and ");
+    assert!(both, "both ways hold it: {text}");
+    let (one, text) = using("");
+    assert!(!one, "one way doesn't hold it: {text}");
 }
 
 #[test]
