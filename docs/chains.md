@@ -203,11 +203,15 @@ relation lent: member via composition doc_routes(below_id, above_id) where chain
 
 The chain is asked by `root_id`, and by `id` where that is null. `@gone` over the
 relation follows it, and so does a listing. The second name must be the object's own
-key. A keyed edge takes the same words after its `key`: `via edge
-doc_shares(member_id, doc_id) key rule on root_id or id`. A grant says it where it is asked, inside a
-rule's brackets alone: `@slot(kind, "grant") and grantee:read on root_id or id`. A bare
-`grantee:read` is always asked of the row's own grants. Whoever can write the column chooses whose routes the row is judged by, so let
-nobody change it once it is laid.
+key. A keyed edge takes the same words after its `key`:
+`via edge doc_shares(member_id, doc_id) key rule on root_id or id`. A grant says it
+where it is asked, inside a rule's brackets alone:
+`@slot(kind, "grant") and grantee:read on root_id or id`. A bare `grantee:read` is
+always asked of the row's own grants.
+
+The column is followed one step, never further. Where a copy can be made of a copy, it
+must name the record itself, not the copy above. Whoever can write the column chooses
+whose routes the row is judged by, so let nobody change it once it is laid.
 
 **The evaluator.** The permission's `some` brackets, compiled for one element
 at one row, are what a hop judges, and the hop inlines them. No function of
