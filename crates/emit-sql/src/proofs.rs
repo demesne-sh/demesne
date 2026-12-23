@@ -193,7 +193,7 @@ impl Proven {
 enum Fault {
     AsksTheProof,
     TakesItsWord,
-    Untold,
+    Untold(Option<String>),
     Through(String, Side),
 }
 
@@ -206,10 +206,10 @@ fn fault_of(places: &[Place], base: Side, faults: &Faults) -> Option<Fault> {
         match (&place.reads, side) {
             (Reading::AsksTheProof, Some(Side::KeepsOut)) => Some(Fault::AsksTheProof),
             (Reading::TakesItsWord, Some(Side::Admits)) => Some(Fault::TakesItsWord),
-            (Reading::AsksTheProof | Reading::TakesItsWord, None) => Some(Fault::Untold),
+            (Reading::AsksTheProof | Reading::TakesItsWord, None) => Some(Fault::Untold(None)),
             (Reading::Calls(name), Some(side)) => faults.contains_key(&(name.clone(), side)).then(|| Fault::Through(name.clone(), side)),
             (Reading::Calls(name), None) => {
-                [Side::Admits, Side::KeepsOut].into_iter().find(|side| faults.contains_key(&(name.clone(), *side))).map(|_| Fault::Untold)
+                [Side::Admits, Side::KeepsOut].into_iter().find(|side| faults.contains_key(&(name.clone(), *side))).map(|_| Fault::Untold(Some(name.clone())))
             }
             _ => None,
         }
@@ -247,7 +247,10 @@ fn told(fault: &Fault, faults: &Faults) -> String {
     let through = if steps.is_empty() { String::new() } else { format!(", through {}", steps.join(" -> ")) };
     match cause {
         Fault::TakesItsWord => format!("takes the claim's word{through} where that lets a caller in, and no proof is asked"),
-        Fault::Untold => format!("reads it{through} where the text doesn't say which side of a `not` it is on"),
+        Fault::Untold(call) => {
+            let by = call.as_ref().map_or_else(String::new, |name| format!(" by a call of {name}"));
+            format!("reads it{through}{by} where the text doesn't say which side of a `not` it is on")
+        }
         Fault::AsksTheProof | Fault::Through(..) => {
             format!("reads it under a `not`{through}: whoever fails the proof would be let in there. Say the rule without the `not`")
         }
