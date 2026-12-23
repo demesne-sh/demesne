@@ -11,6 +11,15 @@ now ask the claims first and as `IS TRUE`, and ask before a call for the claims
 that every way through the rule it calls needs. Who is admitted doesn't change.
 A policy without a call to a borrowed rule compiles to the same SQL.
 
+### A claim can be declared with its proof
+
+`prove claim <claim> = "<value>" by <object>-><permission> at claim <claim>`
+makes the database ask a permission wherever a rule reads that value of the
+claim, instead of believing whoever minted it. The value may not be read under a
+`not`, and the proof may not read the claim it proves. See `docs/claims.md`. A
+spec that declares no proof compiles to the same SQL. In the syntax crate `Spec`
+has the field `proofs`.
+
 ## v17.1.0
 
 ### Text tests in a projection's `where`

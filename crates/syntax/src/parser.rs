@@ -1,11 +1,12 @@
 use crate::Error;
 use crate::ast::{
-    Admit, ArgSrc, Beneath, Builtin, Changelog, ClaimsAccessor, Closure, ClosureBase, CompPath, Counted, Covered, DeclaredScope, DeclaredSource, ExcludedBy,
-    ExcludedKind, ExcludedUse, Exclusion, ExportParameter, Extension, External, ExternalArg, FieldRule, FieldScopeEntry, FieldScopes, Gate, GivenValue, Grant,
-    GrantAdmits, GrantAnyone, GrantRole, GrantScope, GrantUse, Guard, GuardOp, Implication, Level, Marker, MarkerClosure, MarkerLend, Matching, Membership,
-    Nearest, Object, Perm, PermNode, PermissionExport, PointCheck, Pos, Preset, Probe, ProbeAnswer, ProcEntry, Procedures, Projection, Quantifier, Relation,
-    RelationKind, Repr, Require, RoleForm, RoleStore, SessionRel, SomeScope, Spec, Subject, Template, Term, TermKind, TextLanguage, Topology, TrackOwner,
-    Unexcluded, UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant, ViaGroup, ViaMemberIn, ViaObject, Vocabulary,
+    Admit, ArgSrc, Beneath, Builtin, Changelog, ClaimProof, ClaimsAccessor, Closure, ClosureBase, CompPath, Counted, Covered, DeclaredScope, DeclaredSource,
+    ExcludedBy, ExcludedKind, ExcludedUse, Exclusion, ExportParameter, Extension, External, ExternalArg, FieldRule, FieldScopeEntry, FieldScopes, Gate,
+    GivenValue, Grant, GrantAdmits, GrantAnyone, GrantRole, GrantScope, GrantUse, Guard, GuardOp, Implication, Level, Marker, MarkerClosure, MarkerLend,
+    Matching, Membership, Nearest, Object, Perm, PermNode, PermissionExport, PointCheck, Pos, Preset, Probe, ProbeAnswer, ProcEntry, Procedures, Projection,
+    Quantifier, Relation, RelationKind, Repr, Require, RoleForm, RoleStore, SessionRel, SomeScope, Spec, Subject, Template, Term, TermKind, TextLanguage,
+    Topology, TrackOwner, Unexcluded, UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant, ViaGroup, ViaMemberIn,
+    ViaObject, Vocabulary,
 };
 use crate::lexer::{Tok, Token, is_plain_identifier, lex, lex_from};
 use demesne_gocompat::quote;
@@ -129,6 +130,7 @@ pub(crate) enum Kind {
     Exclusion,
     Changelog,
     Extension,
+    Proof,
 }
 
 impl Kind {
@@ -153,6 +155,7 @@ impl Kind {
             "exclusion" => Kind::Exclusion,
             "changelog" => Kind::Changelog,
             "extension" => Kind::Extension,
+            "prove" => Kind::Proof,
             _ => return None,
         })
     }
@@ -178,6 +181,7 @@ impl Kind {
             Kind::Exclusion => "exclusion",
             Kind::Changelog => "changelog",
             Kind::Extension => "extension",
+            Kind::Proof => "prove",
         }
     }
 
@@ -200,6 +204,7 @@ impl Kind {
             Kind::Closure => s.closures.len(),
             Kind::Exclusion => s.exclusions.len(),
             Kind::Extension => s.extensions.len(),
+            Kind::Proof => s.proofs.len(),
             Kind::Topology | Kind::Claims | Kind::Definers | Kind::Tables | Kind::Identifiers | Kind::Changelog => 0,
         }
     }
@@ -349,6 +354,7 @@ impl Parser {
             "external" => self.parse_external(s)?,
             "closure" => s.closures.push(self.parse_closure()?),
             "exclusion" => s.exclusions.push(self.parse_exclusion()?),
+            "prove" => s.proofs.push(self.parse_proof()?),
             "extension" => {
                 self.advance();
                 let name = self.ident()?;
@@ -437,6 +443,23 @@ impl Parser {
                 return Ok(c);
             }
         }
+    }
+
+    fn parse_proof(&mut self) -> PResult<ClaimProof> {
+        let pos = self.pos();
+        self.advance();
+        self.expect_kw("claim")?;
+        let claim = self.ident()?;
+        self.expect(Tok::Eq)?;
+        let value = self.string()?;
+        self.expect_kw("by")?;
+        let object = self.ident()?;
+        self.expect(Tok::Arrow)?;
+        let verb = self.ident()?;
+        self.expect_kw("at")?;
+        self.expect_kw("claim")?;
+        let at = self.ident()?;
+        Ok(ClaimProof { claim, value, object, verb, at, pos })
     }
 
     fn parse_exclusion(&mut self) -> PResult<Exclusion> {

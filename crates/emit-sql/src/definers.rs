@@ -21,8 +21,8 @@ use demesne_model::{ClaimMatch, ClaimValue, ConditionalAdmission, ConditionalExt
 use demesne_model::{ListedBorrow, SomeListing, SpecExt};
 use demesne_runtime::quote_literal;
 use demesne_syntax::{
-    ArgSrc, Closure, DeclaredScope, Grant, MarkerClosure, Matching, Nearest, Object, Perm, PermNode, ProbeAnswer, Relation, Repr, RoleStore, Subject, Term,
-    TextLanguage, ViaClosure, ViaColumn, ViaComposition, ViaGrant, ViaGroup, ViaObject, Vocabulary,
+    ArgSrc, ClaimProof, Closure, DeclaredScope, Grant, MarkerClosure, Matching, Nearest, Object, Perm, PermNode, ProbeAnswer, Relation, Repr, RoleStore,
+    Subject, Term, TextLanguage, ViaClosure, ViaColumn, ViaComposition, ViaGrant, ViaGroup, ViaObject, Vocabulary,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -471,6 +471,7 @@ impl Sql<'_> {
         self.def_emit_projections(&mut out, &virt)?;
         self.def_emit_point_checks(&mut out, &virt)?;
         self.bind_callers(&mut out);
+        self.tell_of_proofs(&mut out);
         for f in &mut out {
             f.schema = self.s.definer_schema().to_string();
             f.table_schema = self.s.table_schema().to_string();
@@ -1459,14 +1460,18 @@ impl Sql<'_> {
 
     fn def_emit_cross_object(&self, defs: &mut Definers, virt: &Virtual) -> R<()> {
         let stops = Stops::new(self.s);
-        for (_, r) in self.s.relations() {
-            let Repr::Object(vo) = &r.repr else { continue };
+        let proofs: Vec<ViaObject> = self.s.proofs.iter().map(ClaimProof::borrow).collect();
+        let related = self.s.relations().filter_map(|(_, r)| match &r.repr {
+            Repr::Object(vo) => Some(vo),
+            _ => None,
+        });
+        for vo in related.chain(&proofs) {
             let name = vo.function_name();
             if !defs.claim(&name) {
                 continue;
             }
             let Some(other) = self.s.object_by_name(&vo.object) else {
-                return Err(format!("relation {} references unknown object {}", quote(&r.name), quote(&vo.object)));
+                return Err(format!("{} is borrowed of an unknown object {}", quote(&vo.verb), quote(&vo.object)));
             };
             let call = self.per_call();
             let params = vec![Param::id(format!("p_{}_id", vo.object))];

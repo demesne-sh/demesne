@@ -17,6 +17,7 @@ mod files;
 mod genfn;
 mod hoist;
 mod manifest;
+mod proofs;
 mod remembered;
 mod rls;
 mod rules_beside;
@@ -179,6 +180,9 @@ pub fn validate(s: &Spec) -> Result<(), Error> {
     errs.extend(validate_definer_closure(s).into_iter().map(Finding::unplaced));
     errs.extend(validate_async_floor_asymmetry(s).into_iter().map(Finding::unplaced));
     errs.extend(validate_shared_table_names(s).into_iter().map(Finding::unplaced));
+    if errs.is_empty() {
+        errs.extend(Sql::new(s).unsound_proofs());
+    }
     if errs.is_empty() {
         errs.extend(Sql::new(s).write_reach().errors);
     }

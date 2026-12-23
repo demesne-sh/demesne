@@ -32,6 +32,8 @@ pub struct Spec {
     pub changelog: Option<Changelog>,
     /// Extensions the spec says its database has.
     pub extensions: Vec<Extension>,
+    /// Claims believed only of a caller for whom a permission holds.
+    pub proofs: Vec<ClaimProof>,
 }
 
 impl Spec {
@@ -97,6 +99,33 @@ impl Extension {
     #[must_use]
     pub fn schema(&self) -> &str {
         self.schema.as_deref().unwrap_or("public")
+    }
+}
+
+/// `prove claim <claim> = "<value>" by <object>-><permission> at claim <at>`: wherever a rule reads that value of the
+/// claim, the permission must hold too, on the row of the object that the claim `at` names.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClaimProof {
+    pub claim: String,
+    pub value: String,
+    pub object: String,
+    pub verb: String,
+    /// The claim that holds the key of the row the permission is asked of.
+    pub at: String,
+    pub pos: Pos,
+}
+
+impl ClaimProof {
+    /// Returns the borrow the proof makes of its permission.
+    #[must_use]
+    pub fn borrow(&self) -> ViaObject {
+        ViaObject { object: self.object.clone(), verb: self.verb.clone(), col: self.at.clone(), ..Default::default() }
+    }
+
+    /// Renders the test the proof stands behind as a spec writes it.
+    #[must_use]
+    pub fn display(&self) -> String {
+        format!("@claim({}, {})", quote(&self.claim), quote(&self.value))
     }
 }
 

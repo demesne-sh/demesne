@@ -757,7 +757,7 @@ impl Sql<'_> {
     }
 
     fn claim_reach_predicate(&self, g: &Grant) -> String {
-        format!("{} = {}", self.claim(g.claim_key()), quote_literal(g.claim_value()))
+        self.claim_is(g.claim_key(), g.claim_value())
     }
 
     pub(crate) fn object_admission_for(&self, obj: &Object, op: &str, virt: &Virtual) -> R<String> {
@@ -966,7 +966,7 @@ impl Sql<'_> {
             "session" => self.rls_emit_session(obj, pm, t, rels, cust_claim),
             "kind" => Ok(vec![format!("{} = {}", self.claim("kind"), quote_literal(t.kind_val()))]),
             "claim" if t.claim_absent() => Ok(vec![format!("{} IS NULL", self.claim(t.claim_key()))]),
-            "claim" => Ok(vec![format!("{} = {}", self.claim(t.claim_key()), quote_literal(t.claim_val()))]),
+            "claim" => Ok(vec![self.claim_is(t.claim_key(), t.claim_val())]),
             "excluded" => self.excluded_sql(obj, t).map(|sql| vec![sql]),
             "unexcluded" => Ok(Vec::new()),
             "row_holds" => {

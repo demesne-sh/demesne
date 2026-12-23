@@ -23,6 +23,52 @@ A `@claim` is legal only in an `@rls` permission. A claim is read at the row
 layer; a permission that compiles to no policy has no row layer to read it in,
 so the term would be quietly ignored. That is a refusal, not a warning.
 
+## A claim that has to be proven
+
+A claim is believed: whoever mints it decides who passes. Where a value opens
+much, a spec can make the database look for itself:
+
+```demesne spec
+topology { level estate }
+subject person { anchor estate; reach self; identifies sub; roles none }
+prove claim span = "estate" by estates->spans at claim estate_id
+
+object estates {
+  table estates
+  scoped estate
+  relation keeper: person via keeper_id
+  permission view = @scoped @rls maps select
+  permission spans = keeper and @row(state, "open") @rls predicate
+}
+
+object entry {
+  table entries
+  scoped estate
+  permission view = @within(estate) and @row(state, "shown") and @claim("span", "estate") @rls maps select
+}
+```
+
+Wherever a rule reads `span` for `"estate"`, in an `@claim` or in a
+`grant ... via claim`, the permission `spans` must hold too, asked of the row of
+`estates` whose key is the caller's `estate_id`. With no such row the claim is
+not proven. Other values of the claim are read as before.
+
+`spans` is an ordinary `@rls predicate`, so it can ask for a role, a membership
+or a row, with every term a permission takes. It is asked once for each place in
+a statement that reads the value, and only of a caller who carries it.
+
+Four things are refused, each with the way it is reached:
+
+- the value read under a `not`, itself or through a borrow, since whoever failed
+  the proof would be let in there;
+- a proof that reads the claim it proves;
+- a value no rule reads, which is most often one spelt otherwise;
+- a proof of a claim that names a level, a subject or the caller's kind.
+
+A later file cannot `replace` a proof. `<table>_accessors_conditional` still
+lists the claim a caller must carry and does not ask the proof: take the answer
+from `<table>_admits`.
+
 ## Which side it lands on is the whole story
 
 On a **conjunct** a claim narrows. Beside a relational term, the listing names

@@ -10,16 +10,16 @@ object shelf {
   table shelves
   scoped estate
   permission view = @scoped @rls maps select
-  permission lending = @within(estate) and @row(state, "open") @rls
-  permission moving = (@claim("act", "move") + @claim("act", "sort")) and @within(estate) @rls
-  permission unnamed = @within(estate) and @claim("act", null) @rls
+  permission lending = @within(estate) and @row(state, "open") @rls predicate
+  permission moving = (@claim("act", "move") + @claim("act", "sort")) and @within(estate) @rls predicate
+  permission unnamed = @within(estate) and @claim("act", null) @rls predicate
 }
 object room {
   table rooms
   scoped estate
   relation shelf: shelf via object shelf->moving on shelf_id
   permission view = @scoped @rls maps select
-  permission clearing = @within(estate) and shelf @rls
+  permission clearing = @within(estate) and shelf @rls predicate
 }
 object at_the_top {
   table at_the_top

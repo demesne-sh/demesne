@@ -95,6 +95,7 @@ pub fn validate_structure(s: &Spec) -> Structure {
     errs.extend(validate_markers(s));
     errs.extend(validate_marker_lends(s));
     errs.extend(validate_exclusions(s));
+    errs.extend(validate_proofs(s));
     errs.extend(validate_reads_of_excluded_tables(s));
     errs.extend(validate_beneath(s));
     errs.extend(validate_chains(s));
@@ -416,7 +417,7 @@ fn check_emit_sites(s: &Spec, vocabs: &HashSet<String>) -> Vec<Finding> {
 }
 
 fn validate_predicate_only_referenced(s: &Spec) -> Vec<Finding> {
-    let mut referenced = HashSet::new();
+    let mut referenced: HashSet<String> = s.proofs.iter().map(|p| format!("{}.{}", p.object, p.verb)).collect();
     for obj in &s.objects {
         for r in &obj.relations {
             if let Repr::Object(vo) = &r.repr {
@@ -2233,6 +2234,41 @@ fn validate_cross_object_acyclic(s: &Spec) -> Vec<Finding> {
         }
     }
     Vec::new()
+}
+
+fn validate_proofs(s: &Spec) -> Vec<Finding> {
+    let mut errs = Vec::new();
+    let contract = s.claims_contract().unwrap_or_default();
+    for (i, p) in s.proofs.iter().enumerate() {
+        let mut refuse = |why: String| errs.push(Finding::at(p.pos.line, format!("prove {}: {why}", p.display())));
+        if p.value.is_empty() {
+            refuse("it names no value".into());
+        }
+        if s.proofs[..i].iter().any(|earlier| earlier.claim == p.claim && earlier.value == p.value) {
+            refuse("it is proved twice; say in one permission what proves it".into());
+        }
+        if p.claim == "kind" || contract.contains(&p.claim) {
+            refuse(format!(
+                "claim {} says who or where the caller is, which rules read without `@claim`, so a proof of it would not be asked there",
+                quote(&p.claim)
+            ));
+        }
+        if !contract.contains(&p.at) {
+            refuse(format!("claim {} is neither a level's nor a subject's, so it names no row to ask the proof of", quote(&p.at)));
+        }
+        let Some(obj) = s.object_by_name(&p.object) else {
+            refuse(format!("there is no object {}", quote(&p.object)));
+            continue;
+        };
+        match obj.perms.iter().find(|pm| pm.verb == p.verb) {
+            None => refuse(format!("object {} has no permission {}", quote(&p.object), quote(&p.verb))),
+            Some(pm) if !pm.predicate_only || !pm.has_layer("rls") => {
+                refuse(format!("permission {}.{} is not an `@rls predicate`, and a proof is lent, never a command's own rule", p.object, p.verb));
+            }
+            Some(_) => {}
+        }
+    }
+    errs
 }
 
 fn validate_grant_reach(s: &Spec) -> Vec<Finding> {
