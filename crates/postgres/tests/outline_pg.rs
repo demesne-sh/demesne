@@ -122,3 +122,26 @@ fn every_caller_reads_and_writes_the_same_rows_with_the_ways_in_kept_apart() {
     }
     assert!(callers == 144 && admitted > 20, "{admitted} of {callers} callers were let in somewhere");
 }
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_function_called_by_hand_says_no_to_a_caller_without_one_of_its_values() {
+    let mut db = connect();
+    install(&mut db, "hand", "outline claim act except \"plain\"\n");
+    let (rows, auth) = schemas("hand");
+    let mut say = |claims: &str| -> Option<bool> {
+        let mut tx = db.transaction().expect("a transaction");
+        tx.batch_execute(&format!("SET LOCAL ROLE {CALLER};")).expect("the caller");
+        tx.execute("SELECT set_config('request.jwt.claims', $1, true)", &[&claims]).expect("its claims");
+        let row = format!("ROW('x', 'e1', NULL, 'r1', 'open', 'all')::{rows}.shelves");
+        let said = tx.query_one(&format!("SELECT {auth}.shelves_select_apart_1({row})"), &[]).expect("the call").get(0);
+        tx.rollback().expect("rollback");
+        said
+    };
+    for claims in ["", "{}", r#"{"act":null}"#, r#"{"act":""}"#, r#"{"act":"plain"}"#, r#"{"act":"else","desk":"front"}"#, r#"{"desk":"front"}"#] {
+        assert_ne!(say(claims), Some(true), "{claims}");
+    }
+    for claims in [r#"{"act":"sort","desk":"front"}"#, r#"{"act":"move"}"#, r#"{"act":"tidy"}"#] {
+        assert_eq!(say(claims), Some(true), "{claims}");
+    }
+}

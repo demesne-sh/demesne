@@ -91,6 +91,13 @@ fn a_way_in_that_only_a_borrowed_rule_ties_to_a_value_is_kept_apart_too() {
 }
 
 #[test]
+fn a_way_in_that_calls_a_function_of_the_adopters_stays_in_the_policy() {
+    let own = "external predicate said(text)\n";
+    let (using, made) = compiled(&format!("{own}{LINE}"), &format!("@scoped and (keeper + (@claim(\"act\", \"say\") and @said(id)) + {})", ways()));
+    assert!(using.contains("auth.said(") && using.contains("= 'say'") && made.len() == 1 && !made[0].body.contains("auth.said("), "{using}");
+}
+
+#[test]
 fn a_function_only_the_outlined_ways_call_may_still_be_run_by_the_caller() {
     let src = shelf(LINE, &format!("@scoped and (keeper + room + {})", ways()));
     let sql = definers_sql(&Sql::new(&parse(&src).expect("parses")).emit_definers().expect("the functions compile"));

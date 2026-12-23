@@ -132,6 +132,7 @@ pub(crate) enum Kind {
     Changelog,
     Extension,
     Proof,
+    Outline,
 }
 
 impl Kind {
