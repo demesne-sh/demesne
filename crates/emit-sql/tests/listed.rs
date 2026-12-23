@@ -1,11 +1,17 @@
 use demesne_emit_sql::Sql;
 use demesne_syntax::Spec;
 
-const PEOPLE: &str = "object person {\n  table people\n  scoped estate\n  permission view = @scoped @rls maps select\n  permission told = @scoped and @listed(folk_here, id) @rls predicate\n  projection people_here(id text) = @within(estate) and @self(id)\n  projection people_named(id text) given (word text) where note = word = @within(estate) and @self(id)\n  projection people_known(id text as person, note text) = @within(estate) and @self(id)\n  projection notes_here(note text) = @within(estate) and @self(id)\n}\nobject folk {\n  table folks\n  scoped estate\n  permission view = @scoped @rls maps select\n  projection folk_here(id text) = @within(estate) and @self(id)\n}\n";
+const PEOPLE: &str = "object person {\n  table people\n  scoped estate\n  permission view = @scoped @rls maps select\n  projection people_here(id text) = @within(estate) and @self(id)\n  projection people_named(id text) given (word text) where note = word = @within(estate) and @self(id)\n  projection people_known(id text as person, note text) = @within(estate) and @self(id)\n  projection notes_here(note text) = @within(estate) and @self(id)\n}\nobject folk {\n  table folks\n  scoped estate\n  permission view = @scoped @rls maps select\n  projection folk_here(id text) = @within(estate) and @self(id)\n}\n";
 
 fn src(rule: &str) -> String {
+    let lent = if rule.contains("person->told") {
+        "  permission told = @scoped and @listed(folk_here, id) @rls predicate\n  projection people_here"
+    } else {
+        "  projection people_here"
+    };
+    let people = PEOPLE.replace("  projection people_here", lent);
     format!(
-        "topology {{ level estate }}\nsubject member {{ anchor estate; reach self; identifies sub; roles none }}\n{PEOPLE}object address {{\n  table addresses\n  scoped estate\n  permission view = @scoped @rls maps select\n  {rule}\n}}\n"
+        "topology {{ level estate }}\nsubject member {{ anchor estate; reach self; identifies sub; roles none }}\n{people}object address {{\n  table addresses\n  scoped estate\n  permission view = @scoped @rls maps select\n  {rule}\n}}\n"
     )
 }
 

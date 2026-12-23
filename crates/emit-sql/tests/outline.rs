@@ -199,16 +199,16 @@ fn a_column_every_way_holds_to_a_claim_stays_in_the_policy_for_an_index() {
         let src = shelf(
             LINE,
             &format!(
-                "keeper + (@within(estate) and @claim(\"act\", \"sort\") and @claim(\"desk\", \"front\") and @claim(\"door\", \"shut\") and @claim(\"bell\", \"rung\") and @claim(\"hall\", \"dark\") and @claim(\"lamp\", \"lit\")) + ({other}@claim(\"act\", \"move\") and @row(state, \"open\"))"
+                "keeper + (@self(filed_by) and @claim(\"act\", \"sort\") and @claim(\"desk\", \"front\") and @claim(\"door\", \"shut\") and @claim(\"bell\", \"rung\") and @claim(\"hall\", \"dark\") and @claim(\"lamp\", \"lit\")) + ({other}@claim(\"act\", \"move\") and keeper and @row(state, \"open\"))"
             ),
         );
         let s = checked(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
         let sql = Sql::new(&s);
-        let held = format!("IS TRUE AND estate_id = {} AND auth.shelves_select_apart_1(shelves.*)", sql.claim("estate_id"));
+        let held = format!("IS TRUE AND filed_by = {} AND auth.shelves_select_apart_1(shelves.*)", sql.claim("sub"));
         let using = sql.emit_rls().expect("the policies compile").policies.into_iter().find(|p| p.name == "shelves_select").expect("the select policy").using;
         (using.contains(&held), using)
     };
-    let (both, text) = using("@within(estate) and ");
+    let (both, text) = using("@self(filed_by) and ");
     assert!(both, "both ways hold it: {text}");
     let (one, text) = using("");
     assert!(!one, "one way doesn't hold it: {text}");
