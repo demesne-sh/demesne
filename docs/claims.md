@@ -102,6 +102,12 @@ volatility the compiler doesn't know, one under a `not`, and a group that reads
 fewer than five claims. The function runs with the caller's rights, as the policy
 does, and is `STABLE`, so it sees the rows the policy sees.
 
+Postgres reads such a function's text as the caller when it is first called, so
+the role the policies are for needs `USAGE` on the definers' schema:
+`GRANT USAGE ON SCHEMA auth TO authenticated;`. A policy alone doesn't need it.
+Without it the callers who carry one of the values get `permission denied for
+schema`, and nobody is admitted by it.
+
 It has a price for a caller who does carry such a value: a call for each row, and
 the row handed over whole. In one measurement that was 1 microsecond a row for
 small rows and 35 for a row with a 41 KB value stored outside it. Name the value

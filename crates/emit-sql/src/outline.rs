@@ -21,6 +21,7 @@ struct Outliner<'o> {
     claims: ClaimText,
     line: &'o Outline,
     fns: Vec<GenFn>,
+    unnamed: BTreeSet<String>,
 }
 
 impl Outliner<'_> {
@@ -77,6 +78,7 @@ impl Outliner<'_> {
                 let made = self.fns.iter().filter(|f| f.name.starts_with(&format!("{}_apart_", p.name))).count();
                 let name = format!("{}_apart_{}", p.name, made + 1);
                 if name.len() > NAME_BYTES {
+                    self.unnamed.insert(name);
                     return None;
                 }
                 self.fns.push(GenFn {
@@ -93,20 +95,37 @@ impl Outliner<'_> {
         };
         let listed: Vec<String> = values.iter().map(|v| quote_literal(v)).collect();
         let claim = self.sql.claim(&self.line.claim);
-        Some(format!("(({claim} = ANY (ARRAY[{}])) IS TRUE AND {}.{name}({}))", listed.join(", "), self.sql.s.definer_schema(), p.table))
+        Some(format!("(({claim} = ANY (ARRAY[{}])) IS TRUE AND {}.{name}({}.*))", listed.join(", "), self.sql.s.definer_schema(), p.table))
     }
 }
 
 impl Sql<'_> {
     /// Moves the ways in that only the outlined claim's values open out of each policy, into functions of their own.
-    pub(crate) fn outlined(&self, res: &mut RlsResult) -> Vec<GenFn> {
-        let Some(line) = &self.s.outline else { return Vec::new() };
+    /// The names are those of the functions Postgres would cut short, whose ways in stay.
+    pub(crate) fn outlined(&self, res: &mut RlsResult) -> (Vec<GenFn>, BTreeSet<String>) {
+        let Some(line) = &self.s.outline else { return Default::default() };
         let stops = Stops::new(self.s);
-        let mut outliner = Outliner { sql: self, stops: &stops, claims: ClaimText::of(self), line, fns: Vec::new() };
+        let mut outliner = Outliner { sql: self, stops: &stops, claims: ClaimText::of(self), line, fns: Vec::new(), unnamed: BTreeSet::new() };
         for policy in &mut res.policies {
             outliner.policy(policy);
         }
-        outliner.fns
+        (outliner.fns, outliner.unnamed)
+    }
+
+    pub(crate) fn unnamed_outlines(&self) -> Vec<Finding> {
+        let Some(line) = &self.s.outline else { return Vec::new() };
+        let Ok(mut policies) = self.unoutlined_policies() else { return Vec::new() };
+        let (_, unnamed) = self.of_a_policy().outlined(&mut policies);
+        let finding = |name: String| {
+            Finding::at(
+                line.pos.line,
+                format!(
+                    "outline claim {}: the function {name} would have a name longer than the {NAME_BYTES} bytes Postgres keeps, so its ways in stay in the policy: shorten the table's name",
+                    line.claim
+                ),
+            )
+        };
+        unnamed.into_iter().map(finding).collect()
     }
 
     pub(crate) fn idle_outline(&self) -> Option<Finding> {

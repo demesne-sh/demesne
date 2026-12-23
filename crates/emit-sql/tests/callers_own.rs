@@ -568,6 +568,21 @@ fn a_copy_public_cannot_run_is_called_only_with_the_callers_own_claim_and_never_
 }
 
 #[test]
+fn a_function_that_runs_as_the_caller_calls_no_copy_the_caller_may_not_run() {
+    let ways = ["sort", "move", "tidy"].map(|act| format!("(@claim(\"act\", \"{act}\") and @claim(\"desk\", \"front\") and terms)")).join(" + ");
+    let edit = format!("  ) @rls maps select\n  permission edit = {ways} @rls maps update\n}}\n\nobject space {{");
+    let (_, defs) = the_chains_example_with(|example| {
+        let outlined =
+            example.replace("object doc {", "outline claim act except \"plain\"\n\nobject doc {").replace("  ) @rls maps select\n}\n\nobject space {", &edit);
+        assert!(outlined.contains("permission edit"), "the example takes the permission");
+        outlined
+    });
+    let apart: Vec<String> = defs.iter().filter(|d| d.name.contains("_apart_")).map(GenFn::create_sql).collect();
+    assert!(!apart.is_empty() && apart.iter().all(|f| f.contains("auth.doc_terms_hold(") && !f.contains("_inside(")), "{apart:?}");
+    assert!(defs.iter().any(|d| d.name == "doc_terms_hold_inside"), "the chain keeps its copy");
+}
+
+#[test]
 fn a_spec_with_no_chain_gets_no_copy() {
     for e in emitted() {
         let chained = e.defs.iter().any(|d| d.name.contains("_composition_"));

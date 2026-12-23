@@ -51,7 +51,7 @@ fn ways() -> String {
 fn the_ways_in_of_the_other_values_are_kept_in_a_function_called_for_those_values_alone() {
     let (using, made) = compiled(LINE, &format!("@scoped and (keeper + (@claim(\"act\", \"plain\") and {OPEN}) + {})", ways()));
     let [f] = &made[..] else { panic!("one function: {made:?}") };
-    let call = format!("(({ACT} = ANY (ARRAY['move', 'sort', 'tidy'])) IS TRUE AND auth.shelves_select_apart_1(shelves))");
+    let call = format!("(({ACT} = ANY (ARRAY['move', 'sort', 'tidy'])) IS TRUE AND auth.shelves_select_apart_1(shelves.*))");
     assert!(using.contains(&call), "{using}");
     assert!(using.contains("= 'plain'") && using.contains("keeper_id") && !using.contains("'front'"), "the others stay: {using}");
     assert!(f.body.contains("'front'") && !f.body.contains("'plain'") && !f.body.contains("keeper_id"), "{}", f.body);
@@ -72,7 +72,11 @@ fn without_the_line_nothing_is_kept_apart() {
 fn a_way_in_that_another_caller_could_take_stays_in_the_policy() {
     for (what, way, kept) in [
         ("no value of the claim", format!("(@claim(\"desk\", \"back\") and {OPEN})"), "= 'back'"),
-        ("the excepted value beside another", format!("((@claim(\"act\", \"plain\") + @claim(\"act\", \"sort\")) and @claim(\"desk\", \"back\") and {OPEN})"), "= 'back'"),
+        (
+            "the excepted value beside another",
+            format!("((@claim(\"act\", \"plain\") + @claim(\"act\", \"sort\")) and @claim(\"desk\", \"back\") and {OPEN})"),
+            "= 'back'",
+        ),
         ("no claim", format!("(@claim(\"act\", null) and {OPEN} and keeper)"), "keeper_id"),
         ("any value but one", format!("(keeper and not @claim(\"act\", \"sort\") and {OPEN})"), "keeper_id"),
     ] {
@@ -118,4 +122,17 @@ fn a_line_that_does_nothing_or_names_a_claim_everybody_carries_is_refused() {
         let err = checked(&shelf(line, rule)).expect_err(line);
         assert!(err.contains(want), "{line}{err}");
     }
+}
+
+#[test]
+fn a_function_with_a_name_postgres_would_cut_short_is_not_made_and_the_writer_is_told() {
+    let table = "s".repeat(50);
+    let src = shelf(LINE, &format!("@scoped and (keeper + {})", ways())).replace("table shelves", &format!("table {table}"));
+    let s = parse(&src).expect("parses");
+    let using = Sql::new(&s).emit_rls().expect("the policies compile").policies.iter().find(|p| p.table == table).expect("the policy").using.clone();
+    assert!(using.contains("'front'") && !using.contains("_apart_"), "{using}");
+    let told: Vec<String> = demesne_emit_sql::validate_warnings(&s).iter().map(ToString::to_string).filter(|w| w.contains("outline claim act")).collect();
+    assert!(told.len() == 1 && told[0].contains(&format!("{table}_select_apart_1")), "{told:?}");
+    let short = parse(&shelf(LINE, &format!("@scoped and (keeper + {})", ways()))).expect("parses");
+    assert!(!demesne_emit_sql::validate_warnings(&short).iter().any(|w| w.to_string().contains("outline claim act")));
 }

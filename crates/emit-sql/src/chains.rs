@@ -439,6 +439,11 @@ fn asks_the_copy(f: &mut GenFn, call: &str, copy: &str, bound: &Bound) -> bool {
     asked
 }
 
+/// Whether the function runs with the rights of a caller who may run it directly, and so can't call a revoked copy.
+fn as_the_caller(f: &GenFn) -> bool {
+    f.security == Security::Invoker && f.execute == Execute::Public
+}
+
 fn called_inside(mut fns: Vec<GenFn>, inside: &[bool]) -> Vec<GenFn> {
     let mut copies = Vec::new();
     for i in 0..inside.len() {
@@ -449,8 +454,8 @@ fn called_inside(mut fns: Vec<GenFn>, inside: &[bool]) -> Vec<GenFn> {
         }
         let (call, copy) = (format!("{}.{}(", fns[i].schema(), fns[i].name), format!("{}.{name}(", fns[i].schema()));
         let mut asked = false;
-        for j in (0..inside.len()).filter(|&j| j != i) {
-            asked |= asks_the_copy(&mut fns[j], &call, &copy, &bound);
+        for (_, caller) in fns.iter_mut().enumerate().filter(|(j, f)| *j != i && *j < inside.len() && !as_the_caller(f)) {
+            asked |= asks_the_copy(caller, &call, &copy, &bound);
         }
         if asked {
             copies.push(GenFn {

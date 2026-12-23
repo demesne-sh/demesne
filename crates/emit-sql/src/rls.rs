@@ -359,9 +359,13 @@ impl Sql<'_> {
     pub(crate) fn outlined_policies(&self) -> R<(RlsResult, Vec<GenFn>)> {
         let policy = self.of_a_policy();
         let mut res = policy.rls_policies()?;
-        let fns = policy.outlined(&mut res);
+        let (fns, _) = policy.outlined(&mut res);
         policy.claims_first(&mut res);
         Ok((res, fns))
+    }
+
+    pub(crate) fn unoutlined_policies(&self) -> R<RlsResult> {
+        self.of_a_policy().rls_policies()
     }
 
     pub(crate) fn whole_policies(&self) -> R<RlsResult> {
@@ -371,7 +375,7 @@ impl Sql<'_> {
         Ok(res)
     }
 
-    fn of_a_policy(&self) -> Self {
+    pub(crate) fn of_a_policy(&self) -> Self {
         Sql { borrow: Borrow::ByRows, asks: Asks::OncePerStatement, ..*self }
     }
 
