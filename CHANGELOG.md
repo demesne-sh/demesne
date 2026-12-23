@@ -20,6 +20,14 @@ claim, instead of believing whoever minted it. The value may not be read under a
 spec that declares no proof compiles to the same SQL. In the syntax crate `Spec`
 has the field `proofs`.
 
+### `changelog announced`: access changes are sent and not kept
+
+The triggers of `tracked`, `track owner` and `track visibility` send each change
+with `NOTIFY` and write no row, and `_authz_changelog` is not generated. Refused
+beside `via grant ... async`, which reads the table. See `docs/changelog.md`. In
+the emit crate `ChangelogTrigger` and `ObjectChangelogTrigger` have the field
+`declared` in place of `checked`.
+
 ### Breaking: a relation names subjects of one claim
 
 `relation x: a | b via <column>` compared the column with the claim of `a` alone,

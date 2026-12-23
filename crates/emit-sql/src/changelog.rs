@@ -15,6 +15,13 @@ fn written_check(changelog: &str, table: &str, indent: &str, event: [&str; 5]) -
     )
 }
 
+fn kept(declared: Option<Changelog>, changelog: &str, indent: &str, event: [&str; 5]) -> String {
+    if declared == Some(Changelog::Announced) {
+        return String::new();
+    }
+    format!("{indent}INSERT INTO {changelog} (rel, resource_id, principal_kind, principal_id, op)\n{indent}  VALUES ({});\n", event.join(", "))
+}
+
 fn checking_function(name: &str, body: &str) -> String {
     format!(
         "CREATE OR REPLACE FUNCTION {name}()\nRETURNS trigger\nLANGUAGE plpgsql\nSECURITY DEFINER\nSET search_path = pg_catalog, public, pg_temp\nAS $$\nBEGIN\n{body}  RETURN NULL;\nEND;\n$$;\n{}",
@@ -38,7 +45,8 @@ pub struct ChangelogTrigger {
     pub kind_col: String,
     pub principal_col: String,
     pub discrim_col: String,
-    pub checked: bool,
+    /// The spec's `changelog` declaration.
+    pub declared: Option<Changelog>,
     /// What a grant row with no principal, a grant to anyone, is logged as; `None` where no relation on the table grants to anyone.
     pub principal_when_none: Option<String>,
 }
@@ -73,10 +81,14 @@ impl ChangelogTrigger {
 
     #[must_use]
     pub fn function_sql(&self) -> String {
-        if self.checked {
+        if self.declared == Some(Changelog::Checked) {
             return self.checking_sql();
         }
         let f = self.fn_name();
+        let row = |row: &str, op: &str| {
+            let (resource, kind) = (format!("{row}.{}", self.record_col), format!("{row}.{}", self.kind_col));
+            kept(self.declared, &self.changelog, "    ", [&self.rel_expr(row), &resource, &kind, &self.principal_expr(row), op])
+        };
         let create = format!(
             r"CREATE OR REPLACE FUNCTION {f}()
 RETURNS trigger
@@ -86,20 +98,17 @@ SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
   IF (TG_OP = 'INSERT') THEN
-    INSERT INTO {cl} (rel, resource_id, principal_kind, principal_id, op)
-      VALUES ({new_rel}, NEW.{rc}, NEW.{kc}, {new_pc}, 'grant');
-    PERFORM pg_notify({ch}, json_build_object('rel', {new_rel}, 'resource_id', NEW.{rc}, 'principal_kind', NEW.{kc}, 'principal_id', {new_pc}, 'op', 'grant')::text);
+{granted}    PERFORM pg_notify({ch}, json_build_object('rel', {new_rel}, 'resource_id', NEW.{rc}, 'principal_kind', NEW.{kc}, 'principal_id', {new_pc}, 'op', 'grant')::text);
     RETURN NEW;
   ELSIF (TG_OP = 'DELETE') THEN
-    INSERT INTO {cl} (rel, resource_id, principal_kind, principal_id, op)
-      VALUES ({old_rel}, OLD.{rc}, OLD.{kc}, {old_pc}, 'revoke');
-    PERFORM pg_notify({ch}, json_build_object('rel', {old_rel}, 'resource_id', OLD.{rc}, 'principal_kind', OLD.{kc}, 'principal_id', {old_pc}, 'op', 'revoke')::text);
+{revoked}    PERFORM pg_notify({ch}, json_build_object('rel', {old_rel}, 'resource_id', OLD.{rc}, 'principal_kind', OLD.{kc}, 'principal_id', {old_pc}, 'op', 'revoke')::text);
     RETURN OLD;
   END IF;
   RETURN NULL;
 END;
 $$;",
-            cl = self.changelog,
+            granted = row("NEW", "'grant'"),
+            revoked = row("OLD", "'revoke'"),
             new_rel = self.rel_expr("NEW"),
             rc = self.record_col,
             kc = self.kind_col,
@@ -115,7 +124,7 @@ $$;",
     pub fn trigger_sql(&self) -> String {
         let name = format!("{}_changelog", self.table);
         let ts = or_default(&self.table_schema, "public");
-        if self.checked {
+        if self.declared == Some(Changelog::Checked) {
             return format!(
                 "DROP TRIGGER IF EXISTS {name} ON {ts}.{t};\nCREATE CONSTRAINT TRIGGER {name} AFTER INSERT OR DELETE ON {ts}.{t} DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION {f}();\n",
                 t = self.table,
@@ -175,7 +184,8 @@ pub struct ObjectChangelogTrigger {
     pub pk: String,
     pub owner: Option<TrackedOwner>,
     pub mode_col: String,
-    pub checked: bool,
+    /// The spec's `changelog` declaration.
+    pub declared: Option<Changelog>,
 }
 
 impl ObjectChangelogTrigger {
@@ -224,26 +234,26 @@ impl ObjectChangelogTrigger {
 
     #[must_use]
     pub fn function_sql(&self) -> String {
-        if self.checked {
+        if self.declared == Some(Changelog::Checked) {
             return self.checking_sql();
         }
-        let cols = "(rel, resource_id, principal_kind, principal_id, op)";
-        let (cl, rel, pk, ch) = (&self.changelog, quote_literal(&self.rel), &self.pk, quote_literal(CHANGELOG_CHANNEL));
+        let (rel, pk, ch) = (quote_literal(&self.rel), &self.pk, quote_literal(CHANGELOG_CHANNEL));
+        let row = |indent: &str, kind: &str, principal: &str, op: &str| {
+            kept(self.declared, &self.changelog, indent, [&rel, &format!("NEW.{pk}"), kind, principal, op])
+        };
         let mut body = String::new();
         if let Some(owner) = &self.owner {
             let id = &owner.id_col;
             let (was, now) = (owner.kind_of("OLD"), owner.kind_of("NEW"));
             writeln!(body, "  IF {} THEN", owner.changed()).expect("fmt::Write for String never fails");
             writeln!(body, "    IF OLD.{id} IS NOT NULL THEN").expect("fmt::Write for String never fails");
-            writeln!(body, "      INSERT INTO {cl} {cols}").expect("fmt::Write for String never fails");
-            writeln!(body, "        VALUES ({rel}, NEW.{pk}, {was}, OLD.{id}, 'revoke');").expect("fmt::Write for String never fails");
+            body.push_str(&row("      ", &was, &format!("OLD.{id}"), "'revoke'"));
             writeln!(body,
                 "      PERFORM pg_notify({ch}, json_build_object('rel', {rel}, 'resource_id', NEW.{pk}, 'principal_kind', {was}, 'principal_id', OLD.{id}, 'op', 'revoke')::text);"
             ).expect("fmt::Write for String never fails");
             body.push_str("    END IF;\n");
             writeln!(body, "    IF NEW.{id} IS NOT NULL THEN").expect("fmt::Write for String never fails");
-            writeln!(body, "      INSERT INTO {cl} {cols}").expect("fmt::Write for String never fails");
-            writeln!(body, "        VALUES ({rel}, NEW.{pk}, {now}, NEW.{id}, 'grant');").expect("fmt::Write for String never fails");
+            body.push_str(&row("      ", &now, &format!("NEW.{id}"), "'grant'"));
             writeln!(body,
                 "      PERFORM pg_notify({ch}, json_build_object('rel', {rel}, 'resource_id', NEW.{pk}, 'principal_kind', {now}, 'principal_id', NEW.{id}, 'op', 'grant')::text);"
             ).expect("fmt::Write for String never fails");
@@ -253,8 +263,7 @@ impl ObjectChangelogTrigger {
         if !self.mode_col.is_empty() {
             let m = &self.mode_col;
             writeln!(body, "  IF (OLD.{m} IS DISTINCT FROM NEW.{m}) THEN").expect("fmt::Write for String never fails");
-            writeln!(body, "    INSERT INTO {cl} {cols}").expect("fmt::Write for String never fails");
-            writeln!(body, "      VALUES ({rel}, NEW.{pk}, '', '', 'visibility');").expect("fmt::Write for String never fails");
+            body.push_str(&row("    ", "''", "''", "'visibility'"));
             writeln!(body,
                 "    PERFORM pg_notify({ch}, json_build_object('rel', {rel}, 'resource_id', NEW.{pk}, 'principal_kind', '', 'principal_id', '', 'op', 'visibility')::text);"
             ).expect("fmt::Write for String never fails");
@@ -271,13 +280,23 @@ impl ObjectChangelogTrigger {
     pub fn trigger_sql(&self) -> String {
         let name = format!("{}_obj_changelog", self.table);
         let ts = or_default(&self.table_schema, "public");
-        let (kind, timing) = if self.checked { ("CONSTRAINT TRIGGER", " DEFERRABLE INITIALLY DEFERRED") } else { ("TRIGGER", "") };
+        let (kind, timing) = if self.declared == Some(Changelog::Checked) { ("CONSTRAINT TRIGGER", " DEFERRABLE INITIALLY DEFERRED") } else { ("TRIGGER", "") };
         format!(
             "DROP TRIGGER IF EXISTS {name} ON {ts}.{t};\nCREATE {kind} {name} AFTER UPDATE OF {cols} ON {ts}.{t}{timing} FOR EACH ROW EXECUTE FUNCTION {f}();\n",
             t = self.table,
             cols = self.tracked_cols().join(", "),
             f = self.fn_name()
         )
+    }
+}
+
+fn push_triggers(b: &mut String, grants: &[ChangelogTrigger], objects: &[ObjectChangelogTrigger]) {
+    let grants = grants.iter().map(|c| (c.function_sql(), c.trigger_sql()));
+    for (function, trigger) in grants.chain(objects.iter().map(|c| (c.function_sql(), c.trigger_sql()))) {
+        b.push_str(&function);
+        b.push_str("\n\n");
+        b.push_str(&trigger);
+        b.push('\n');
     }
 }
 
@@ -329,7 +348,7 @@ impl Sql<'_> {
                 kind_col: g.kind_col.clone(),
                 principal_col: g.principal_col.clone(),
                 discrim_col: g.discrim_col.clone().unwrap_or_default(),
-                checked: self.changelog_checked(),
+                declared: self.s.changelog,
                 principal_when_none: self.grants_to_anyone_in(&g.table).then(String::new),
             });
         }
@@ -351,7 +370,7 @@ impl Sql<'_> {
                 table: obj.table.clone(),
                 rel: obj.name.clone(),
                 pk: obj.pk().into(),
-                checked: self.changelog_checked(),
+                declared: self.s.changelog,
                 ..Default::default()
             };
             t.owner = obj.owner_changelog().map(|owner| TrackedOwner {
@@ -379,23 +398,19 @@ impl Sql<'_> {
         if grant_trigs.is_empty() && obj_trigs.is_empty() {
             return String::new();
         }
+        if self.s.changelog == Some(Changelog::Announced) {
+            let mut b = String::from(
+                "-- ===== Authz changelog, announced (via grant ... tracked + track owner/visibility) =====\n-- Each grant, revoke, change of owner and change of visibility is sent with NOTIFY\n-- as it commits. No table keeps it, and it never feeds the RLS floor.\n\n",
+            );
+            push_triggers(&mut b, &grant_trigs, &obj_trigs);
+            return b;
+        }
         let mut b = String::from(
             "-- ===== Authz changelog (via grant ... tracked + track owner/visibility) =====\n-- An ordered (seq = zookie) feed of grant/revoke + owner/visibility events on the\n-- tracked stores/objects — the source a consumer Watches to react to access changes\n-- (WS5 realtime force-drop). It never feeds the RLS floor (the WS4 fail-closed asymmetry).\n\n",
         );
         b.push_str(&self.changelog_table_sql());
         b.push('\n');
-        for c in &grant_trigs {
-            b.push_str(&c.function_sql());
-            b.push_str("\n\n");
-            b.push_str(&c.trigger_sql());
-            b.push('\n');
-        }
-        for c in &obj_trigs {
-            b.push_str(&c.function_sql());
-            b.push_str("\n\n");
-            b.push_str(&c.trigger_sql());
-            b.push('\n');
-        }
+        push_triggers(&mut b, &grant_trigs, &obj_trigs);
         b
     }
 }

@@ -63,7 +63,7 @@ fn a_grant_by_a_proven_claim_asks_its_proof() {
     assert_eq!(refusals(&s), "");
     let rls = Sql::new(&s).emit_rls().expect("the policies compile");
     let book = rls.policies.iter().find(|p| p.name == "books_select").expect("the select policy");
-    assert!(book.using.contains("= 'estate' AND (SELECT auth.estates_can_spans("), "{}", book.using);
+    assert!(book.using.contains("= 'estate') IS TRUE AND (SELECT auth.estates_can_spans("), "{}", book.using);
 }
 
 #[test]

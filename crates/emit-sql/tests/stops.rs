@@ -84,7 +84,7 @@ fn a_claim_already_asked_beside_the_call_is_not_asked_again() {
 #[test]
 fn nothing_under_a_not_is_written_otherwise() {
     let got = policy("relation shelf: shelf via object shelf->moving on shelf_id", "@within(estate) and not (@claim(\"act\", \"move\") and shelf)");
-    assert!(got.contains(&format!("({ACT} = 'move' AND auth.shelf_can_moving(shelf_id)) IS NOT TRUE")), "{got}");
+    assert!(got.contains(&format!("(({ACT} = 'move') AND (auth.shelf_can_moving(shelf_id))) IS NOT TRUE")), "{got}");
 }
 
 #[test]

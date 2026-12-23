@@ -18,7 +18,33 @@ fn the_declaration_parses_once() {
             .to_string()
             .contains("duplicate changelog declaration")
     );
-    demesne_syntax::parse(&format!("changelog written\n{SPEC}")).expect_err("`checked` is the one form");
+    demesne_syntax::parse(&format!("changelog written\n{SPEC}")).expect_err("`checked` and `announced` are the two forms");
+    let announced = demesne_syntax::parse(&format!("changelog announced\n{SPEC}")).expect("parses");
+    assert_eq!(announced.changelog, Some(demesne_syntax::Changelog::Announced));
+    demesne_syntax::parse(&format!("changelog announced\nchangelog checked\n{SPEC}")).expect_err("one of the two");
+}
+
+#[test]
+fn an_announced_changelog_sends_what_the_written_one_sends_and_keeps_nothing() {
+    let (written, announced) = (changelog(SPEC), changelog(&format!("changelog announced\n{SPEC}")));
+    assert!(!announced.contains("_authz_changelog (") && !announced.contains("INSERT INTO") && !announced.contains("CREATE TABLE"), "{announced}");
+    let sent = |sql: &str| sql.lines().filter(|l| l.contains("pg_notify")).map(str::to_string).collect::<Vec<_>>();
+    assert_eq!(sent(&written).len(), 5, "{written}");
+    assert_eq!(sent(&announced), sent(&written));
+    let triggers = |sql: &str| sql.lines().filter(|l| l.contains("TRIGGER")).map(str::to_string).collect::<Vec<_>>();
+    assert_eq!(triggers(&announced), triggers(&written));
+}
+
+#[test]
+fn an_announced_changelog_is_refused_beside_an_index_kept_from_its_rows() {
+    let kept = SPEC.replace("access) tracked", "access) tracked async");
+    assert_ne!(kept, SPEC, "the spec names the tracked grant relation");
+    let findings = |head: &str| {
+        let s = demesne_syntax::parse(&format!("{head}{kept}")).expect("parses");
+        demesne_emit_sql::validate(&s).err().map(|e| e.to_string()).unwrap_or_default()
+    };
+    assert_eq!(findings(""), "");
+    assert!(findings("changelog announced\n").contains("`changelog announced` keeps none"), "{}", findings("changelog announced\n"));
 }
 
 #[test]

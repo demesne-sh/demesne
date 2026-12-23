@@ -369,11 +369,16 @@ impl Parser {
             }
             "changelog" => {
                 self.advance();
-                self.expect_kw("checked")?;
+                let declared = if self.accept_kw("announced") {
+                    Changelog::Announced
+                } else {
+                    self.expect_kw("checked")?;
+                    Changelog::Checked
+                };
                 if s.changelog.is_some() {
                     return Err(self.err("duplicate changelog declaration"));
                 }
-                s.changelog = Some(Changelog::Checked);
+                s.changelog = Some(declared);
             }
             other => return Err(self.err(format!("unknown declaration {}", quote(other)))),
         }

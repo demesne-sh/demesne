@@ -129,11 +129,13 @@ impl ClaimProof {
     }
 }
 
-/// Who writes the rows of the access changelog.
+/// What becomes of the access changelog when the generated triggers don't keep it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Changelog {
     /// `changelog checked`: the application writes each row, and a commit that changes a tracked source without its row is refused.
     Checked,
+    /// `changelog announced`: the triggers send each change with `NOTIFY` and no table keeps it.
+    Announced,
 }
 
 /// Which relation `track owner` records a row's owner through.

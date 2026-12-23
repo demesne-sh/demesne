@@ -11,7 +11,7 @@ use crate::topology;
 use crate::vocab::to_runtime;
 use demesne_gocompat::{fmt_slice, quote};
 use demesne_syntax::{
-    Admit, ArgSrc, DeclaredSource, ExcludedBy, Exclusion, Finding, Grant, GrantUse, Level, Marker, MarkerClosure, Matching, Object, Perm, PermNode,
+    Admit, ArgSrc, Changelog, DeclaredSource, ExcludedBy, Exclusion, Finding, Grant, GrantUse, Level, Marker, MarkerClosure, Matching, Object, Perm, PermNode,
     PermissionExport, PointCheck, ProbeAnswer, Projection, Quantifier, Relation, Repr, Require, Spec, Subject, Term, TextLanguage, TrackOwner, ViaClosure,
     ViaComposition, ViaGrant, ViaMemberIn, ViaObject, Vocabulary,
 };
@@ -626,6 +626,12 @@ fn check_object_relations<'a>(s: &Spec, o: &'a Object) -> (Rels<'a>, Vec<Finding
             && !g.tracked
         {
             errs.push(Finding::at(r.pos.line, format!("object {} relation {} is `via grant ... async` without `tracked` — the async affordance index is maintained off the changelog, which requires `tracked`", quote(&o.name), quote(&r.name))));
+        }
+        if let Repr::Grant(g) = &r.repr
+            && g.is_async
+            && s.changelog == Some(Changelog::Announced)
+        {
+            errs.push(Finding::at(r.pos.line, format!("object {} relation {} is `via grant ... async`, whose index is kept from the changelog's rows, and `changelog announced` keeps none: drop one of the two", quote(&o.name), quote(&r.name))));
         }
         if let Repr::Grant(g) = &r.repr {
             errs.extend(check_grant_admits(o, r, g));

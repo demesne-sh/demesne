@@ -121,6 +121,46 @@ fn diff_reads_a_checked_changelogs_constraint_triggers_and_reports_one_dropped()
     db.batch_execute(&format!("DROP SCHEMA {rows} CASCADE; DROP SCHEMA {auth} CASCADE;")).expect("drop the schemas");
 }
 
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn an_announced_changelog_is_heard_at_commit_with_no_table_to_keep_it() {
+    let url = std::env::var("DEMESNE_PG_URL").ok().filter(|v| !v.is_empty()).expect("set $DEMESNE_PG_URL to run the changelog checks against a live Postgres");
+    let (mut db, mut heard) = (Client::connect(&url, NoTls).expect("connect"), Client::connect(&url, NoTls).expect("connect to listen"));
+    let (rows, auth) = ("demesne_cla_rows", "demesne_cla_auth");
+    let spec = SPEC.replacen("changelog checked", "changelog announced", 1);
+    let s = demesne_syntax::parse(&format!("definers schema \"{auth}\"\ntables schema \"{rows}\"\n{spec}")).expect("the spec parses");
+    demesne_emit_sql::validate(&s).expect("the spec validates");
+    db.batch_execute(&format!(
+        "DROP SCHEMA IF EXISTS {rows} CASCADE; DROP SCHEMA IF EXISTS {auth} CASCADE; CREATE SCHEMA {rows}; CREATE SCHEMA {auth};
+         CREATE TABLE {rows}.docs (id text PRIMARY KEY, estate_id text, space_id text, owner_id text, owner_kind text, visibility text);
+         CREATE TABLE {rows}.doc_acl (doc_id text, principal_kind text, principal_id text, access text);
+         INSERT INTO {rows}.docs VALUES ('announced1', 'e1', 's1', 'm1', 'member', 'private');"
+    ))
+    .expect("fresh schemas and tables");
+    db.batch_execute(&demesne_emit_sql::Sql::new(&s).changelog_sql()).expect("the triggers apply");
+    heard.batch_execute("LISTEN demesne_authz_changelog").expect("listen");
+    let changes = [
+        format!("INSERT INTO {rows}.doc_acl VALUES ('announced1', 'member', 'm2', 'read')"),
+        format!("UPDATE {rows}.docs SET owner_id = 'm3', visibility = 'public'"),
+        format!("DELETE FROM {rows}.doc_acl"),
+    ];
+    commit(&mut db, &changes.iter().map(String::as_str).collect::<Vec<_>>()).expect("the changes commit");
+    let mut told = Vec::new();
+    let mut notices = heard.notifications();
+    let mut waiting = notices.timeout_iter(std::time::Duration::from_secs(5));
+    while told.len() < 5 {
+        let Some(notice) = waiting.next().expect("the connection holds") else { break };
+        if notice.payload().contains("announced1") {
+            let op = notice.payload().rsplit('"').nth(1).unwrap_or_default().to_string();
+            told.push(op);
+        }
+    }
+    assert_eq!(told, ["grant", "revoke", "grant", "visibility", "revoke"]);
+    let kept: Option<String> = db.query_one("SELECT to_regclass($1)::text", &[&format!("{auth}._authz_changelog")]).expect("the lookup").get(0);
+    assert_eq!(kept, None);
+    db.batch_execute(&format!("DROP SCHEMA {rows} CASCADE; DROP SCHEMA {auth} CASCADE;")).expect("drop the schemas");
+}
+
 const BY_SUBJECT: &str = "topology { level estate level space parent estate }\nsubject member { anchor space; reach self; identifies sub; roles none; binds owner }\nobject doc {\n  table docs\n  scoped estate > space\n  relation author: member via author_id\n  permission view = author @rls maps select\n  permission edit = author @rls maps update\n  track owner via author\n}\n";
 
 fn install_by_subject(db: &mut Client, rows: &str, auth: &str, checked: bool) {
