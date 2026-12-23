@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v18.0.0
 
 ### A refused row costs less
 
@@ -35,8 +35,6 @@ and said nothing of `b`: no `b` was ever admitted by it. Where another claim
 identifies `b` this is now refused, for `via <column>` and for a keyed
 `via edge`. Drop the second subject, which changes no SQL, or give it a relation
 of its own.
-
-## v17.1.0
 
 ### Text tests in a projection's `where`
 
