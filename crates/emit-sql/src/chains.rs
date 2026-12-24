@@ -23,6 +23,7 @@ const MEMO_ONCE_BYTES: usize = 512;
 const ROUTE: &str = "demesne_route";
 use demesne_runtime::quote_literal;
 use demesne_syntax::{CompPath, Object, Perm, PermNode, Quantifier, Relation, Repr, RequiredOf, SomeScope, Subject, Term, ViaComposition};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -54,6 +55,17 @@ pub(crate) fn followed_at_ancestors<'o>(obj: &'o Object, r: &Relation) -> Vec<&'
     }
 }
 
+/// The object as `r` judges its rows: where the composition is `judged by` a predicate, that one maps the operation it is followed for.
+pub(crate) fn judged_as<'o>(obj: &'o Object, r: &Relation) -> Cow<'o, Object> {
+    let Repr::Composition(ViaComposition { followed_for: Some(op), judged_by: Some(verb), .. }) = &r.repr else { return Cow::Borrowed(obj) };
+    let mut judged = obj.clone();
+    judged.perms.retain(|pm| pm.verb == *verb || !pm.has_layer("rls") || pm.maps() != op);
+    for pm in judged.perms.iter_mut().filter(|pm| pm.verb == *verb) {
+        (pm.maps, pm.predicate_only) = (Some(op.clone()), false);
+    }
+    Cow::Owned(judged)
+}
+
 fn asked_at_the_far_end<'o>(r: &'o Relation, op: &str) -> Option<&'o str> {
     match &r.repr {
         Repr::Composition(vc) => vc.asked_for(op),
@@ -62,6 +74,9 @@ fn asked_at_the_far_end<'o>(r: &'o Relation, op: &str) -> Option<&'o str> {
 }
 
 fn without_the_requires_it_replaces(obj: &Object, r: &Relation) -> Object {
+    if matches!(&r.repr, Repr::Composition(vc) if vc.judged_by.is_some()) {
+        return obj.clone();
+    }
     let replaced = |verb: &str| obj.perms.iter().any(|pm| pm.verb == verb && pm.has_layer("rls") && asked_at_the_far_end(r, pm.maps()).is_some());
     let mut kept = obj.clone();
     kept.requires.retain(|rq| rq.written || !replaced(&rq.verb));
@@ -738,8 +753,9 @@ END",
         for (obj, r) in self.s.relations() {
             let Repr::Composition(vc) = &r.repr else { continue };
             let below = if vc.path.is_some() { obj.nested.unwrap_or(0) } else { 0 };
+            let judged = judged_as(obj, r);
             for (level, upper) in (0..=below).rev().flat_map(|level| [(level, false), (level, true)]) {
-                let made = self.composition_definer(defs, virt, (obj, r, vc), (level, below), upper)?;
+                let made = self.composition_definer(defs, virt, (&judged, r, vc), (level, below), upper)?;
                 defs.fns.extend(made);
             }
         }

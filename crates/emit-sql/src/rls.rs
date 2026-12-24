@@ -284,7 +284,7 @@ fn joined_with_terms(block: String, terms: &[String]) -> String {
 }
 
 fn bound_claim(op: &str, key: &str) -> String {
-    format!("({CALL}.{CLAIMS} {op} {})", quote_literal(key))
+    format!("({CALL}.{CLAIMS} {op} {key})")
 }
 
 fn dispatches_by_family(other: &Object, verb: &str) -> bool {
@@ -308,9 +308,9 @@ impl Sql<'_> {
     #[must_use]
     pub fn claim(&self, key: &str) -> String {
         if self.reads_per_call() {
-            return bound_claim("->>", key);
+            return bound_claim("->>", &self.key_read(key));
         }
-        format!("(SELECT {} ->> {})", self.claims_as_set(), quote_literal(key))
+        format!("(SELECT {} ->> {})", self.claims_as_set(), self.key_read(key))
     }
 
     pub(crate) fn call_body(&self, select: &str, from: Option<&str>) -> String {
@@ -351,37 +351,37 @@ impl Sql<'_> {
     #[must_use]
     pub fn claim_object(&self, key: &str) -> String {
         if self.reads_per_call() {
-            return bound_claim("->", key);
+            return bound_claim("->", &self.key_read(key));
         }
         format!("(SELECT {})", self.claim_object_inline(key))
     }
 
     pub(crate) fn claim_object_inline(&self, key: &str) -> String {
         if self.reads_per_call() {
-            return bound_claim("->", key);
+            return bound_claim("->", &self.key_read(key));
         }
-        format!("({} -> {})::jsonb", self.claims_as_set(), quote_literal(key))
+        format!("({} -> {})::jsonb", self.claims_as_set(), self.key_read(key))
     }
 
     pub(crate) fn session_claim_object(&self, key: &str) -> String {
         if self.reads_per_call() {
-            return bound_claim("->", key);
+            return bound_claim("->", &self.key_read(key));
         }
-        format!("(SELECT ({} -> {})::jsonb)", self.claims_or_none(), quote_literal(key))
+        format!("(SELECT ({} -> {})::jsonb)", self.claims_or_none(), self.key_read(key))
     }
 
     pub(crate) fn session_claim_object_inline(&self, key: &str) -> String {
         if self.reads_per_call() {
-            return bound_claim("->", key);
+            return bound_claim("->", &self.key_read(key));
         }
-        format!("({} -> {})::jsonb", self.claims_or_none(), quote_literal(key))
+        format!("({} -> {})::jsonb", self.claims_or_none(), self.key_read(key))
     }
 
     pub(crate) fn session_claim_inline(&self, key: &str) -> String {
         if self.reads_per_call() {
-            return bound_claim("->>", key) + &self.s.id_cast();
+            return bound_claim("->>", &self.key_read(key)) + &self.s.id_cast();
         }
-        format!("({} ->> {})", self.claims_or_none(), quote_literal(key)) + &self.s.id_cast()
+        format!("({} ->> {})", self.claims_or_none(), self.key_read(key)) + &self.s.id_cast()
     }
 
     #[must_use]
@@ -405,9 +405,9 @@ impl Sql<'_> {
 
     pub(crate) fn session_claim_text(&self, key: &str) -> String {
         if self.reads_per_call() {
-            return bound_claim("->>", key);
+            return bound_claim("->>", &self.key_read(key));
         }
-        format!("(SELECT {} ->> {})", self.claims_or_none(), quote_literal(key))
+        format!("(SELECT {} ->> {})", self.claims_or_none(), self.key_read(key))
     }
 
     pub(crate) fn virtual_levels(&self) -> R<Virtual> {
@@ -450,7 +450,7 @@ impl Sql<'_> {
     }
 
     fn twin_asked_once_a_statement(&self, vo: &ViaObject) -> Option<(String, String)> {
-        let key = vo.asked_at.as_ref().filter(|_| self.takes_the_claims_word(vo))?;
+        let key = vo.asked_at.as_ref().filter(|_| self.needs_a_twin(vo))?;
         let (f, col, claim) = (format!("{}.{}", self.s.definer_schema(), crate::proofs::twin_of(&vo.function_name())), &vo.col, self.id_claim(key));
         Some((format!("{f}({col})"), format!("(CASE WHEN {col} = {claim} THEN (SELECT {f}({claim})) ELSE {f}({col}) END)")))
     }
@@ -1045,7 +1045,9 @@ impl Sql<'_> {
     }
 
     fn leaf_frags(&self, (obj, pm, t): (&Object, &Perm, &Term), rels: &Rels, cust_claim: &str, require: bool) -> R<Vec<String>> {
-        if require { self.require_leaf_frags(obj, pm, t, rels, cust_claim) } else { self.rls_leaf_frags(obj, pm, t, rels, cust_claim) }
+        self.of_its_claims((obj, t, rels), |sql| {
+            if require { sql.require_leaf_frags(obj, pm, t, rels, cust_claim) } else { sql.rls_leaf_frags(obj, pm, t, rels, cust_claim) }
+        })
     }
 
     fn leaf_frags_by_row(&self, required: &str, at: (&Object, &Perm, &Term), rels: &Rels, cust_claim: &str, require: bool) -> R<Vec<String>> {
@@ -1202,16 +1204,18 @@ impl Sql<'_> {
         args.push(Arg::Fixed(quote_literal(perm)));
         let schema = self.s.definer_schema();
         let assigned = definer_call(&format!("{schema}.{}", self.s.holds_perm_fn(rs)), &args);
-        if rs.held_claim.is_none() {
-            return Ok(vec![assigned]);
-        }
-        let held = definer_call(&format!("{schema}.{}", held_fn(&self.s.holds_perm_fn(rs))), &[Arg::Fixed(quote_literal(perm))]);
+        let Some(held_claim) = &rs.held_claim else { return Ok(vec![assigned]) };
+        let held = format!("{schema}.{}", self.named_here(&held_fn(&self.s.holds_perm_fn(rs)), held_claim));
+        let held = definer_call(&held, &[Arg::Fixed(quote_literal(perm))]);
         if stands.is_empty()
             && let Some(key) = &first_level
         {
             stands.push(format!("NULLIF({}, '') IS NULL", self.claim(key)));
         }
         let by_claim = if stands.is_empty() { held } else { format!("({held} AND {})", stands.join(" AND ")) };
+        if self.second().is_some_and(|b| b.claim == *held_claim) {
+            return Ok(vec![by_claim]);
+        }
         let (first, then) = if self.s.id_type() == "text" { (by_claim, assigned) } else { (assigned, by_claim) };
         Ok(vec![format!("({first} OR {then})")])
     }
@@ -1368,6 +1372,7 @@ impl Sql<'_> {
             tail: None,
             required_row: None,
             named: None,
+            seconds: crate::barred::Seconds::AskedBeside,
         }
     }
 
@@ -1376,12 +1381,14 @@ impl Sql<'_> {
             (Repr::Composition(vc), Some(k)) if vc.path.is_some() => format!("_{k}"),
             _ => String::new(),
         };
-        format!("{}_composition_{}{level}{}", obj.name, r.name, if self.bounds_above() { "_upper" } else { "" })
+        format!("{}_composition_{}{level}{}", obj.name, r.name, if self.keeps_out_here() { "_upper" } else { "" })
     }
 
     pub(crate) fn held_sql(&self, value: &str, claim: &str) -> String {
-        let held = format!("ARRAY(SELECT e FROM jsonb_array_elements_text({}::jsonb) e)", self.claim(claim));
-        format!("{value} = ANY({})", self.taken(held, "text[]"))
+        self.of_the_claim(claim, |sql| {
+            let held = format!("ARRAY(SELECT e FROM jsonb_array_elements_text({}::jsonb) e)", sql.claim(claim));
+            format!("{value} = ANY({})", sql.taken(held, "text[]"))
+        })
     }
 
     fn declared_setting(&self, name: &str) -> String {
@@ -1389,7 +1396,7 @@ impl Sql<'_> {
     }
 
     pub(crate) fn clear_of_sql(&self, value: &str, claim: &str) -> String {
-        let list = self.claim_object(claim);
+        let list = self.as_named().claim_object(claim);
         format!("jsonb_typeof({list}) = 'array' AND {value} <> ALL(ARRAY(SELECT e FROM jsonb_array_elements_text({list}) e))")
     }
 
@@ -1798,8 +1805,12 @@ impl Sql<'_> {
             _ => format!("{}.{}", obj.table, e.on.as_deref().unwrap_or(obj.pk())),
         };
         let slot = e.slot.as_ref().map(|(_, from)| format!(", {SLOT}.{from}")).unwrap_or_default();
-        let caller = if self.s.transient_set(Some(r)) { String::new() } else { format!("{}, ", self.id_claim(claim_key)) };
-        format!("{}.{}({caller}{object}, {ELEMENT}{slot})", self.s.definer_schema(), keyed_edge_fn(obj, r))
+        let (caller, name) = if self.s.transient_set(Some(r)) {
+            (String::new(), self.named_here(&keyed_edge_fn(obj, r), claim_key))
+        } else {
+            (format!("{}, ", self.id_claim(claim_key)), keyed_edge_fn(obj, r))
+        };
+        format!("{}.{name}({caller}{object}, {ELEMENT}{slot})", self.s.definer_schema())
     }
 
     fn rls_emit_relation(&self, obj: &Object, pm: &Perm, t: &Term, rels: &Rels, cust_claim: &str) -> R<Vec<String>> {
@@ -2098,7 +2109,12 @@ impl Sql<'_> {
         if vg.role.is_none() && vg.held.is_empty() && !vg.anyone.as_ref().is_some_and(|anyone| anyone.admits_at(access)) {
             return Vec::new();
         }
-        vec![format!("{}.{}({row}, {})", self.s.definer_schema(), grant_role_or_anyone_definer_name(obj, vg), quote_literal(access))]
+        let name = grant_role_or_anyone_definer_name(obj, vg);
+        let name = match self.second().filter(|b| crate::barred::grants_by(vg, &b.claim).is_some()) {
+            Some(b) => self.named_here(&name, &b.claim),
+            None => name,
+        };
+        vec![format!("{}.{name}({row}, {})", self.s.definer_schema(), quote_literal(access))]
     }
 
     fn emit_grant_relation_frags(&self, obj: &Object, (r, vg): (&Relation, &ViaGrant), access: &str, row: &str, cust_claim: &str) -> R<Vec<String>> {

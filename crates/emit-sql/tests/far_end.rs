@@ -275,3 +275,100 @@ fn a_permission_that_is_one_way_of_a_long_require_is_compared_as_it_is_written()
     let wider = refusal("one way more in a part", &of(&long(12).replacen("@claim(\"b5\", \"open\") and ", "", 1)));
     assert!(wider.contains("relation lent asks may_pass for select in place of `require view`"), "{wider}");
 }
+
+const RULED: &str = r#"  relation ruled_by: member via composition doc_routes(below_id, above_id) where chain = "tree" path trail along (every h in trail_hops(trail) (@holds_at(doc_id, rule for update))) followed for update judged by ruled
+  permission edit = @scoped and some r in rules_live prefix "write." held rules_held (shared) @rls maps update blind
+  permission ruled = @scoped and some r in rules_live prefix "write." held rules_held (shared + ruled_by) @rls predicate
+"#;
+
+#[test]
+fn what_a_chain_is_judged_by_is_a_predicate_asked_where_it_lets_in() {
+    let with = |ruled: &str| {
+        format!(
+            "{ruled}}}\nobject copy {{\n  table copies\n  scoped estate\n  relation of: doc via object doc->ruled on doc_id\n  permission add = @scoped and of @rls maps insert\n"
+        )
+    };
+    let src = |ruled: &str| spec(ASKS, &format!("{}{}", narrowed(), with(ruled)));
+    let defs = compiled(&src(RULED)).unwrap_or_else(|e| panic!("{e}"));
+    let far: Vec<&GenFn> = defs.iter().filter(|d| d.name.starts_with("doc_composition_ruled_by")).collect();
+    let said = far.iter().map(|d| format!("{}: {}", d.name, d.text())).collect::<Vec<_>>().join("\n");
+    assert!(said.contains("doc_shared_keyed"), "the far end is asked the predicate:\n{said}");
+    let slots = |lets_in: &str| {
+        RULED.replace(
+            "(shared + ruled_by) @rls predicate",
+            &format!("(every s in rule_slots(rule) where role = \"require\" nonempty and none where role = \"except\" (shared + {lets_in})) @rls predicate"),
+        )
+    };
+    compiled(&src(&slots("(@slot(role, \"require\") and ruled_by)"))).unwrap_or_else(|e| panic!("asked of what a rule requires alone: {e}"));
+    let defs = compiled(&src(&slots("ruled_by"))).unwrap_or_else(|e| panic!("asked of what a rule excepts too: {e}"));
+    let lent = body(&defs, "doc_can_ruled");
+    assert!(lent.contains("doc_composition_ruled_by(") && lent.contains("doc_composition_ruled_by_upper("), "an exception asks the upper bound: {lent}");
+    for (what, from, to, want) in [
+        ("no operation", "followed for update judged by ruled", "judged by ruled", "has no `path` with `followed for update`"),
+        ("a permission that isn't there", "judged by ruled", "judged by nothing", "has no such permission"),
+        ("the operation's own permission", "judged by ruled", "judged by edit", "isn't an `@rls predicate`"),
+        (
+            "in the rule to change",
+            "held rules_held (shared) @rls maps update",
+            "held rules_held (shared + ruled_by) @rls maps update",
+            "by an `@rls predicate` alone",
+        ),
+    ] {
+        assert!(RULED.contains(from), "{what}: nothing to change");
+        let err = refusal(what, &src(&RULED.replace(from, to)));
+        assert!(err.contains(want), "{what}: {err}");
+    }
+    let borrowed = src(RULED);
+    let lent = "  permission lent = @scoped and of @rls predicate\n  permission add = @scoped @rls maps insert\n}\nobject note {\n  table notes\n  scoped estate\n  relation of: copy via object copy->lent on copy_id\n  permission add = @scoped and of @rls maps insert\n";
+    let twice = borrowed.replace("  permission add = @scoped and of @rls maps insert\n", lent);
+    compiled(&twice).unwrap_or_else(|e| panic!("borrowed of a borrow: {e}"));
+    for (what, lets_in) in [("borrowed", &borrowed), ("borrowed of a borrow", &twice)] {
+        let (kept, last) = lets_in.rsplit_once("@scoped and of @rls").expect("the borrow is asked");
+        let defs = compiled(&format!("{kept}@scoped and not of @rls{last}")).unwrap_or_else(|e| panic!("{what}, under a `not`: {e}"));
+        let twin = body(&defs, "doc_can_ruled_upper");
+        assert!(twin.contains("doc_composition_ruled_by_upper(") && !twin.contains("doc_composition_ruled_by("), "{what}: {twin}");
+        assert!(compiled(lets_in).expect(what).iter().all(|d| d.name != "doc_can_ruled_upper"), "{what}: no twin where it lets in");
+    }
+}
+
+#[test]
+fn a_judged_chain_that_a_borrow_asks_beside_its_permission_is_asked_by_its_upper_bound_under_a_not() {
+    let space = "closure paths(anc, des) base spaces(id, parent_id)\nobject space {\n  table spaces\n  level space\n  scoped estate > space\n  marker made_by from claim job_id confines update\n  permission see = @scoped @rls maps select\n}\nobject doc {";
+    let lent = "  lend markers for update to ruled\n";
+    let copy = "}\nobject copy {\n  table copies\n  scoped estate\n  relation of: doc via object doc->edit on doc_id\n  permission add = @scoped and not of @rls maps insert\n";
+    let src = spec(ASKS, &format!("{}{RULED}{lent}{copy}", narrowed()))
+        .replace("level estate }", "level estate level space parent estate }")
+        .replace("object doc {", space)
+        .replace("  scoped estate\n  nested", "  scoped estate > space\n  nested");
+    let twin = body(&compiled(&src).unwrap_or_else(|e| panic!("{e}")), "doc_can_edit_upper");
+    assert!(twin.contains("doc_composition_ruled_by_upper(") && !twin.contains("doc_composition_ruled_by("), "{twin}");
+    let listed = "  projection docs_ruled(id text) = @scoped and @claim(\"act\", \"close\")\n  permission told = @scoped and @listed(docs_ruled, id) @rls predicate\n}\nobject copy {\n  table copies\n  scoped estate\n  relation of: doc via object doc->told on doc_id\n  permission add = @scoped and not of @rls maps insert\n";
+    let err = refusal("a listing under a `not`", &spec(ASKS, &format!("{}{RULED}{listed}", narrowed())));
+    assert!(err.contains("asks a listing"), "{err}");
+}
+
+#[test]
+fn a_twin_whose_name_postgres_would_cut_is_refused_only_where_a_not_asks_it() {
+    let named = |bytes: usize, rule: &str| {
+        let ruled = format!("ruled{}", "x".repeat(bytes - "doc_can_ruled_upper".len()));
+        let copy = format!(
+            "}}\nobject copy {{\n  table copies\n  scoped estate\n  relation of: doc via object doc->{ruled} on doc_id\n  permission add = @scoped and {rule} @rls maps insert\n"
+        );
+        let predicate = RULED.replace("judged by ruled", &format!("judged by {ruled}")).replace("permission ruled =", &format!("permission {ruled} ="));
+        compiled(&spec(ASKS, &format!("{}{predicate}{copy}", narrowed())))
+    };
+    named(63, "not of").unwrap_or_else(|e| panic!("a name kept whole: {e}"));
+    let err = named(64, "not of").map(|_| ()).expect_err("a name that is cut");
+    assert!(err.contains("_upper, whose name is 64 bytes, and Postgres cuts a name at 63"), "{err}");
+    named(64, "of").unwrap_or_else(|e| panic!("no twin is asked: {e}"));
+}
+
+#[test]
+fn a_predicate_that_only_judges_a_chain_is_used() {
+    let counted = RULED.to_owned() + "  permission counted = @scoped and ruled_by @rls predicate\n";
+    let copy = "}\nobject copy {\n  table copies\n  scoped estate\n  relation of: doc via object doc->counted on doc_id\n  permission add = @scoped and of @rls maps insert\n";
+    let src = spec(ASKS, &format!("{}{counted}{copy}", narrowed()));
+    compiled(&src).unwrap_or_else(|e| panic!("asked by the chain another rule follows: {e}"));
+    let err = refusal("asked by its own chain alone", &src.replace("and ruled_by @rls predicate", "and shared @rls predicate"));
+    assert!(err.contains("doc.ruled is `predicate` (predicate-only) but no"), "{err}");
+}

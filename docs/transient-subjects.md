@@ -160,7 +160,7 @@ What the warning cannot know:
   [chains.md](chains.md) says.
 - **Which lists a borrowed rule needs.** A `not` over a `via object` borrow asks
   that rule as it stands, where an absent list is empty and admits nobody, so
-  the `not` passes. Its rule may read the list for other callers only, so the
+  the `not` passes. A chain in that rule is asked by its upper bound, as above. Its rule may read the list for other callers only, so the
   borrow is not refused; the warning names each list it reads.
 - **Whether another term decides the rule first.** `@row(locked, "yes") and
   acting_for` is false for every unlocked row, whatever the claim. The warning

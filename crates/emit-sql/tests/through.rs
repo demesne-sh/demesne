@@ -174,3 +174,32 @@ fn what_a_window_through_a_borrow_can_t_be_is_refused() {
     let err = compiled(&loose).map(|_| ()).expect_err("a borrow on a column that is no part of the key");
     assert!(err.contains("\"doc_id\" is no column of the object's key"), "{err}");
 }
+
+/// A set leaves a row out by saying nothing of it, so it may be asked only where leaving out refuses.
+#[test]
+fn a_set_is_asked_only_where_a_row_it_leaves_out_is_refused() {
+    const REQUIRE: &str = "every s in rule_slots(rule) where role = \"require\" (@slot(kind, \"lend\") and lent)";
+    const EXCEPT: &str = "none s in rule_slots(rule) where role = \"except\" (@slot(kind, \"lend\") and lent)";
+    let asked = |rule: &str| {
+        let src = keyed(KEYED)
+            .replace("chain = \"lent\"", "chain = \"lent\" slot field from param")
+            .replace("@scoped and (owner + lent)", &format!("@scoped and some r in rules_live held rules_held ({rule})"));
+        let defs = compiled(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        made(&defs, "ids_by_key").body
+    };
+    for (what, rule, sets, alone) in [
+        ("what a rule requires", REQUIRE.to_owned(), 1, 0),
+        ("what a rule excepts", format!("owner and {EXCEPT}"), 0, 1),
+        ("both", format!("{REQUIRE} and {EXCEPT}"), 1, 1),
+    ] {
+        let body = asked(&rule);
+        assert_eq!(
+            (
+                body.matches("IN (SELECT s.demesne_row, s.demesne_slot FROM doc_composition_lent_among s)").count(),
+                body.matches("doc_composition_lent_upper(").count()
+            ),
+            (sets, alone),
+            "{what}:\n{body}"
+        );
+    }
+}

@@ -37,6 +37,30 @@ admitted row first and the caller filters afterwards, so it suits small tables
 of declarations, not large tables of content. Callers a projection admits are
 not in the object's reader listing, which lists who reads whole rows.
 
+## Keeping one plan
+
+Postgres plans a projection's query on every call. Where the rows are few, planning a
+long rule can cost more than reading them. `keeps one plan` has each connection plan the
+query once, for every caller:
+
+```demesne context=estate-spaces
+object doc {
+  table docs
+  scoped estate
+  relation picked: member via owner_id
+  projection docs_picked(id text) keeps one plan = @kind("member") and picked
+}
+```
+
+The rows are the same. Postgres plans again when a table the query reads changes shape.
+A plan made for no caller in particular can't know how many rows a claim names, so a
+borrow that begins at a list of keys in the claims is worked out first and its rows looked
+up by those keys. The manifest marks the function `"one_plan": true` in `heads`.
+
+A projection that takes a value or goes `through` a relation can't say so, nor can one whose
+rule reads a claim for each row. Don't write it where one caller's rows are few and
+another's are most of the table: one plan suits only one of them.
+
 ## Taking a value
 
 A projection over a large table should not compute every row it admits. Give it

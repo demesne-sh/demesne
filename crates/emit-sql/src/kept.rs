@@ -14,6 +14,7 @@ use std::fmt::Write as _;
 const CLAIMS: &str = "demesne_claims";
 const ROW: &str = "demesne_row";
 const TOLD: &str = "demesne_told";
+const ONCE: &str = "demesne_once";
 const OPENED: &str = "demesne_opened";
 const GIVEN: &str = "demesne_given_";
 const IS_NULL: &str = " IS NULL";
@@ -50,6 +51,24 @@ enum Question {
     Values(String),
 }
 
+/// A question asked of the one row the claims name, which its rule's `_once` answers for the whole statement.
+struct AskedOfTheNamed {
+    call: String,
+    /// As in [`Asked`].
+    among: Option<Values>,
+    /// The questions that are ways in of their own beside this one wherever it is asked, so that a yes to one of them makes this
+    /// one vain.
+    beside: BTreeSet<String>,
+}
+
+/// `CASE WHEN column = claim THEN (SELECT call) ... END`, as [`Sql`] writes a relation `asked once at claim`.
+struct AtAClaim<'t> {
+    named: &'t str,
+    column: &'t str,
+    call: &'t str,
+    after: &'t str,
+}
+
 /// The body of one rule's function while it is written. It only ever asks whether a rule is true, so what is unknown and what
 /// is false are one answer throughout, and a rule that must not be true is one whose own question says no.
 struct Body<'b> {
@@ -70,6 +89,10 @@ struct Body<'b> {
     /// The parameters of a function that finds the row itself, each with its type, and none where a policy hands the row over.
     named: Vec<(String, String)>,
     asked: Vec<Asked>,
+    once: Vec<AskedOfTheNamed>,
+    /// The ways in beside what is being written that are such questions themselves, of every union it stands in: the test that the
+    /// row is the one named, and the call.
+    beside: Vec<BTreeSet<(String, String)>>,
     among: Option<Values>,
     blocks: usize,
 }
@@ -167,6 +190,9 @@ impl Body<'_> {
             let is_true = self.when(rule, &format!("EXIT {block};"));
             return format!("<<{block}>> BEGIN\n{is_true}{then}\nEND {block};\n");
         }
+        if let Some(asked) = self.asked_of_the_named(atom, then) {
+            return asked;
+        }
         match self.answer(atom) {
             Some(answer) => format!("{NEEDS_THE_ANSWERS}IF {answer} THEN {then} END IF;\n"),
             None => format!("IF ({}) THEN {then} END IF;\n", self.test(atom)),
@@ -175,6 +201,14 @@ impl Body<'_> {
 
     /// The ways in: the plain ones, those only one value of the claim opens behind a test of it, and then what costs more.
     fn any(&mut self, ways: Vec<&str>, then: &str) -> String {
+        let calls = ways.iter().filter_map(|way| at_a_claim(way)).map(|at| (at.named.to_owned(), self.read(at.call))).collect();
+        self.beside.push(calls);
+        let asked = self.each_by_its_value(ways, then);
+        self.beside.pop();
+        asked
+    }
+
+    fn each_by_its_value(&mut self, ways: Vec<&str>, then: &str) -> String {
         let (mut by_value, mut near): (BTreeMap<Values, Vec<&str>>, Vec<&str>) = (BTreeMap::new(), Vec::new());
         for way in &ways {
             match self.opened_by(way) {
@@ -366,7 +400,8 @@ impl Body<'_> {
         let said: BTreeSet<String> = self.said.borrow().iter().map(|test| format!("(({test}) IS TRUE)")).collect();
         let given = self.given.iter().enumerate().map(|(i, given)| format!(", NULL::{} AS {GIVEN}{}", given.sql_type, i + 1));
         let named = self.named.iter().map(|(name, sql_type)| format!(", NULL::{sql_type} AS {name}"));
-        let given = given.chain(named).collect::<String>();
+        let once = (!self.once.is_empty()).then(|| format!(", NULL::text[] AS {ONCE}"));
+        let given = given.chain(named).chain(once).collect::<String>();
         let places = self.handed().iter().enumerate().map(|(i, handed)| format!("{handed} AS f{}", i + 1)).collect::<Vec<_>>().join(", ");
         format!(
             "SELECT 1 FROM (SELECT NULL::jsonb AS {CLAIMS}, NULL::text[] AS {TOLD}, NULL::text AS {OPENED}{given}) AS demesne_arguments, (SELECT {places} FROM (SELECT (NULL::{}.{table}).*) AS {table}) AS {ROW} WHERE {}",
@@ -426,6 +461,53 @@ impl Body<'_> {
         Some(look_up)
     }
 
+    /// A question of the row the claims name, answered once for the statement, and of any other row where it stands.
+    fn asked_of_the_named(&mut self, atom: &str, then: &str) -> Option<String> {
+        let at = at_a_claim(atom).filter(|_| self.named.is_empty())?;
+        let call = self.read(at.call);
+        let mut beside: BTreeSet<String> = self.beside.iter().flatten().filter(|(named, _)| named == at.named).map(|(_, call)| call.clone()).collect();
+        beside.remove(&call);
+        let place = if let Some(place) = self.once.iter().position(|asked| asked.call == call) {
+            let held = &mut self.once[place];
+            held.among = held.among.take().zip(self.among.as_ref()).map(|(held, more)| held.union(more).cloned().collect());
+            held.beside.retain(|call| beside.contains(call));
+            place
+        } else {
+            self.once.push(AskedOfTheNamed { call, among: self.among.clone(), beside });
+            self.once.len() - 1
+        };
+        let named = self.test(at.named);
+        let asked = self.expression(&format!("CASE WHEN {} THEN NULL{}", at.named, at.after));
+        // The answers name the row they are of. One that isn't among them, or was neither yes nor no, is asked where the row stands.
+        let row = self.expression(at.column);
+        let answered = format!(" AND '{place}+' || {row} = ANY ({ONCE}) THEN true WHEN '{place}-' || {row} = ANY ({ONCE}) THEN false");
+        let asked = asked.replacen(" THEN NULL", &answered, 1);
+        self.said.borrow_mut().push(asked.clone());
+        Some(format!("IF {ONCE} IS NULL AND ({named}) THEN RETURN NULL; END IF;\nIF ({asked}) THEN {then} END IF;\n"))
+    }
+
+    fn answers_of_the_named(&self) -> String {
+        let mut body = format!("DECLARE\n  {ONCE} text[] := '{{}}';\n  {OPENED} text := {CLAIMS} ->> {};\nBEGIN\n", quote_literal(&self.line.claim));
+        for (at, asked) in self.once.iter().enumerate() {
+            let id = asked.call.split_once('(').and_then(|(_, id)| id.strip_suffix(')')).unwrap_or("NULL");
+            let vain = self.once[..at].iter().enumerate().filter(|(_, other)| asked.beside.contains(&other.call));
+            let needed =
+                asked.among.as_ref().map(is_one_of).into_iter().chain(vain.map(|(other, _)| format!("('{other}+' || {id} = ANY ({ONCE})) IS NOT TRUE")));
+            let tell = format!("{ONCE} := {ONCE} || (CASE {} WHEN true THEN '{at}+' WHEN false THEN '{at}-' END || {id});\n", asked.call);
+            match needed.collect::<Vec<_>>() {
+                needed if needed.is_empty() => body.push_str(&tell),
+                needed => write!(body, "IF {} THEN\n{tell}END IF;\n", needed.join(" AND ")).expect("a string takes it"),
+            }
+        }
+        write!(body, "RETURN {ONCE};\nEND").expect("a string takes it");
+        body
+    }
+
+    fn the_named_read_first(&self) -> String {
+        let asked = self.once.iter().map(|asked| format!("(({}) IS TRUE)", asked.call)).collect::<Vec<_>>().join(" OR ");
+        format!("SELECT 1 FROM (SELECT NULL::jsonb AS {CLAIMS}) AS demesne_arguments WHERE {asked}")
+    }
+
     fn answers(&self) -> String {
         let mut body = format!("DECLARE\n  {TOLD} text[] := '{{}}';\n  {OPENED} text := {CLAIMS} ->> {};\nBEGIN\n", quote_literal(&self.line.claim));
         for (at, asked) in self.asked.iter().enumerate() {
@@ -444,6 +526,20 @@ impl Body<'_> {
         write!(body, "RETURN {TOLD};\nEND").expect("a string takes it");
         body
     }
+}
+
+fn at_a_claim(way: &str) -> Option<AtAClaim<'_>> {
+    const ASKED_ONCE: &str = " THEN (SELECT ";
+    let way = if wraps_whole(way) { &way[1..way.len() - 1] } else { way };
+    let tested = way.strip_prefix("CASE WHEN ")?;
+    let (named, _) = tested.split_once(ASKED_ONCE)?;
+    let (column, claim) = named.split_once(" = ")?;
+    let query = &tested[named.len() + " THEN ".len()..];
+    let end = group_end(query.as_bytes(), 0);
+    let (call, after) = (query[..end].strip_prefix("(SELECT ")?.strip_suffix(')')?, &query[end..]);
+    let of_the_claim = call.strip_suffix(')').and_then(|call| call.split_once('(')).is_some_and(|(_, argument)| argument == claim);
+    let a_column = column.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.');
+    (of_the_claim && a_column && after.ends_with(" END")).then_some(AtAClaim { named, column, call, after })
 }
 
 fn is_one_of<'v>(values: impl IntoIterator<Item = &'v String>) -> String {
@@ -592,6 +688,7 @@ fn is_a_word_of_sql(name: &str) -> bool {
 /// What a policy hands the function of its rule after the claims.
 struct Handed<'h> {
     given: &'h [String],
+    once: bool,
     told: bool,
     row: &'h str,
 }
@@ -748,6 +845,8 @@ impl Keeper<'_> {
             given: given(self.sql, rule, &self.claims),
             named: Vec::new(),
             asked: Vec::new(),
+            once: Vec::new(),
+            beside: Vec::new(),
             among: None,
             blocks: 0,
         };
@@ -756,13 +855,19 @@ impl Keeper<'_> {
         let row = body.row();
         let (given, answers) = (body.given.iter().map(|g| (g.text.clone(), g.sql_type)).collect::<Vec<_>>(), body.answers());
         let (read_first, answers_read_first) = (body.read_first(), body.answers_read_first());
-        let told = !body.asked.is_empty();
+        let (told, once) = (!body.asked.is_empty(), !body.once.is_empty());
+        let of_the_named = once.then(|| (body.answers_of_the_named(), body.the_named_read_first()));
         let mut params = vec![Param::typed(CLAIMS, "jsonb")];
         params.extend(given.iter().enumerate().map(|(i, (_, sql_type))| Param::typed(format!("{GIVEN}{}", i + 1), *sql_type)));
+        params.extend(once.then(|| Param::typed(ONCE, "text[]")));
         params.extend(told.then(|| Param::typed(TOLD, "text[]")));
         params.push(Param::typed(ROW, "record"));
         let opened = format!("DECLARE\n  {OPENED} text := {CLAIMS} ->> {};\n", quote_literal(&self.line.claim));
         self.add(&name, params, format!("#variable_conflict error\n{opened}BEGIN\n{steps}RETURN false;\nEND"), ("boolean", read_first));
+        if let Some((answers, read_first)) = of_the_named {
+            let claims = vec![Param::typed(CLAIMS, "jsonb")];
+            self.add(&format!("{name}_once"), claims, format!("#variable_conflict error\n{answers}"), ("text[]", read_first));
+        }
         if told {
             self.add(
                 &format!("{name}_told"),
@@ -772,7 +877,7 @@ impl Keeper<'_> {
             );
         }
         let given: Vec<String> = given.into_iter().map(|(text, _)| text).collect();
-        self.called(&name, &Handed { given: &given, told, row: &row }, rule)
+        self.called(&name, &Handed { given: &given, once, told, row: &row }, rule)
     }
 
     fn add(&mut self, name: &str, params: Vec<Param>, body: String, (returns, read_first): (&str, String)) {
@@ -791,17 +896,20 @@ impl Keeper<'_> {
     }
 
     /// The policy's rule: what an index of the table can serve, and the function, asked first without the answers of the
-    /// statement and then with them where it says by a NULL that it needs them.
+    /// statement and then with them where it says by a NULL that it needs them: those of the row the claims name, then the rest.
     fn called(&self, name: &str, handed: &Handed<'_>, rule: &str) -> String {
         let (schema, setting) = (self.sql.s.definer_schema(), quote_literal(self.sql.claims_setting().0));
         let claims = format!("current_setting({setting}, true)::jsonb");
         let first = std::iter::once(format!("(SELECT {claims})")).chain(handed.given.iter().cloned()).collect::<Vec<_>>().join(", ");
-        let call = |told: &str| format!("{schema}.{name}({first}{told}, {})", handed.row);
-        let asked = if handed.told {
-            format!("coalesce({}, {})", call(", NULL::text[]"), call(&format!(", (SELECT {schema}.{name}_told({claims}))")))
-        } else {
-            call("")
+        let answers = |wanted: bool, ending: &str| if wanted { format!(", (SELECT {schema}.{name}_{ending}({claims}))") } else { ", NULL::text[]".to_owned() };
+        let call = |once: bool, told: bool| {
+            let (once, told) = (handed.once.then(|| answers(once, "once")), handed.told.then(|| answers(told, "told")));
+            format!("{schema}.{name}({first}{}{}, {})", once.unwrap_or_default(), told.unwrap_or_default(), handed.row)
         };
+        let mut stages = vec![call(false, false)];
+        stages.extend(handed.once.then(|| call(true, false)));
+        stages.extend(handed.told.then(|| call(handed.once, true)));
+        let asked = if stages.len() == 1 { stages.remove(0) } else { format!("coalesce({})", stages.join(", ")) };
         self.held(rule).into_iter().map(|(column, claim)| format!("{column} = {claim}")).chain([asked]).collect::<Vec<_>>().join(" AND ")
     }
 
@@ -922,6 +1030,8 @@ impl Sql<'_> {
                 given: given.clone(),
                 named: named.clone(),
                 asked: Vec::new(),
+                once: Vec::new(),
+                beside: Vec::new(),
                 among: None,
                 blocks: 0,
             };

@@ -59,3 +59,36 @@ fn a_projection_is_checked_as_an_admit_arm_is() {
     }
     demesne_syntax::parse(&spec("  projection faces() = owner")).expect_err("a projection names at least one column");
 }
+
+#[test]
+fn a_projection_that_keeps_one_plan_is_the_same_query_in_a_function_that_keeps_it() {
+    let rule = "@kind(\"member\") and owner";
+    let of = |words: &str| {
+        let src = spec(&format!("  projection faces(id text, label text as title){words} = {rule}"));
+        definers(&src).unwrap_or_else(|e| panic!("{e}")).into_iter().find(|d| d.name == "faces").expect("the projection")
+    };
+    let (plain, kept) = (of(""), of(" keeps one plan"));
+    let query = plain.body.trim();
+    assert_eq!(kept.body, format!("#variable_conflict use_column\nBEGIN\n  RETURN QUERY {query}\nEND"));
+    assert_eq!((plain.sig(), &plain.returns), (kept.sig(), &kept.returns));
+    let sql = kept.create_sql();
+    assert!(sql.contains("LANGUAGE plpgsql\nSTABLE\nSECURITY DEFINER") && sql.contains("SET plan_cache_mode = force_generic_plan"), "{sql}");
+}
+
+#[test]
+fn a_projection_that_takes_a_value_keeps_no_plan() {
+    let err = definers(&spec("  projection faces(id text) given (word text) where label = word keeps one plan = owner")).map(|_| ()).expect_err("a value");
+    assert!(err.contains("`keeps one plan` and takes a value"), "{err}");
+}
+
+#[test]
+fn a_manifest_says_which_projections_keep_one_plan() {
+    let src = spec("  projection faces(id text) keeps one plan = owner\n  projection backs(id text) = owner");
+    let s = demesne_syntax::parse(&src).expect("parses");
+    let made = Sql::new(&s).manifest().expect("the manifest");
+    let read = demesne_emit_sql::Manifest::from_json(&made.to_json()).expect("reads back");
+    assert_eq!(read, made);
+    let kept: Vec<&String> = made.heads.as_ref().expect("heads").iter().filter(|(_, h)| h.one_plan).map(|(f, _)| f).collect();
+    assert_eq!(kept, ["auth.faces()"]);
+    assert_eq!(made.to_json().matches("one_plan").count(), 1);
+}

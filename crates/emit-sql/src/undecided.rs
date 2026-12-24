@@ -1,5 +1,5 @@
 use crate::Sql;
-use crate::chains::ancestor_rule;
+use crate::chains::{ancestor_rule, judged_as};
 use demesne_gocompat::quote;
 use demesne_model::SpecExt;
 use demesne_model::analysis::{access_for, as_borrowed};
@@ -140,7 +140,7 @@ impl Walk<'_> {
         let Some(r) = obj.relations.iter().find(|r| r.name == t.ident()) else { return };
         let Repr::Composition(vc) = &r.repr else { return };
         let follows = vc.path.is_some() && obj.nested.unwrap_or(0) > 0;
-        let base = ancestor_rule(obj, r, true, follows);
+        let base = ancestor_rule(&judged_as(obj, r), r, true, follows);
         let op = vc.followed_in(arm_op(access));
         let access = access_for(op);
         let Some(pm) = base.perms.iter().find(|pm| pm.has_layer("rls") && pm.maps() == op) else { return };

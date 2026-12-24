@@ -293,10 +293,25 @@ fn an_exclusion_keeps_whom_it_names_from_what_it_covers_and_nobody_else() {
 #[test]
 #[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
 fn the_gate_opens_for_whom_a_standing_exclusion_names_and_for_nobody_else() {
-    let mut db = connect();
-    let mut asked = |b: Bar, claims: &str| -> bool {
-        under(&mut db, &[b], claims, |tx| tx.query_one(&format!("SELECT {AUTH}.barred_any()"), &[]).expect("the gate").get(0))
-    };
+    the_gate_opens_for_whom_it_names(&mut connect());
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn the_gate_that_answers_early_opens_for_the_same() {
+    let claims = (0..10).map(|n| format!(" and not @claim(\"c{n}\", \"no\")")).collect::<Vec<_>>().concat();
+    let spec = SPEC.replace("@scoped and on_doc and on_page", &format!("@scoped and on_doc and on_page{claims}"));
+    let mut db = connect_with(&format!("outline whole claim act except \"find\"\n{spec}"));
+    let made: String =
+        db.query_one("SELECT prosrc FROM pg_proc WHERE proname = 'barred_any' AND pronamespace = $1::text::regnamespace", &[&AUTH]).expect("the gate").get(0);
+    assert_eq!(made.matches("RETURN false;").count(), 2, "somebody nobody named, and nothing excluded:\n{made}");
+    the_gate_opens_for_whom_it_names(&mut db);
+}
+
+fn the_gate_opens_for_whom_it_names(db: &mut Client) {
+    let ask = |tx: &mut Transaction<'_>| -> bool { tx.query_one(&format!("SELECT {AUTH}.barred_any()"), &[]).expect("the gate").get(0) };
+    assert!(!under(db, &[], ANN, ask) && !under(db, &[], NOBODY, ask), "where nothing is excluded");
+    let mut asked = |b: Bar, claims: &str| -> bool { under(db, &[b], claims, ask) };
     let far = ("doc", "elsewhere");
     let whom = [
         ("the caller", bar(far, NAMED), true),

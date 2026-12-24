@@ -74,6 +74,58 @@ Four things are refused, each with the way it is reached:
 One place the check takes on trust: where a generated function keeps an answer in
 a variable and tests it later, the answer counts as one that lets a caller in.
 
+## A claim with a second that keeps out
+
+A caller may be held to less than they hold: an agent given two of its owner's five
+roles, or a token narrowed to one kind of record. A list cut that way is right where a rule
+lets somebody in. Where a rule keeps somebody out it is wrong: a row kept from role
+`auditor` would be shown to the auditor's agent, whose list doesn't name the role any more.
+
+A spec can name a second claim, which says what the caller holds uncut:
+
+```demesne spec
+topology { level estate }
+subject person { anchor estate; reach self; identifies sub; roles none }
+subject shelved { anchor estate; reach self; identifies shelves; roles none; transient set }
+claim shelves barred by shelves_uncut
+
+object note {
+  table notes
+  scoped estate
+  relation keeper: person via keeper_id
+  relation listed: shelved via shelf
+  permission view = keeper and not listed @rls maps select
+}
+```
+
+Where a rule keeps a caller out, a test of `shelves` holds by `shelves`, or by
+`shelves_uncut`, or where `shelves_uncut` isn't said. That is so under a `not`, in a `none`, down a
+composition, in a hop's `held` list, in a grant to a role, for `@holds` where the claim is a
+role store's `held claim`, and through `via object`, whose rule has a second function for
+those places. Where a rule lets a caller in, only `shelves` is asked, and the SQL is the same
+as without the line.
+
+**Say the second on every request**, also for a caller nothing cuts. There it is the same text
+as the first, and Postgres doesn't look at it again. A request that leaves it out is
+kept out wherever the claim would keep anybody out.
+
+Where a rule keeps out whoever the claim doesn't name, the second isn't asked, since a longer
+list would let more in: `not (keeper and not listed)`, or a `clear of` list.
+A role's own rows are read as they are, so a role store's `within claim` has no second.
+
+These are refused:
+
+- a second that the spec names anywhere else, since a rule could let somebody in by it;
+- a claim that says who or where the caller is, that a `grant`, a `marker` or an exclusion
+  goes by, or that a `prove` proves;
+- a claim that a `held` grant is counted `within`;
+- a second whose function would have a name that Postgres cuts at 63 bytes, or that another
+  function has;
+- a rule that keeps a caller out by the claim in a way that can't be asked of the second, such as
+  an `@external` that is given two claims with a second.
+
+The compiler checks in its own output that a second is asked only where it keeps a caller out.
+
 A later file cannot `replace` a proof. `<table>_accessors_conditional` still
 lists the claim a caller must carry and does not ask the proof: take the answer
 from `<table>_admits`.

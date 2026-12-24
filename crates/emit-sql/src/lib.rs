@@ -4,6 +4,7 @@
 mod app_surface;
 mod asynch;
 mod bare;
+mod barred;
 mod chains;
 mod changelog;
 mod closure;
@@ -21,6 +22,7 @@ mod hoist;
 mod kept;
 mod keys;
 mod manifest;
+mod one_plan;
 mod outline;
 mod own_key;
 mod proofs;
@@ -73,6 +75,7 @@ pub struct Sql<'a> {
     tail: Option<&'a tail::Tail>,
     required_row: Option<&'a str>,
     named: Option<&'a str>,
+    seconds: barred::Seconds<'a>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,6 +113,8 @@ enum Borrow<'a> {
 }
 
 const HOPS_BESIDE_A_QUERY: u8 = 3;
+/// How far a borrow is followed in a query whose plan is kept: a function called for each row would keep a plan of its own.
+const HOPS_BESIDE_A_KEPT_PLAN: u8 = 8;
 const LONGEST_RULE_BESIDE_A_QUERY: usize = 6000;
 
 pub(crate) const CALL: &str = "demesne_call";
@@ -135,6 +140,7 @@ impl<'a> Sql<'a> {
             tail: None,
             required_row: None,
             named: None,
+            seconds: barred::Seconds::AskedBeside,
         }
     }
 
@@ -155,6 +161,13 @@ impl<'a> Sql<'a> {
         'a: 'r,
     {
         Sql { borrow: Borrow::Beside { rules, hops: HOPS_BESIDE_A_QUERY }, ..*self }
+    }
+
+    pub(crate) fn borrowing_beside_a_kept_plan<'r>(&self, rules: &'r rules_beside::RulesBeside) -> Sql<'r>
+    where
+        'a: 'r,
+    {
+        Sql { borrow: Borrow::Beside { rules, hops: HOPS_BESIDE_A_KEPT_PLAN }, ..*self }
     }
 
     fn borrowed_rule(&self, rules: &'a rules_beside::RulesBeside, hops: u8) -> Self {
@@ -212,6 +225,7 @@ pub fn validate(s: &Spec) -> Result<(), Error> {
     errs.extend(validate_shared_table_names(s).into_iter().map(Finding::unplaced));
     if errs.is_empty() {
         errs.extend(Sql::new(s).unsound_proofs());
+        errs.extend(Sql::new(s).unsound_pairs());
         errs.extend(Sql::new(s).idle_outline());
         errs.extend(Sql::new(s).wider_far_ends());
     }

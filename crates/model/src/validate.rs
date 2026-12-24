@@ -104,6 +104,7 @@ pub fn validate_structure(s: &Spec) -> Structure {
     errs.extend(validate_marker_lends(s));
     errs.extend(validate_exclusions(s));
     errs.extend(validate_proofs(s));
+    errs.extend(validate_barred(s));
     errs.extend(validate_outline(s));
     errs.extend(validate_reads_of_excluded_tables(s));
     errs.extend(validate_never_passed_on(s));
@@ -441,6 +442,9 @@ fn validate_predicate_only_referenced(s: &Spec) -> Vec<Finding> {
             RequiredOf::Operation(_) => None,
         }));
         referenced.extend(compositions(obj).flat_map(|(_, vc)| &vc.asks).map(|ask| format!("{}.{}", obj.name, ask.permission)));
+        let judging = compositions(obj).filter_map(|(r, vc)| vc.judged_by.as_ref().map(|verb| (r, verb)));
+        let asked_beside = |r: &Relation, verb: &str| obj.perms.iter().any(|pm| pm.verb != verb && pm.tree.leaves_deep().iter().any(|t| t.ident() == r.name));
+        referenced.extend(judging.filter(|(r, verb)| asked_beside(r, verb)).map(|(_, verb)| format!("{}.{verb}", obj.name)));
         referenced.extend(obj.point_checks.iter().map(|c| format!("{}.{}", obj.name, c.verb)));
         referenced.extend(obj.marker_lends.iter().map(|l| format!("{}.{}", obj.name, l.verb)));
     }
@@ -2568,6 +2572,88 @@ fn validate_proofs(s: &Spec) -> Vec<Finding> {
     errs
 }
 
+/// The claims that say who or where a caller is, or that something goes by which asks no second, each with why.
+fn claims_with_no_second(s: &Spec) -> BTreeMap<String, &'static str> {
+    let mut out = BTreeMap::from([("kind".to_owned(), "it says what kind of caller asks")]);
+    let mut add = |claim: &str, why: &'static str| {
+        if !claim.is_empty() {
+            out.entry(claim.to_owned()).or_insert(why);
+        }
+    };
+    s.levels().iter().for_each(|level| add(&level.claim_key(), "it says where the caller is"));
+    s.subjects.iter().filter(|sub| !sub.transient).for_each(|sub| add(sub.identifies(), "it says who the caller is"));
+    s.grants.iter().for_each(|g| add(g.claim_key(), "a `grant` goes by it, and asks no second"));
+    s.proofs.iter().for_each(|p| add(&p.claim, "it is proven, and a proven claim is taken at its word where it keeps a caller out"));
+    s.role_stores.iter().for_each(|rs| add(rs.within_claim.as_deref().unwrap_or_default(), "a role store counts roles only within it, and asks no second"));
+    let grants = s.objects.iter().flat_map(|o| &o.relations).filter_map(|r| if let Repr::Grant(vg) = &r.repr { Some(vg) } else { None });
+    grants.flat_map(|vg| &vg.held).for_each(|held| add(&held.within_claim, "a `held` grant counts only within it, and asks no second"));
+    s.objects.iter().flat_map(|o| &o.markers).for_each(|m| add(&m.claim, "a `marker` goes by it, and asks no second"));
+    for kind in s.exclusions.iter().flat_map(|x| &x.kinds) {
+        if let ExcludedBy::Held { claim, .. } = &kind.by {
+            add(claim, "an exclusion keeps out whom it names by it: name the fuller list there");
+        }
+    }
+    out
+}
+
+fn claims_rules_go_by(s: &Spec) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = s.subjects.iter().map(|sub| sub.identifies().to_owned()).collect();
+    out.extend(s.role_stores.iter().filter_map(|rs| rs.held_claim.clone()));
+    for obj in &s.objects {
+        let paths = obj.relations.iter().filter_map(|r| if let Repr::Composition(vc) = &r.repr { vc.path.as_ref() } else { None });
+        for t in every_tree(obj).chain(paths.map(|path| &path.along)).flat_map(PermNode::leaves_deep) {
+            let some = t.some_scope();
+            let named = [Some(t.claim_key()), t.element_held(), some.and_then(|scope| scope.held.as_deref()), some.and_then(|scope| scope.clear_of.as_deref())];
+            let beside = [t.row_holds(), t.row_contains(), t.slot_held()].into_iter().flatten().map(|(_, claim)| claim);
+            out.extend(named.into_iter().flatten().chain(beside).chain(t.nearest().map(|(_, _, claim)| claim)).map(str::to_owned));
+            out.extend(t.external_args().iter().map(|arg| arg.claim().to_owned()));
+        }
+        for r in &obj.relations {
+            match &r.repr {
+                Repr::Grant(vg) => {
+                    out.extend(vg.role.iter().map(|role| role.claim.clone()));
+                    out.extend(vg.held.iter().flat_map(|held| [held.claim.clone(), held.within_claim.clone()]));
+                }
+                Repr::Conditions(c) => out.extend([c.claim.clone()]),
+                Repr::Closure(c) => out.extend(c.claim.clone()),
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+fn validate_barred(s: &Spec) -> Vec<Finding> {
+    let mut errs = Vec::new();
+    if s.barred.is_empty() {
+        return errs;
+    }
+    let (apart, named) = (claims_with_no_second(s), claims_rules_go_by(s));
+    for (i, b) in s.barred.iter().enumerate() {
+        let (earlier, mut refuse) =
+            (&s.barred[..i], |why: String| errs.push(Finding::at(b.pos.line, format!("claim {} barred by {}: {why}", b.claim, b.second))));
+        if b.claim == b.second {
+            refuse("a claim is no second to itself".into());
+            continue;
+        }
+        if earlier.iter().any(|e| e.claim == b.claim) {
+            refuse(format!("claim {} has a second already", quote(&b.claim)));
+        }
+        if earlier.iter().any(|e| e.second == b.second) || s.barred.iter().any(|other| other.claim == b.second) {
+            refuse(format!("claim {} stands in another pair", quote(&b.second)));
+        }
+        if let Some(why) = apart.get(&b.claim) {
+            refuse((*why).to_owned());
+        } else if !named.contains(&b.claim) {
+            refuse(format!("no rule goes by claim {}: is it spelt as the rules spell it?", quote(&b.claim)));
+        }
+        if apart.contains_key(&b.second) || named.contains(&b.second) {
+            refuse(format!("the spec names claim {} elsewhere, and a second is asked only where its first keeps a caller out", quote(&b.second)));
+        }
+    }
+    errs
+}
+
 fn validate_outline(s: &Spec) -> Vec<Finding> {
     let Some(line) = &s.outline else { return Vec::new() };
     let refuse = |why: String| Finding::at(line.pos.line, format!("outline claim {}: {why}", line.claim));
@@ -2873,6 +2959,12 @@ fn validate_projections(s: &Spec) -> Vec<Finding> {
             }
         }
         errs.extend(projection_value_faults(s, p).into_iter().map(at));
+        if p.one_plan && (!p.given.is_empty() || !p.matching.is_empty()) {
+            errs.push(at(
+                "`keeps one plan` and takes a value, or goes through a relation: a plan kept for every value is right for none of them, so leave the words out"
+                    .into(),
+            ));
+        }
         if let Some(through) = p.through() {
             for name in p.functions().into_iter().skip(1).filter(|name| !names.insert(name.clone())) {
                 errs.push(at(format!("makes {} for its window's other order, a name another generated function of the spec has", quote(&name))));
@@ -3183,15 +3275,16 @@ fn validate_role_forms(s: &Spec) -> Vec<Finding> {
 
 const CHAIN_OPS: [&str; 3] = ["select", "update", "delete"];
 
-fn judges_elements(o: &Object, op: &str) -> bool {
-    fn widens(n: &PermNode) -> bool {
-        match n {
-            PermNode::Leaf(t) => t.some_scope().is_some(),
-            PermNode::Not(_) => false,
-            PermNode::And(kids) | PermNode::Or(kids) => kids.iter().any(widens),
-        }
+fn widens_by_an_element(n: &PermNode) -> bool {
+    match n {
+        PermNode::Leaf(t) => t.some_scope().is_some(),
+        PermNode::Not(_) => false,
+        PermNode::And(kids) | PermNode::Or(kids) => kids.iter().any(widens_by_an_element),
     }
-    o.perms.iter().any(|pm| pm.has_layer("rls") && pm.maps() == op && widens(&pm.tree))
+}
+
+fn judges_elements(o: &Object, op: &str) -> bool {
+    o.perms.iter().any(|pm| pm.has_layer("rls") && pm.maps() == op && widens_by_an_element(&pm.tree))
 }
 
 fn validate_chains(s: &Spec) -> Vec<Finding> {
@@ -3226,6 +3319,7 @@ fn validate_chains(s: &Spec) -> Vec<Finding> {
             errs.extend(
                 far_end_faults(s, o, vc)
                     .into_iter()
+                    .chain(judged_by_faults(o, r, vc))
                     .map(|fault| Finding::at(r.pos.line, format!("object {}: relation {} {fault}", quote(&o.name), quote(&r.name)))),
             );
         }
@@ -3373,7 +3467,7 @@ fn far_end_faults(s: &Spec, o: &Object, vc: &ViaComposition) -> Vec<String> {
     if !vc.asks.is_empty() && vc.path.is_none() {
         faults.push("has `asks`, but no `path`: only a chain with a `path` asks its far end a permission of its own".into());
     }
-    if let Some(op) = vc.followed_for.as_deref().filter(|op| *op != "select") {
+    if let Some(op) = vc.followed_for.as_deref().filter(|op| *op != "select" && vc.judged_by.is_none()) {
         faults.push(format!("is followed for {}, but only `followed for select` can be written: it asks reading in every rule", quote(op)));
     }
     let mut ops: HashSet<&str> = HashSet::new();
@@ -3392,6 +3486,27 @@ fn far_end_faults(s: &Spec, o: &Object, vc: &ViaComposition) -> Vec<String> {
         };
         let fault = far_end_require_fault(o, op).or_else(|| required_at_fault(s, o, &RequiredOf::Permission(verb.clone()))).or_else(lent);
         faults.extend(fault.map(|fault| format!("asks {verb} for {op}, but {fault}")));
+    }
+    faults
+}
+
+/// What is wrong with a composition's `judged by`: a chain of its own that lets in, for a write, and is asked by predicates alone.
+fn judged_by_faults(o: &Object, r: &Relation, vc: &ViaComposition) -> Vec<String> {
+    let Some(verb) = &vc.judged_by else { return Vec::new() };
+    let mut faults = Vec::new();
+    if !matches!(vc.followed_for.as_deref(), Some("update" | "delete")) || vc.path.is_none() {
+        faults.push(format!("is judged by {verb}, but has no `path` with `followed for update` or `followed for delete` to judge by it"));
+    }
+    match o.perms.iter().find(|pm| pm.verb == *verb) {
+        None => faults.push(format!("is judged by {verb}, but object {} has no such permission", quote(&o.name))),
+        Some(pm) if !pm.predicate_only => faults.push(format!("is judged by {verb}, which isn't an `@rls predicate`")),
+        Some(pm) if !widens_by_an_element(&pm.tree) => faults.push(format!("is judged by {verb}, which holds no `some` to judge an element by")),
+        Some(_) => {}
+    }
+    let rules = o.perms.iter().filter(|pm| !pm.predicate_only).map(|pm| &pm.tree);
+    let rules = rules.chain(o.requires.iter().map(|rq| &rq.tree)).chain(o.admits.iter().map(|a| &a.tree)).chain(o.projections.iter().map(|p| &p.tree));
+    if rules.flat_map(PermNode::leaves_deep).any(|t| t.ident() == r.name) || o.projections.iter().any(|p| p.through().is_some_and(|t| t.relation == r.name)) {
+        faults.push(format!("is judged by {verb}, so it can be asked by an `@rls predicate` alone"));
     }
     faults
 }

@@ -100,6 +100,35 @@ fn under_a_not_a_proven_value_is_taken_at_its_word() {
     }
 }
 
+/// A shelf whose rule reads the claim and follows a chain, whose hops read it too.
+const CHAINED: &str = r#"object chained {
+  table chained
+  scoped estate
+  nested 1
+  relation keeper: member via keeper_id
+  relation tree: chained via composition chained_routes(below_id, above_id) where chain = "tree"
+      path route along ( every h in route_hops(route) ( @holds_at(chained_id, rule for update) and @required_at(chained_id, may_pass) ) )
+  permission view = @scoped @rls maps select
+  permission edit = @scoped and some r in rules_live prefix "write." held rules_held (keeper + tree) @rls maps update
+  permission may_pass = @scoped and (@claim("span", "estate") + (@scoped and @row(state, "open"))) @rls predicate
+  permission ruled = @scoped and (@claim("span", "estate") + (@scoped and @row(state, "open"))) and some r in rules_live prefix "write." held rules_held (keeper + tree) @rls predicate
+}
+"#;
+
+#[test]
+fn a_twin_that_follows_a_chain_asks_the_chain_as_it_stands_under_a_not() {
+    for (rule, twin) in [("not chained", true), ("chained", false)] {
+        let book = format!("relation chained: chained via object chained->ruled on chained_id\n  permission view = @scoped and {rule} @rls maps select");
+        let s = spec(&format!("{PROVE}{CHAINED}"), &book);
+        assert_eq!(refusals(&s), "", "{rule}");
+        let sql = whole(&s);
+        let written = sql.split("FUNCTION auth.chained_can_ruled_upper(").nth(1).map(|rest| rest.split("$$;").next().unwrap_or_default());
+        assert_eq!(written.is_some(), twin, "{rule}: {sql}");
+        let asks = |f: &str| f.contains("chained_composition_tree_upper(") && !f.contains("chained_composition_tree(") && !f.contains(" IS NOT FALSE");
+        assert!(written.is_none_or(asks), "{rule}: {written:?}");
+    }
+}
+
 #[test]
 fn a_borrow_has_a_twin_only_where_a_not_asks_it() {
     let turned = whole(&spec(PROVE, "permission view = @scoped and not shelf @rls maps select"));

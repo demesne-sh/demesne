@@ -4,6 +4,7 @@ use crate::error::Error;
 use crate::genfn::{
     Arg, Before, Bound, Calls, Execute, GenFn, Language, Param, Volatility, binds_every, definer_call, grant_edge_exists, order_by_calls, render,
 };
+use crate::one_plan::{self, WalkedFromTheClaims};
 use crate::own_key::OwnKey;
 use crate::rls::{
     Virtual, along_fn, declared_fn, grants_asked_of, held_fn, keyed_edge_fn, membership_fn, nearest_own_fn, owner_col_present_pub, platform_role_fn,
@@ -989,6 +990,7 @@ impl Sql<'_> {
         }
         if let Some(held) = &rs.held_claim {
             defs.fns.push(self.held_definer(&name, held, &implied_by));
+            defs.fns.extend(self.for_each_second(held).map(|sql| sql.held_definer(&name, held, &implied_by)));
         }
         defs.fns.push(self.holds_perm_definer(&name, rs, &implied_by));
         Ok(())
@@ -998,13 +1000,14 @@ impl Sql<'_> {
         let carried = self.claim_object_inline(held_claim);
         let confers = if implied_by.is_empty() { "held ? p_perm".to_string() } else { format!("held ?| {implied_by}(p_perm)") };
         GenFn {
-            name: held_fn(holds_fn),
+            name: self.named_here(&held_fn(holds_fn), held_claim),
             params: vec![Param::typed("p_perm", "text")],
             strict: true,
             raw_body: true,
             language: Language::Plpgsql,
             body: format!(
-                "#variable_conflict use_column\nDECLARE\n  held jsonb := {carried};\nBEGIN\n  RETURN CASE WHEN jsonb_typeof(held) = 'array' THEN {confers} ELSE false END;\nEND"
+                "#variable_conflict use_column\nDECLARE\n  held jsonb := {carried};\nBEGIN\n  RETURN {};\nEND",
+                self.marked(&format!("CASE WHEN jsonb_typeof(held) = 'array' THEN {confers} ELSE false END"))
             ),
             ..Default::default()
         }
@@ -1114,12 +1117,17 @@ impl Sql<'_> {
                 let (name, kind, param, _) = self.s.grant_rel_binding(obj, vg, r, i);
                 defs.add_once(grant_relation_definer(name, obj, vg, (&kind, &param, self.s.id_type()), self.identities_of(&r.types[i..=i])));
             }
-            let held = vg.role.as_ref().map(|role| self.held_set(&role.claim));
-            let worded: Vec<String> = vg.held.iter().map(|h| self.held_grant_arm(obj, vg, h)).collect();
-            if let Some(def) = grant_role_or_anyone_definer(obj, vg, held.as_deref(), worded, self.s.id_type()) {
+            if let Some(def) = self.grants_beyond_subjects(obj, vg) {
                 defs.add_once(def);
             }
+            self.grants_by_a_second(obj, vg).into_iter().for_each(|def| defs.add_once(def));
         }
+    }
+
+    pub(crate) fn grants_beyond_subjects(&self, obj: &Object, vg: &ViaGrant) -> Option<GenFn> {
+        let held = vg.role.as_ref().map(|role| self.held_set(&role.claim));
+        let worded: Vec<String> = vg.held.iter().map(|h| self.held_grant_arm(obj, vg, h)).collect();
+        grant_role_or_anyone_definer(obj, vg, held.as_deref(), worded, self.s.id_type())
     }
 
     fn held_grant_arm(&self, obj: &Object, vg: &ViaGrant, held: &GrantHeld) -> String {
@@ -1146,7 +1154,7 @@ impl Sql<'_> {
         format!(
             "ARRAY(SELECT e{cast_to} FROM jsonb_array_elements_text((SELECT (NULLIF(current_setting({}, true), '')::{cast} -> {})::jsonb)) e)",
             quote_literal(setting),
-            quote_literal(key)
+            self.key_read(key)
         )
     }
 
@@ -1491,31 +1499,42 @@ impl Sql<'_> {
             let Repr::Edge(e) = &r.repr else { continue };
             let (Some(key), [principal, object]) = (&e.key, e.cols.as_slice()) else { continue };
             let listed = self.s.transient_set(Some(r)).then(|| self.identities_of(&r.types)).and_then(|claims| claims.into_iter().next());
-            let asked = listed.as_ref().map_or_else(|| "p_principal".into(), |claim| format!("ANY({})", self.id_claim_set(claim)));
-            let mut conds = vec![format!("{principal} = {asked}"), format!("{object} = p_object"), format!("{key} = p_key")];
-            if let Some((col, val)) = &e.filter {
-                conds.push(format!("{col} = {}", quote_literal(val)));
+            for sql in [Some(*self), listed.as_ref().and_then(|claim| self.for_each_second(claim))].into_iter().flatten() {
+                defs.add_once(sql.keyed_edge_definer((obj, r, e), (key, principal, object), listed.as_deref()));
             }
-            let mut slot_arg = Vec::new();
-            if let Some((col, _)) = &e.slot {
-                conds.push(format!("{col}::text = p_slot"));
-                slot_arg.push(Param::typed("p_slot", "text"));
-            }
-            defs.add_once(GenFn {
-                name: keyed_edge_fn(obj, r),
-                params: listed
-                    .is_none()
-                    .then(|| Param::id("p_principal"))
-                    .into_iter()
-                    .chain([Param::id("p_object"), Param::typed("p_key", "text")])
-                    .chain(slot_arg)
-                    .collect(),
-                principal: listed.is_none().then(|| "p_principal".into()),
-                principal_claims: if listed.is_none() { self.identities_of(&r.types) } else { Vec::new() },
-                strict: true,
-                body: grant_edge_exists(&e.table, &conds),
-                ..Default::default()
-            });
+        }
+    }
+
+    fn keyed_edge_definer(
+        &self,
+        (obj, r, e): (&Object, &Relation, &demesne_syntax::ViaEdge),
+        (key, principal, object): (&str, &str, &str),
+        listed: Option<&str>,
+    ) -> GenFn {
+        let asked = listed.map_or_else(|| "p_principal".into(), |claim| format!("ANY({})", self.id_claim_set(claim)));
+        let mut conds = vec![format!("{principal} = {asked}"), format!("{object} = p_object"), format!("{key} = p_key")];
+        if let Some((col, val)) = &e.filter {
+            conds.push(format!("{col} = {}", quote_literal(val)));
+        }
+        let mut slot_arg = Vec::new();
+        if let Some((col, _)) = &e.slot {
+            conds.push(format!("{col}::text = p_slot"));
+            slot_arg.push(Param::typed("p_slot", "text"));
+        }
+        GenFn {
+            name: self.named_here(&keyed_edge_fn(obj, r), listed.unwrap_or_default()),
+            params: listed
+                .is_none()
+                .then(|| Param::id("p_principal"))
+                .into_iter()
+                .chain([Param::id("p_object"), Param::typed("p_key", "text")])
+                .chain(slot_arg)
+                .collect(),
+            principal: listed.is_none().then(|| "p_principal".into()),
+            principal_claims: if listed.is_none() { self.identities_of(&r.types) } else { Vec::new() },
+            strict: true,
+            body: self.marked(&grant_edge_exists(&e.table, &conds)),
+            ..Default::default()
         }
     }
 
@@ -1565,7 +1584,7 @@ impl Sql<'_> {
             _ => None,
         });
         for vo in related.chain(&proofs) {
-            if self.takes_the_claims_word(vo) {
+            if self.needs_a_twin(vo) {
                 self.def_emit_borrow(
                     defs,
                     &stops,
@@ -2676,19 +2695,37 @@ impl Sql<'_> {
                 continue;
             }
             let rules = RulesBeside::default();
-            let judge = self.borrowing_beside(&rules);
+            let judge = if p.one_plan { self.borrowing_beside_a_kept_plan(&rules) } else { self.borrowing_beside(&rules) };
             let pred = stops.before_calls(&judge, &judge.admit_arm_predicate(obj, &p.admit(), "select", self.s.owner_subject(leaf(obj)), virt)?);
-            let pred = if obj.pk_cols.is_empty() { OwnKey::of(obj).looked_up(&pred) } else { pred };
+            let pred = if p.one_plan {
+                WalkedFromTheClaims::over(self.s, &rules).listed(&pred)
+            } else if obj.pk_cols.is_empty() {
+                OwnKey::of(obj).looked_up(&pred)
+            } else {
+                pred
+            };
             let returned: Vec<String> = p.columns.iter().map(|c| format!("{} {}", c.name.as_deref().unwrap_or(&c.column), c.ty)).collect();
             let selected: Vec<String> = p.columns.iter().map(|c| format!("{}.{}::{}", obj.table, c.column, c.ty)).collect();
             let matched = self.matched_by_the_values(obj, p);
             let admitted = if matched.is_empty() { pred } else { format!("{} AND ({pred})", matched.join(" AND ")) };
+            let query = rules.before(&format!("SELECT {} FROM {} WHERE {admitted}", selected.join(", "), obj.table));
+            let (language, body) = match p.one_plan {
+                true if one_plan::reads_a_claim_for_each_row(&query) => {
+                    return Err(format!(
+                        "projection {} keeps one plan, but its rule reads a claim for each row, so the plan kept would be the first caller's: leave the words out",
+                        quote(&p.name)
+                    ));
+                }
+                true => (Language::Plpgsql, format!("#variable_conflict use_column\nBEGIN\n  RETURN QUERY {query};\nEND")),
+                false => (Language::Sql, format!("  {query};")),
+            };
             out.push(GenFn {
                 name: p.name.clone(),
                 params: p.given.iter().map(|g| Param::typed(g.parameter(), g.ty.clone())).collect(),
                 returns: format!("TABLE({})", returned.join(", ")),
                 raw_body: true,
-                body: format!("  {};", rules.before(&format!("SELECT {} FROM {} WHERE {admitted}", selected.join(", "), obj.table))),
+                body,
+                language,
                 ..Default::default()
             });
         }

@@ -122,12 +122,19 @@ A row that names nobody is decided: in the upper bound a relation over a column,
 or a keyed edge that stands on one, is false where that column is null. A claim
 the caller doesn't carry decides nothing, since a request may leave it out while a
 person stands behind it, so the relation stays undecided and bars. Where a missing
-claim does mean that nobody is there, say so in the rule, with `@claim`. A relation
+claim does mean that nobody is there, say so in the rule, with `@claim`. A list that
+elements are held against is decided: without the claim, `some r in … held <claim>` holds
+nothing, in either bound. A relation
 over a claim that lists several is undecided without that claim even where its
 column is null.
 
 Inside the nesting the two agree and the answer is exact. Size `nested` to the
 rules you accept, and refuse a rule that needs more.
+
+A borrow under a `not` asks the lent rule as it stands, so a claim the caller doesn't carry
+is a no there, and so is a null column. Only the chains in it are asked by their upper
+bounds: what a chain can't follow or decide bars. The function that answers there is named
+`…_upper`, and is written only where a `not` asks it.
 
 **A chain the read rule does not name.** An ancestor is judged by its own rule,
 with the compositions in it cut: the chain's own where it widens the rule,
@@ -239,6 +246,29 @@ relation org_lent: member via composition doc_routes(below_id, above_id) where c
 It then needs a path column and a permission for reading alone, and no other
 operation can be written after `for`. An exception through it bars whoever reads the
 far row from a change too. To follow one closure both ways, declare two relations.
+
+**`judged by <permission>`: a chain that asks one permission all the way.** A chain
+followed for a change asks who may change the far row, and judges each hop marked `for
+update` by the same permission, with every way in that it has. Where a rule must not count
+one of them, a loan say, write a permission without it and a chain of its own:
+
+```
+relation above_ruled: doc via composition doc_routes(below_id, above_id) where chain = "tree"
+    path trail along ( every h in trail_hops(trail) ( @holds_at(doc_id, rule for update) ) )
+    followed for update judged by ruled
+permission ruled = @scoped and some r in rules_live prefix "write." held rules_held ( keeper + above_ruled ) @rls predicate
+```
+
+The far row is then asked `ruled` and its own `require`, not `edit` and the one for a
+change, and each hop judged for that operation is asked `ruled`. As in any chain, a hop is
+asked a `require` only where the path says so, by `@required_at(<record column>,
+<permission>)`. `asks <permission> for update` adds to what the far row is asked and stands
+in place of nothing. The permission is an `@rls predicate` that holds a `some`,
+and the chain is followed for `update` or `delete`. Only predicates may ask such a chain.
+Under a `not` or inside a `none`, there or where the predicate is borrowed, it is asked by its
+upper bound, so who can't be judged is kept out. A hop marked for the other operation is judged
+by that operation's own permission. A grant that confers the operation counts at the far row
+and at a hop as it does in any chain.
 
 **`on <column> or <key>`: a row asked by the routes of another.** A closure's rows are
 often filed by the record alone, and a version or a copy of it has none. Such a row

@@ -217,7 +217,8 @@ exit: 0
           "table": "public.docs",
           "name": "docs_select"
         }
-      ]
+      ],
+      "one_plan": true
     },
     {
       "function": "auth.spaces_accessors(text)",
@@ -241,7 +242,8 @@ exit: 0
       "function": "auth.trail_hops_along_trail(text)",
       "parameters": "p_key text",
       "returns": "TABLE(doc_id text, field text, kind text, rule text)",
-      "policies": []
+      "policies": [],
+      "one_plan": true
     }
   ],
   "digests": [
