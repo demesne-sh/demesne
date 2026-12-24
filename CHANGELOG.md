@@ -1,5 +1,248 @@
 # Changelog
 
+## v21.0.0
+
+### A large rule can be kept whole in one function
+
+`outline whole claim <claim> except "<value>"` moves each rule that reads ten claims
+or more into a PL/pgSQL function that Postgres keeps ready for the connection, so a
+statement no longer sets up every claim the rule names. Nobody is let in who wasn't,
+or kept out. A spec without the line is written as before.
+
+A function that asks such a rule of one row, as a borrow does, reads that row once
+and asks the rule's parts in turn.
+
+The manifest lists the functions such policies call as `for_policies`: the SQL grants
+them to `authenticated` and to nobody else.
+
+### `emit <spec> warming` prints a query for each policy
+
+Each query works a policy out once for a row of NULLs, and reads and writes no row
+of the table. Run as the policies' role on a new connection, it leaves the functions
+that policy calls ready there. A function that is asked of a row by its id isn't come to
+so: after the queries stands one call of each, with an id that nothing has, under a
+comment `-- function | <name>`. `warming_calls_sql` returns those alone.
+
+### An external predicate can be declared `stable`
+
+`external predicate reached(text) stable` lets `outline` move a rule that calls it.
+The SQL stops where the database holds the function as `VOLATILE` or doesn't have it.
+
+### An exclusion kept beneath the caller can be left out
+
+An exclusion may say where in a tree it is kept, `kept at <column> through closure <table>
+from claim <key> or claim <key> "<value>"`, and a rule may then ask `@excluded(<exclusion>,
+<access>, except beneath)`: every exclusion counts but those kept strictly beneath where the
+caller stands. A caller the claims don't place has every one counted. A spec without the
+words compiles to what it did. The listing of readers of an object whose read says it is
+`<table>_accessors_conditional`, and names whom only exclusions beneath leave out with the
+claims that let them in. The list `scopes for` makes leaves out what the read does. See
+`docs/exclusions.md`. In the syntax crate `Exclusion` has
+the field `kept`, and `Builtin` the variant `ExcludedExceptBeneath`.
+
+### A relation can be kept from what is reached through a composition
+
+`never passed on` after a relation of an object with a `via composition` leaves that relation
+out wherever the row is reached from another: it lets a caller into the row and into nothing
+that borrows from it. It is refused under a `not`, inside brackets, in `@session` and in a
+permission a hop asks by name. A write that a hop admits is checked against the read as the hop asks it. See
+`docs/chains.md`.
+
+A `via object` borrow is a hop too, and leaves the relation out unless it says `with the marked`:
+`demesne validate` names each borrow that does.
+
+`@listed` of a projection whose rule asks a marked relation is refused.
+
+**Breaking** in the syntax crate: `Relation` has the field `passed_on` and `ViaObject` the field
+`with_the_marked`, and both are `#[non_exhaustive]`.
+
+### Borrows are judged for a circle by the permission, not the object
+
+Two objects may borrow of each other where the permissions make no circle: a
+part is added by whoever may change its whole, and changing the whole asks who
+may edit it as a part. Each permission is asked by a function of its own, so
+none calls itself. A borrow that comes back to the permission it began at is
+still refused, through whatever closes it: the permission, its `require`, an
+`admit` arm, or what the object's markers are lent to. The finding names the way
+round. No SQL changes for a spec that was taken before.
+
+### A borrow can be asked once at a claim and together in a setting
+
+`relation doc: member via object doc->writing on doc_id asked once at claim
+written_doc and together in setting docs_named` lets a save judge its one document
+once and a list judge the documents it names at once, on the same column. The claim
+is looked at first. A spec that says one of the two is written as before.
+
+### A condition on the request takes nobody off a reader listing
+
+`not @claim("kind", "visitor") and grantee:read`, inside or outside the brackets of
+a `some`, lists everybody the grant names. A branch such as this was left
+out whole, and with it, inside brackets, the `mode` beside it. The
+listing says who is named, not when they are let in: `<table>_admits` answers that.
+Where a bar turns on a claim, `not (owner and @claim("tier", "gold"))`, whom it names
+stays listed. The rules themselves are unchanged.
+
+### An empty identifier no longer stands for any
+
+**This changes who is let in.** `<table>_reach_in_<level>`, which a grant's scope ladder
+gives you to call, took an empty identifier to mean any value there, so an approval
+pinned to one space answered yes when no space was named. It answers no now to an empty
+string or a NULL, at every level, whoever holds the approval. Policies don't call these
+functions, so what a query returns is unchanged. If your code passes an empty identifier
+to ask at a level higher up the ladder, call that level's function; the grant's own level
+has none, so there ask the grants themselves.
+
+### An approval of a part says nothing of the whole where the ladder denies it
+
+**This changes who is let in.** `<table>_reach_in_<level>` answered yes to an approval pinned
+deeper than the level asked about: one for a single folder, asked about the folder's space.
+Where the deeper level says `missing deny` it answers no now, as the policies always have.
+Under `missing allow` it answers yes, as before.
+
+### A projection asks a right by its claim before it asks by the row's place
+
+Where a role store has a `held claim`, `@holds(…)` is answered by the claim or by a role
+assigned at the row's place. A policy asked the claim first; a projection, an exported
+permission and the rule functions of chains asked the roles of every row, though the
+claim alone let the caller in. They ask the claim first now, and where a projection or an
+exported permission names several rights joined by `or`, all of them by their claims
+before any by the row's place. Where such a rule holds the row to the caller's own place, as
+`@within(…)` does, the roles are asked once a call and not of each row. A rule
+borrowed beside the query is written the same way. The same rows are
+shown. Where identifiers aren't text
+the order stays, since a claim that is no such identifier raises an error when it is cast.
+
+### A permission is looked up at once
+
+`<admin>_perm_implied_by`, which says what implies a permission, built a table of the whole
+vocabulary each time and is a `CASE` now. `<admin>_holds_by_claim` asks it once, not once for
+each permission the claim holds, and reads the claims once. The answers are the same, but for
+a number in the claim's list: it stood for a permission of that name, and stands for none now.
+
+### `@kept(all except …)`: a purpose names the columns it writes
+
+`require written update = not @claim("act", "stamp") + @kept(all except stamped_at)` holds
+every column but the ones named to what the stored row holds, one the table gains later
+included. `demesne check` against a database warns of a generated column made from a
+named one, as the write that changes the one changes the other and is refused.
+
+### `@kept` finds a row whose key has an empty column
+
+A key of several columns, `pk (…)`, was compared with `=`, so a row where one of them is
+NULL was never found and every write a `@kept` holds there was refused. The generated
+`<table>_kept_<n>` functions now find it. Checked against a database, a `@kept` whose key
+names a column the table doesn't have is an error, and one no unique index covers is
+warned of.
+
+### A projection finds borrowed rows by their key
+
+A projection whose every way in names rows by the object's key, some of them through a
+rule borrowed from another object, read the whole table: no index answers an `EXISTS`
+beside an `OR`. The borrowed keys are now a list the index is asked for. It returns the
+same rows. A rule borrowed beside a query is looked up the same way. A rule with a way in
+by anything else is written as before.
+
+### The undecided warning reads projections and admit arms
+
+`demesne check` names a `not` over a term that a request without the term's claim leaves
+undecided, since such a request is let in. It read permissions and `require` lines, and
+now reads projections and `admit` arms too. It also names a borrow under a `not` whose
+rule lets nobody in without a claim, and no longer names a term whose rule, or whose own
+way in, refuses a request without the claim by another. A hold on one purpose,
+`not @claim("act", "stamp") + @kept(shelf)`, isn't named. No compiled text changes.
+
+### A `require written update` is asked where any object of its table shows the row
+
+Several objects may map one table. The warning that such a clause is never asked looked
+for a `select` permission on the clause's own object, and named clauses that another
+object's `select`, or an `admit` arm, lets an update reach.
+
+### An update's rule is said once
+
+An `UPDATE` policy whose `WITH CHECK` was its `USING` over again no longer says it
+twice. Postgres judges the written row by `USING` where a policy has no
+`WITH CHECK`, so every row is let in or refused as before, and each connection holds
+less. Two rules that differ are both said, and an `INSERT` policy is as it was. **The
+text of nearly every UPDATE policy changes, once, and no rule does.** `demesne diff`
+takes the two ways of saying it for the same, so a database built by an earlier
+version isn't reported as changed for this.
+
+### A window can be taken through a borrow
+
+`projection docs_by_key(doc_id text) given (field text) where field_id = field through
+doc window by key bytea, doc_id text` takes the next rows of a table of keys by the index
+alone, judges the documents they stand for together, and answers those the caller may
+see, whether the rows ran out, and where it stopped. The work is bounded by the number
+asked for, whatever the caller may read. A window may be ordered by a `bytea` column.
+
+### A window or a sample through a chain asks the far rows' own permission once, of a set
+
+Where the chain `asks <permission> for select`, the listing called that permission's function
+for each far row, and each call set the whole rule up again. The generator now also writes
+`<that function>_among(ids)`, which gives back those of the ids it lets in, and the listing
+asks it once, for the rows its own rule lets the caller see. The rows found are the same.
+
+### The rows a request names are judged together
+
+Under `asked together in setting`, the named rows were read at once and yet each asked its
+chains, its borrows, its exclusions and its grants by a function call of its own. Each chain
+and each borrow is now asked once, of all the named rows, by a function `…_among(ids)`; an
+exclusion stands in the rule itself, and a grant is asked only for a row that has one. The
+answers are the same. Where the rule keeps a caller out by a chain or a borrow, each row is
+still asked by itself.
+
+The functions that judge a set, `<function>_among`, are for generated functions
+alone: no role may run one, and a spec that gives a function of its own such a
+name is refused.
+
+### A level told apart by another level's column is refused
+
+`level space` with `pk estate_id` was taken, and its SQL compared an estate's id with a
+space's, which are never the same: nobody was let in, without a word. `validate` now names
+the object, its key and the level whose column that is.
+
+### A warning where a level's own table is asked for the level's column
+
+Two objects may stand on one table. Where one says `level space` and another is only
+`scoped` there, the other's SQL asks the table for `space_id`, a column a level's own table
+seldom has, and Postgres refused the function when it was loaded. `validate` now names the
+object, the column and the line to write.
+
+### `demesne call` finds a function that names what the database lacks
+
+Postgres looks inside a PL/pgSQL function only as it runs, and only at the branch it takes,
+so a column no table has was found by the first caller to get there. `demesne call <spec>
+<dsn>` makes a temporary copy of each function the spec compiles to, in which every branch
+is entered, calls it on plain values, and rolls everything back. It says what a function names is
+there, and nothing of whether its answer is right.
+
+### The scopes that keep the caller out can be asked by the caller's own query
+
+The function that `scopes for <access> as <name>` makes is now `callable`: PUBLIC may run
+it. It was `grantable`, which takes it away from `authenticated`, so the query it is there
+to narrow could not call it. It takes nobody's id and answers for the request's own person.
+A role you granted it to keeps its grant. Use it as a condition, and never answer it: see
+`docs/exclusions.md`.
+
+### `@kept` finds a stored row whose key is several columns
+
+On an object with `pk (<column>, …)` the generated function looked for a column `id`, so
+the SQL didn't load, or didn't hold where the table had one. It now takes the whole
+key and finds the stored row by every column of it. An update that changes one of them is
+refused. An object with a key of one column is written as before.
+
+### A warning where a key of several columns is taken as `id`
+
+Every other term that finds a row by its key, such as a grant, a chain or a listing of
+accessors, still takes a column `id` on such an object. `validate` now names each object
+the SQL does that to. Nothing is refused, and nothing written changes.
+
+### A window or a sample through a chain asks a far row's own permission last
+
+Where the chain `asks <permission> for select`, that permission is a function call for each
+far row, and Postgres could make it before the cheaper rule beside it. It is now called
+only for a row that rule lets the caller see. The rows found are the same.
+
 ## v20.0.0
 
 ### A projection can take a window of rows through a chain

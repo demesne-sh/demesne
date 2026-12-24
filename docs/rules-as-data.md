@@ -300,4 +300,6 @@ element to bind is false. A row of several families runs the whole
 permission. Each query is planned once a session, and a call starts only the
 one it runs, so a permission of many families costs a row about what its own
 family costs. Up to eight families are dispatched; a permission with more
-compiles to one SQL query, as one with none does.
+compiles to one SQL query, as one with none does. Under `outline whole` a large
+permission isn't split so: its function already asks the cheap parts first, and one
+copy is quicker to compile.

@@ -11,7 +11,7 @@ STABLE
 SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
-  SELECT COALESCE((SELECT m.impliers FROM (VALUES ('tenant:manage', ARRAY['tenant:manage']::text[]), ('content:read', ARRAY['content:read', 'tenant:manage']::text[]), ('content:write', ARRAY['content:write', 'tenant:manage']::text[]), ('billing:read', ARRAY['billing:read', 'tenant:manage']::text[])) AS m(perm, impliers) WHERE m.perm = p_perm), ARRAY[p_perm]::text[]);
+  SELECT CASE p_perm WHEN 'tenant:manage' THEN ARRAY['tenant:manage']::text[] WHEN 'content:read' THEN ARRAY['content:read', 'tenant:manage']::text[] WHEN 'content:write' THEN ARRAY['content:write', 'tenant:manage']::text[] WHEN 'billing:read' THEN ARRAY['billing:read', 'tenant:manage']::text[] ELSE ARRAY[p_perm]::text[] END;
 $$;
 REVOKE EXECUTE ON FUNCTION auth.operator_perm_implied_by(text) FROM PUBLIC, authenticated;
 

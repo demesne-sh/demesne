@@ -3,13 +3,25 @@ use crate::genfn::{Execute, GenFn, Language, Param};
 use crate::rls::leaf;
 use crate::stops::Stops;
 use demesne_gocompat::quote;
-use demesne_model::SpecExt;
-use demesne_model::analysis::{grant_relation, object_select_policy_perm};
+use demesne_model::analysis::{grant_relation, object_select_policy_perm, reads_except_beneath};
+use demesne_model::{ConditionalExt, SpecExt};
 use demesne_runtime::quote_literal;
 use demesne_syntax::{ExcludedBy, ExcludedScopes, ExcludedUse, Exclusion, Finding, Object, RoleStore, Term};
-use std::fmt::Write as _;
 
 type R<T> = Result<T, String>;
+
+/// Which of the exclusions that cover a row a check counts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Counted {
+    Every,
+    ExceptBeneath,
+}
+
+impl Counted {
+    fn of(t: &Term) -> Self {
+        if t.excluded_except_beneath() { Counted::ExceptBeneath } else { Counted::Every }
+    }
+}
 
 struct Judged<'a> {
     object: &'a Object,
@@ -79,6 +91,13 @@ impl Judged<'_> {
         format!("{}_{}_{}", self.object.table, self.object.name, self.exclusion.name)
     }
 
+    fn counting(&self, sql: &Sql<'_>, counted: Counted) -> String {
+        match counted {
+            Counted::Every => self.function(sql),
+            Counted::ExceptBeneath => format!("{}_except_beneath", self.function(sql)),
+        }
+    }
+
     fn covering(&self, sql: &Sql<'_>, access: &str, row: &impl Fn(&str) -> String) -> String {
         let x = self.exclusion;
         let mut conds: Vec<String> =
@@ -107,12 +126,41 @@ impl Judged<'_> {
         conds.join(" AND ")
     }
 
+    /// Counts an exclusion unless it is kept beneath where the caller stands. The closure holds each organisation with
+    /// itself, so the caller's own is left out by name; a caller the claims don't place has every exclusion counted.
+    fn not_kept_beneath(&self, sql: &Sql<'_>) -> Option<String> {
+        let (above, value) = &self.exclusion.kept.as_ref()?.above;
+        let mut whole = vec![format!("{} = {}", sql.session_claim_text(above), quote_literal(value))];
+        let levels = self.exclusion.scoped.iter().map(|lvl| sql.session_claim_text(&sql.s.claim_key_for_level(lvl)));
+        whole.extend(self.scope_cols(sql).iter().zip(levels).map(|(col, claim)| format!("x.{col}::text = {claim}")));
+        self.not_beneath(sql, &sql.session_claim_text(&self.exclusion.kept.as_ref()?.claim), &whole)
+    }
+
+    /// Counts an exclusion unless it is kept beneath `here`, or `here` is empty and `whole` says the reader stands above all.
+    fn not_beneath(&self, sql: &Sql<'_>, here: &str, whole: &[String]) -> Option<String> {
+        let kept = self.exclusion.kept.as_ref()?;
+        let tree = sql.s.closure_by_table(&kept.closure)?;
+        let at = format!("x.{}", kept.col);
+        let whole: Vec<String> = std::iter::once(format!("{at} IS NOT NULL")).chain(whole.iter().cloned()).collect();
+        Some(format!(
+            "(CASE WHEN COALESCE({here}, '') <> '' THEN {at}::text <> {here} AND EXISTS (SELECT 1 FROM {} b WHERE b.{} = {at} AND b.{}::text = {here}) ELSE {} END) IS NOT TRUE",
+            tree.table,
+            tree.descendant_col,
+            tree.ancestor_col,
+            whole.join(" AND ")
+        ))
+    }
+
     fn narrowed_to(&self, row: &impl Fn(&str) -> String) -> Option<String> {
         let narrowed = self.exclusion.narrowed.as_ref()?;
         Some(match &self.used.narrowed {
             Some(ours) => format!("(x.{narrowed} IS NULL OR x.{narrowed} = {})", row(ours)),
             None => format!("x.{narrowed} IS NULL"),
         })
+    }
+
+    fn taking(&self, access: &str) -> String {
+        self.exclusion.access.iter().find(|(name, _)| name == access).map_or_else(|| "false".into(), |(_, col)| format!("x.{col}"))
     }
 
     fn accesses(&self) -> String {
@@ -232,6 +280,20 @@ fn still_stands(x: &Exclusion) -> Option<String> {
     x.until.as_ref().map(|until| format!("(x.{until} IS NULL OR x.{until} > now())"))
 }
 
+fn asks_except_beneath(o: &Object, exclusion: &str) -> bool {
+    let trees = o.requires.iter().map(|rq| &rq.tree).chain(o.projections.iter().map(|p| &p.tree));
+    trees.flat_map(demesne_syntax::PermNode::leaves_deep).any(|t| t.excluded_except_beneath() && t.excluded().is_some_and(|(name, _)| name == exclusion))
+}
+
+/// Which exclusions of `used` a list of the scopes it keeps a caller out of `access` by must count: those the object's read
+/// counts, and every one where the read asks of some rows by one count and of others by the other.
+fn counted_by_the_read(o: &Object, used: &ExcludedUse, access: &str) -> Counted {
+    let read = object_select_policy_perm(o).and_then(|pm| o.require_for(&pm.verb));
+    let leaves = read.into_iter().flat_map(|rq| rq.tree.leaves_deep());
+    let mut asked = leaves.filter(|t| t.excluded() == Some((used.exclusion.as_str(), access))).map(Counted::of).peekable();
+    if asked.peek().is_some() && asked.all(|counted| counted == Counted::ExceptBeneath) { Counted::ExceptBeneath } else { Counted::Every }
+}
+
 fn asks_of_anyone(o: &Object, exclusion: &str) -> bool {
     let trees = o.requires.iter().map(|rq| &rq.tree).chain(o.projections.iter().map(|p| &p.tree));
     trees.flat_map(demesne_syntax::PermNode::leaves_deep).any(|t| t.excluded_for_anyone() && t.excluded().is_some_and(|(name, _)| name == exclusion))
@@ -251,6 +313,11 @@ impl Sql<'_> {
         };
         let schema = self.s.definer_schema();
         let args: Vec<String> = std::iter::once(quote_literal(access)).chain(judged.row_cols(self)).collect();
+        let asked = if self.of_the_rows_named(obj) {
+            format!("({})", self.keeps_out(&judged, &judged.taking(access), &|col| format!("{}.{col}", obj.table), Counted::of(t)))
+        } else {
+            format!("{schema}.{}({})", judged.counting(self, Counted::of(t)), args.join(", "))
+        };
         if t.excluded_for_anyone() {
             let stands = judged.or_unknown(self, &str::to_string, format!("(SELECT {schema}.{name}_stands())"));
             return Ok(format!("({stands} AND {schema}.{}_anyone({}))", judged.function(self), args.join(", ")));
@@ -267,7 +334,7 @@ impl Sql<'_> {
                     .map(|lvl| format!("({} = {}) IS NOT TRUE", self.s.scope_col(obj, lvl), self.id_claim(&self.s.claim_key_for_level(lvl)))),
             );
         }
-        Ok(format!("(({}) AND {schema}.{}({}))", binds.join(" OR "), judged.function(self), args.join(", ")))
+        Ok(format!("(({}) AND {asked})", binds.join(" OR ")))
     }
 
     pub(crate) fn exclusion_definers(&self) -> R<Vec<GenFn>> {
@@ -288,7 +355,8 @@ impl Sql<'_> {
             }
             out.extend(of_anyone);
             for judged in uses {
-                out.push(self.exclusion_definer(&judged, &person));
+                out.push(self.exclusion_definer(&judged, Counted::Every));
+                out.extend(asks_except_beneath(judged.object, &x.name).then(|| self.exclusion_definer(&judged, Counted::ExceptBeneath)));
                 out.extend(self.exclusion_listing(&stops, &judged)?);
             }
         }
@@ -307,25 +375,28 @@ impl Sql<'_> {
         self.session_claim(self.s.subject_by_name(&x.person).map_or("", demesne_syntax::Subject::identifies))
     }
 
-    fn exclusion_definer(&self, judged: &Judged<'_>, person: &str) -> GenFn {
-        let row = |col: &str| format!("p_{col}");
+    fn keeps_out(&self, judged: &Judged<'_>, access: &str, row: &impl Fn(&str) -> String, counted: Counted) -> String {
+        let person = &self.excluded_person(judged.exclusion);
         let spared = judged.used.spares.as_deref().map(|col| format!(" AND {} IS DISTINCT FROM {person}", row(col))).unwrap_or_default();
+        let beneath = match counted {
+            Counted::Every => String::new(),
+            Counted::ExceptBeneath => judged.not_kept_beneath(self).map(|counts| format!(" AND {counts}")).unwrap_or_default(),
+        };
+        let kept = format!(
+            "EXISTS (SELECT 1 FROM {} x WHERE {}{beneath} AND {})",
+            judged.exclusion.table,
+            judged.covering(self, access, row),
+            judged.names_the_caller(self, person)
+        );
+        format!("{person} IS NOT NULL{spared} AND {}", judged.or_unknown(self, row, kept))
+    }
+
+    fn exclusion_definer(&self, judged: &Judged<'_>, counted: Counted) -> GenFn {
+        let row = |col: &str| format!("p_{col}");
         GenFn {
-            name: judged.function(self),
+            name: judged.counting(self, counted),
             params: std::iter::once(Param::typed("p_access", "text")).chain(judged.row_cols(self).iter().map(|col| Param::id(row(col)))).collect(),
-            body: format!(
-                "{person} IS NOT NULL{spared} AND {}",
-                judged.or_unknown(
-                    self,
-                    &row,
-                    format!(
-                        "EXISTS (SELECT 1 FROM {} x WHERE {} AND {})",
-                        judged.exclusion.table,
-                        judged.covering(self, &judged.accesses(), &row),
-                        judged.names_the_caller(self, person)
-                    )
-                )
-            ),
+            body: self.keeps_out(judged, &judged.accesses(), &row, counted),
             ..Default::default()
         }
     }
@@ -353,11 +424,16 @@ impl Sql<'_> {
         let (kind, id) = &x.scope_cols;
         let taken = x.access.iter().filter(|(access, _)| *access == scopes.access).map(|(_, col)| format!("x.{col}"));
         let narrowed = judged.narrowed_to(&|col: &str| format!("p_{col}"));
+        let standing = match counted_by_the_read(judged.object, judged.used, &scopes.access) {
+            Counted::Every => None,
+            Counted::ExceptBeneath => judged.not_kept_beneath(self),
+        };
         let held = [format!("{person} IS NOT NULL")]
             .into_iter()
             .chain(judged.stands_against(self, &person))
             .chain(taken)
             .chain(narrowed)
+            .chain(standing)
             .collect::<Vec<_>>()
             .join(" AND ");
         let mut kinds: Vec<String> = Vec::new();
@@ -388,7 +464,6 @@ impl Sql<'_> {
             returns: format!("TABLE(kind text, id {id_t})"),
             raw_body: true,
             body: arms.join("\n  UNION\n"),
-            execute: Execute::Grantable,
             ..Default::default()
         }
     }
@@ -422,32 +497,103 @@ impl Sql<'_> {
     }
 
     pub(crate) fn without_the_excluded(&self, obj: &Object, listing: &str) -> String {
-        let row = |col: &str| format!("r.{col}");
         let mut out = listing.to_string();
         for (judged, access) in self.exclusions_of_the_read(obj) {
-            let spared = judged.used.spares.as_deref().map(row);
             out = format!(
-                "  SELECT a.source, a.principal_kind, a.principal_id, a.access FROM (\n{out}\n  ) a(source, principal_kind, principal_id, access)\n  WHERE NOT EXISTS (SELECT 1 FROM {} r JOIN {} x ON {} WHERE r.{} = p_id AND {})",
-                obj.table,
-                judged.exclusion.table,
-                judged.covering(self, &access, &row),
-                obj.pk(),
-                judged.names_the_listed(self, spared.as_deref())
+                "  SELECT a.source, a.principal_kind, a.principal_id, a.access FROM (\n{out}\n  ) a(source, principal_kind, principal_id, access)\n  WHERE NOT {}",
+                self.leaves_out(&judged, &access, None).join("\n    AND NOT ")
             );
-            let unknown = judged.scope_unknown(self, &row);
-            if !unknown.is_empty() {
-                write!(
-                    out,
-                    "\n    AND NOT EXISTS (SELECT 1 FROM {} r WHERE r.{} = p_id AND ({}) AND {})",
-                    obj.table,
-                    obj.pk(),
-                    unknown.join(" OR "),
-                    judged.a_person(self, spared.as_deref())
-                )
-                .expect("fmt::Write for String never fails");
-            }
         }
         out
+    }
+
+    /// The tests that take a listed `a` out of a listing, each true of whom it takes out. `counts` narrows the exclusions asked.
+    fn leaves_out(&self, judged: &Judged<'_>, access: &str, counts: Option<&str>) -> Vec<String> {
+        let row = |col: &str| format!("r.{col}");
+        let (table, pk) = (&judged.object.table, judged.object.pk());
+        let spared = judged.used.spares.as_deref().map(row);
+        let counts = counts.map(|counts| format!(" AND {counts}")).unwrap_or_default();
+        let named = format!(
+            "EXISTS (SELECT 1 FROM {table} r JOIN {} x ON {}{counts} WHERE r.{pk} = p_id AND {})",
+            judged.exclusion.table,
+            judged.covering(self, access, &row),
+            judged.names_the_listed(self, spared.as_deref())
+        );
+        let unknown = judged.scope_unknown(self, &row);
+        let nowhere = (!unknown.is_empty()).then(|| {
+            format!("EXISTS (SELECT 1 FROM {table} r WHERE r.{pk} = p_id AND ({}) AND {})", unknown.join(" OR "), judged.a_person(self, spared.as_deref()))
+        });
+        std::iter::once(named).chain(nowhere).collect()
+    }
+
+    /// Whom the exclusions of a read leave out of `listing`, though they read the row where they stand above every exclusion
+    /// that names them: a row for each such place, with the claims that say a reader stands there.
+    pub(crate) fn readers_who_stand_above(&self, obj: &Object, listing: &str) -> Option<String> {
+        let read = object_select_policy_perm(obj).and_then(|pm| obj.require_for(&pm.verb))?;
+        let leaves = read.tree.leaves_deep();
+        let row = |col: &str| format!("r.{col}");
+        let asked = self.exclusions_of_the_read(obj);
+        let (mut out_everywhere, mut out_there, mut places, mut claims) = (Vec::new(), Vec::new(), Vec::new(), None);
+        for (judged, access) in &asked {
+            out_everywhere.extend(self.leaves_out(judged, access, None));
+            let of_it = |t: &&Term| t.excluded_except_beneath() && t.excluded().is_some_and(|(name, _)| name == judged.exclusion.name);
+            let Some(kept) = judged.exclusion.kept.as_ref().filter(|_| leaves.iter().any(of_it)) else {
+                out_there.extend(self.leaves_out(judged, access, None));
+                continue;
+            };
+            let tree = self.s.closure_by_table(&kept.closure)?;
+            out_there.extend(self.leaves_out(judged, access, Some(&judged.not_beneath(self, "s.here", &[])?)));
+            places.push(format!(
+                "SELECT b.{above}::text FROM {} r JOIN {} x ON {} JOIN {} b ON b.{} = x.{at} AND b.{above} <> x.{at} WHERE r.{} = p_id",
+                obj.table,
+                judged.exclusion.table,
+                judged.covering(self, access, &row),
+                tree.table,
+                tree.descendant_col,
+                obj.pk(),
+                above = tree.ancestor_col,
+                at = kept.col,
+            ));
+            claims = Some(kept);
+        }
+        let kept = claims?;
+        let (here, (above, value)) = (quote_literal(&kept.claim), &kept.above);
+        Some(format!(
+            "SELECT DISTINCT a.source, a.principal_kind, a.principal_id, a.access, s.keys, s.vals\n    FROM (\n{listing}\n    ) a(source, principal_kind, principal_id, access)\n    CROSS JOIN (SELECT p.here, ARRAY[{here}]::text[], ARRAY[p.here]::text[] FROM ({}) p(here)\n      UNION ALL SELECT NULL::text, ARRAY[{here}, {}]::text[], ARRAY['', {}]::text[]) s(here, keys, vals)\n    WHERE ({})\n      AND NOT ({})",
+            places.join(" UNION "),
+            quote_literal(above),
+            quote_literal(value),
+            out_everywhere.join("\n      OR "),
+            out_there.join("\n      OR ")
+        ))
+    }
+
+    /// Why a listing of `obj` would lose a reader who stands above, or none where it loses nobody.
+    pub(crate) fn readers_above_lost(&self, obj: &Object) -> Option<String> {
+        let read = object_select_policy_perm(obj)?;
+        if let Some(lent) = self.s.listed_borrows(obj).into_iter().find(|b| reads_except_beneath(b.object)) {
+            return Some(format!(
+                "it takes readers from {}, whose read says `except beneath`, and a borrowed listing has no place for where a reader stands",
+                quote(&lent.object.name)
+            ));
+        }
+        if !reads_except_beneath(obj) {
+            return None;
+        }
+        if self.lists_through_a_composition(obj) {
+            return Some(
+                "its read says `except beneath` and takes readers from the row it is part of, whose listing has no place for where a reader stands".into(),
+            );
+        }
+        let rq = obj.require_for(&read.verb)?;
+        let names: Vec<&str> =
+            rq.tree.leaves_deep().into_iter().filter(|t| t.excluded_except_beneath()).filter_map(Term::excluded).map(|(name, _)| name).collect();
+        let mut stands =
+            self.s.exclusions.iter().filter(|x| names.contains(&x.name.as_str())).filter_map(|x| x.kept.as_ref()).map(|k| (&k.closure, &k.claim, &k.above));
+        let first = stands.next()?;
+        stands
+            .any(|other| other != first)
+            .then(|| "its read says `except beneath` of exclusions that place a reader by different claims or in different trees".into())
     }
 
     /// Each `held` kind with no rolestore whose exclusion a listed read asks: the listing cannot tell who holds it.
@@ -472,6 +618,29 @@ impl Sql<'_> {
                         quote(&x.name),
                         quote(&k.kind),
                         tables.join(", ")
+                    ),
+                ));
+            }
+        }
+        out
+    }
+
+    /// Each read that leaves out the exclusions kept beneath the caller for some rows and counts every one for others, where a
+    /// list of scopes is made too: the list knows no row, so it counts every exclusion.
+    pub(crate) fn listed_as_if_every_one_counted(&self) -> Vec<Finding> {
+        let reads = self.s.objects.iter().filter_map(|o| Some((o, object_select_policy_perm(o).and_then(|pm| o.require_for(&pm.verb))?)));
+        let mut out = Vec::new();
+        for (o, rq) in reads {
+            let left_out = |u: &&ExcludedUse| {
+                rq.tree.leaves_deep().into_iter().any(|t| t.excluded_except_beneath() && t.excluded().is_some_and(|(name, _)| name == u.exclusion))
+            };
+            let lists = o.excluded.iter().filter(left_out).filter_map(|u| Some((u, u.scopes.as_ref()?)));
+            for (u, listed) in lists.filter(|(u, listed)| counted_by_the_read(o, u, &listed.access) == Counted::Every) {
+                out.push(Finding::at(
+                    rq.pos.line,
+                    format!(
+                        "{}.{} leaves out the exclusions of {} kept beneath the caller, but {} lists the scopes of every exclusion, wherever it is kept: it is narrower than the rule for a caller who stands above",
+                        o.name, rq.verb, u.exclusion, listed.name
                     ),
                 ));
             }

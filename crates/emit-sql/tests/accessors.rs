@@ -398,3 +398,19 @@ fn no_listing_of_who_reaches_a_row_is_publics_to_run() {
     }
     assert!(listings >= 5, "{listings} listings checked");
 }
+
+/// Whoever the first term names reads the row only where the union beside it names them too.
+#[test]
+fn a_union_that_names_people_narrows_the_readers_listed_beside_it() {
+    let src = |view: &str| {
+        format!(
+            "topology {{ level estate }}\nsubject member {{ anchor estate; reach self; identifies sub; roles none }}\nobject doc {{\n  table docs\n  scoped estate\n  relation grantee: member via grant doc_acl(doc_id, principal_kind, principal_id, access)\n  relation keeper: member via keeper_id\n  relation lender: member via lender_id\n  permission view = {view} @rls maps select\n}}\n"
+        )
+    };
+    for view in ["@scoped and grantee:read and (keeper + lender)", "@scoped and (keeper + lender) and grantee:read"] {
+        let listed = accessor(&src(view), "docs_accessors");
+        for says in ["(a.principal_kind, a.principal_id) IN (", "doc_acl", "keeper_id", "lender_id"] {
+            assert!(listed.contains(says), "{view}: {says}: {listed}");
+        }
+    }
+}

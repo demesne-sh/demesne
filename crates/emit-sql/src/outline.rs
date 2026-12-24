@@ -108,11 +108,11 @@ impl Outliner<'_> {
     fn bound_to_the_policy(&self, arm: &str) -> bool {
         let named = |word: &str| arm.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == word);
         let external = |name: &str| arm.contains(&format!("{}.{name}(", self.sql.s.definer_schema()));
-        let kept = self.sql.s.objects.iter().flat_map(|o| crate::rls::kept_lists(o).into_iter().map(move |cols| crate::rls::kept_fn(o, cols)));
+        let kept = self.sql.s.objects.iter().flat_map(|o| crate::rls::kept_terms(o).into_iter().map(move |t| crate::rls::kept_fn(o, t)));
         arm.contains(STATEMENT)
             || kept.into_iter().any(|name| external(&name))
             || SYSTEM_COLUMNS.iter().any(|c| named(c))
-            || self.sql.s.externals.iter().any(|e| external(&e.name))
+            || self.sql.s.externals.iter().any(|e| !e.stable && external(&e.name))
     }
 
     fn call(&mut self, ways: &str, before: &Before<'_>, p: &Policy) -> Option<String> {
@@ -159,7 +159,7 @@ impl Sql<'_> {
     /// Moves the ways in that only the outlined claim's values open out of each policy, into functions of their own.
     /// The names are those of the functions Postgres would cut short, whose ways in stay.
     pub(crate) fn outlined(&self, res: &mut RlsResult) -> (Vec<GenFn>, BTreeSet<String>) {
-        let Some(line) = &self.s.outline else { return Default::default() };
+        let Some(line) = self.s.outline.as_ref().filter(|line| !line.whole) else { return Default::default() };
         let stops = Stops::new(self.s);
         let mut outliner = Outliner { sql: self, stops: &stops, claims: ClaimText::of(self), line, fns: Vec::new(), unnamed: BTreeSet::new() };
         for policy in &mut res.policies {
@@ -170,6 +170,9 @@ impl Sql<'_> {
 
     pub(crate) fn unnamed_outlines(&self) -> Vec<Finding> {
         let Some(line) = &self.s.outline else { return Vec::new() };
+        if line.whole {
+            return self.large_rules_left(line);
+        }
         let Ok(mut policies) = self.unoutlined_policies() else { return Vec::new() };
         let (_, unnamed) = self.of_a_policy().outlined(&mut policies);
         let finding = |name: String| {
@@ -184,6 +187,19 @@ impl Sql<'_> {
         unnamed.into_iter().map(finding).collect()
     }
 
+    /// The large rules `outline whole` leaves in their policies, the largest first, one finding for each reason.
+    fn large_rules_left(&self, line: &Outline) -> Vec<Finding> {
+        let Ok(mut policies) = self.whole_policies() else { return Vec::new() };
+        let (_, left) = self.of_a_policy().kept_whole(&mut policies);
+        left.into_iter()
+            .map(|(why, mut rules)| {
+                rules.sort_by(|(a, more), (b, less)| less.cmp(more).then(a.cmp(b)));
+                let named = rules.iter().map(|(rule, reads)| format!("{rule} ({reads} claims)")).collect::<Vec<_>>().join(", ");
+                Finding::at(line.pos.line, format!("outline whole claim {}: stays in its policy, as {}: {named}", line.claim, why.told()))
+            })
+            .collect()
+    }
+
     pub(crate) fn idle_outline(&self) -> Option<Finding> {
         let line = self.s.outline.as_ref()?;
         let made = self.emit_definers().is_ok_and(|fns| fns.iter().any(|f| f.params.iter().any(|p| p.name == ROW)));
@@ -191,8 +207,13 @@ impl Sql<'_> {
             Finding::at(
                 line.pos.line,
                 format!(
-                    "outline claim {}: no policy has a way in that only its other values open and that is worth a function, so the line does nothing",
-                    line.claim
+                    "outline claim {}: no policy has {}, so the line does nothing",
+                    line.claim,
+                    if line.whole {
+                        "a rule large enough to be worth a function"
+                    } else {
+                        "a way in that only its other values open and that is worth a function"
+                    }
                 ),
             )
         })

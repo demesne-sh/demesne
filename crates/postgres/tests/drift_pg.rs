@@ -193,3 +193,24 @@ CREATE POLICY items_select ON d38_absent.items FOR SELECT TO public USING (true)
     let got: Vec<(DriftKind, &str, &str)> = d.findings.iter().map(|f| (f.kind, f.object.as_str(), f.detail.as_str())).collect();
     assert_eq!(got, [(DriftKind::Missing, "table d38_absent.items", "the spec governs it, but the database has no such table")]);
 }
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn diff_takes_an_update_rule_said_twice_for_the_one_said_once() {
+    let mut db = connect();
+    db.batch_execute("DROP SCHEMA IF EXISTS d38_twice CASCADE; CREATE SCHEMA d38_twice; CREATE TABLE d38_twice.items (id text, owner text)")
+        .expect("a fresh schema");
+    let once = "ALTER TABLE d38_twice.items ENABLE ROW LEVEL SECURITY;
+CREATE POLICY items_update ON d38_twice.items FOR UPDATE TO public
+    USING (owner = 'ann');
+";
+    let twice = once.replace("USING (owner = 'ann')", "USING (owner = 'ann')\n    WITH CHECK (owner = 'ann')");
+    let other = once.replace("USING (owner = 'ann')", "USING (owner = 'ann')\n    WITH CHECK (true)");
+    for (live, wanted, differs) in [(twice.as_str(), once, false), (once, &twice, false), (&other, once, true), (once, &other, true)] {
+        db.batch_execute(&format!("DROP POLICY IF EXISTS items_update ON d38_twice.items; {live}")).expect("apply");
+        let d = drift(&mut db, wanted, &[], &Grantees::default()).expect("diff runs");
+        let got: Vec<(DriftKind, &str)> = d.findings.iter().map(|f| (f.kind, f.object.as_str())).collect();
+        let changed = [(DriftKind::Changed, "policy items_update on d38_twice.items")];
+        assert_eq!(got, changed[..usize::from(differs)], "live {live} against {wanted}: {:#?}", d.findings);
+    }
+}

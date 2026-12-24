@@ -33,11 +33,9 @@ CREATE POLICY invitations_select ON public.invitations FOR SELECT TO authenticat
 
 DROP POLICY IF EXISTS invitations_update ON public.invitations;
 CREATE POLICY invitations_update ON public.invitations FOR UPDATE TO authenticated
-    USING ((tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') AND (invited_by = (SELECT current_setting('request.jwt.claims', true)::json ->> 'sub') OR (SELECT auth.admin_has_perm((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'), (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id'), NULL, 'invitations:write')))))
-    WITH CHECK ((tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') AND (invited_by = (SELECT current_setting('request.jwt.claims', true)::json ->> 'sub') OR (SELECT auth.admin_has_perm((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'), (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id'), NULL, 'invitations:write')))));
+    USING ((tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') AND (invited_by = (SELECT current_setting('request.jwt.claims', true)::json ->> 'sub') OR (SELECT auth.admin_has_perm((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'), (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id'), NULL, 'invitations:write')))));
 
 DROP POLICY IF EXISTS invitations_update_require ON public.invitations;
 CREATE POLICY invitations_update_require ON public.invitations AS RESTRICTIVE FOR UPDATE TO authenticated
-    USING (invited_by = (SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'))
-    WITH CHECK (invited_by = (SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'));
+    USING (invited_by = (SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'));
 

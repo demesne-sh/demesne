@@ -364,6 +364,11 @@ fn a_manifest_whose_lists_do_not_hold_each_function_once_is_refused() {
             r#""callable": ["auth.f(text)", "auth.h(text)"], "grantable": [], "internal": ["auth.g(text)"], "revoked": [],"#,
             r#""callable" lists "auth.h(text)", which functions does not"#,
         ),
+        (r#""for_policies": ["auth.f(text)", "auth.g(text)"],"#, r#"no "callable" or "grantable" or "internal" or "revoked" list"#),
+        (
+            r#""callable": [], "grantable": [], "internal": ["auth.f(text)"], "revoked": ["auth.g(text)"], "for_policies": ["auth.g(text)"],"#,
+            r#""auth.g(text)" is in more than one"#,
+        ),
     ] {
         let err = Manifest::from_json(&with(lists)).map(|m| m.to_json()).expect_err(lists).to_string();
         assert!(err.contains(want), "{lists}: {err}");

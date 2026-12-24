@@ -135,6 +135,23 @@ pub fn narrowing_accessor_leaf(n: &PermNode) -> bool {
     claim_neutral_accessor_leaf(n) || matches!(n, PermNode::Leaf(t) if t.mode_col().is_some())
 }
 
+/// Whether `n` asks only what the request says, its claims, its kind or where it stands: it says when a caller is let in,
+/// and never who.
+#[must_use]
+pub fn on_the_request(n: &PermNode) -> bool {
+    match n {
+        PermNode::Leaf(t) => matches!(t.builtin(), "claim" | "kind" | "within" | "scoped"),
+        PermNode::Not(kid) => on_the_request(kid),
+        PermNode::Or(kids) | PermNode::And(kids) => kids.iter().all(on_the_request),
+    }
+}
+
+/// Whether a conjunct can fail by what the request claims, so that whom the conjunction bars it doesn't always bar.
+#[must_use]
+pub fn turns_on_a_claim(n: &PermNode) -> bool {
+    on_the_request(n) && n.leaves().iter().any(|t| matches!(t.builtin(), "claim" | "kind"))
+}
+
 #[must_use]
 pub fn not_kid(n: &PermNode) -> Option<&PermNode> {
     match n {

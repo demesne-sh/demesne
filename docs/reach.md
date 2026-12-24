@@ -63,9 +63,12 @@ Three more functions come with a ladder. `<table>_reach_unscoped` and its `_set`
 admit only approvals with every scope column NULL, and are emitted where a
 policy uses them. `<table>_reach_in_<level>`
 takes the selection as parameters, one per level down to that one, for callers
-that are not policies, and is yours to call (`callable`); an empty selection (the empty string for text
-identifiers, NULL otherwise) admits a pinned approval, because the question
-there is whether the approval covers anything at the selection.
+that are not policies, and is yours to call (`callable`). Each identifier must be given: NULL, or the
+empty string for text identifiers, is refused, even for an approval that covers
+every value there. To ask at a level higher up the ladder, call that level's function;
+the grant's own level has none. An approval pinned deeper than the level asked about is
+refused where that deeper level says `missing deny`, and admitted where it says
+`missing allow`: a folder's approval reaches its space above.
 
 An object chooses which of these its policies use, per operation:
 

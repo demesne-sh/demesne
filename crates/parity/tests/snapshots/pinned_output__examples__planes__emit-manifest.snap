@@ -98,7 +98,7 @@ exit: 0
     },
     {
       "object": "function auth.operator_perm_implied_by(text)",
-      "digest": "bedf935ee719660ff5fd64791ccb55ee8833da5fa34d7379ce411f67d2ecfffb"
+      "digest": "a03ee643577fdc8d5711b08e4268250d17dccb927af3e58adeeb62304525b896"
     },
     {
       "object": "function auth.platform_has_perm(text, text)",
@@ -110,7 +110,7 @@ exit: 0
     },
     {
       "object": "policy documents_update on public.documents",
-      "digest": "e3352b588f2f6943c53f87a6b10abaa4ae18b2832e5f9224e2aca70a82b59a4f"
+      "digest": "aaeb4820d39ad00a6b7056226710bcc79cdf1185855529e4510620c909e1d1d0"
     },
     {
       "object": "policy tenants_delete on public.tenants",
@@ -122,7 +122,7 @@ exit: 0
     },
     {
       "object": "policy tenants_update on public.tenants",
-      "digest": "e80975416ce2d180aef347f38b29d310aa84ee5f12e1a208d203f56e659fdd8e"
+      "digest": "696e50a068642cbccb4d3cb1c055fb4654675bd96cc2e33da63f472e8e208d62"
     },
     {
       "object": "rls public.documents",

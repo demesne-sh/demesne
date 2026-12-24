@@ -223,7 +223,7 @@ fn on_a_one_level_object_an_admit_arm_and_a_projection_take_the_grants_reach_as_
     assert_ne!(spec, SPEC, "the ledger takes the arm");
     let sql = emitted(&spec);
     assert_eq!(using(&sql, "ledgers_select"), format!("((((state = 'open')) AND (({STANDS}) OR {REACH}))) OR (({AUDITOR}) AND (({STANDS}) OR {REACH}))"));
-    assert!(sql.contains(&format!("SELECT ledgers.id::text FROM ledgers WHERE ({REACH} OR ({STANDS})) AND ({AUDITOR});")), "the projection:\n{sql}");
+    assert!(sql.contains(&format!("SELECT ledgers.id::text FROM ledgers WHERE ({AUDITOR}) AND (({STANDS}) OR {REACH});")), "the projection:\n{sql}");
 }
 
 #[test]

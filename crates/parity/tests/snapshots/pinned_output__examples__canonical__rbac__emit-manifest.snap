@@ -97,7 +97,7 @@ exit: 0
     },
     {
       "object": "policy resources_update on public.resources",
-      "digest": "9d67868ab749addfd310307d36efa36c3a11d58d1f295c6e51796765e34d3e11"
+      "digest": "06479bca41fc0797774a234b91cada33142740fb3235b05f363d0dfb5bd4523f"
     },
     {
       "object": "rls public.resources",

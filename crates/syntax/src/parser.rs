@@ -4,11 +4,11 @@ use crate::ast::{
     Admit, ArgSrc, Beneath, Builtin, Changelog, ClaimProof, ClaimsAccessor, Closure, ClosureBase, CompPath, Comparison, Counted, Covered, DeclaredScope,
     DeclaredSource, ElementsAnswer, ElementsExcept, ElementsFn, ExcludedBy, ExcludedKind, ExcludedScopes, ExcludedUse, Exclusion, ExportParameter, Extension,
     External, ExternalArg, FarEndAsk, FieldRule, FieldScopeEntry, FieldScopes, Gate, GivenValue, Grant, GrantAdmits, GrantAnyone, GrantHeld, GrantRole,
-    GrantScope, GrantUse, Guard, GuardOp, Implication, Level, Marker, MarkerClosure, MarkerLend, Matching, Membership, Nearest, Object, Perm, PermNode,
-    PermissionExport, PointCheck, Pos, Preset, Probe, ProbeAnswer, ProcEntry, Procedures, Projection, Quantifier, Relation, RelationKind, Repr, Require,
-    RequiredOf, RoleForm, RoleStore, SessionRel, SomeScope, Spec, Subject, Taken, Template, Term, TermKind, TextLanguage, Through, Topology, TrackOwner,
-    Unexcluded, UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant, ViaGroup, ViaMemberIn, ViaObject, Vocabulary,
-    WindowColumn,
+    GrantScope, GrantUse, Guard, GuardOp, Implication, KeptAt, Level, Marker, MarkerClosure, MarkerLend, Matching, Membership, Nearest, Object, PassedOn, Perm,
+    PermNode, PermissionExport, PointCheck, Pos, Preset, Probe, ProbeAnswer, ProcEntry, Procedures, Projection, Quantifier, Relation, RelationKind, Repr,
+    Require, RequiredOf, RoleForm, RoleStore, SessionRel, SomeScope, Spec, Subject, Taken, Template, Term, TermKind, TextLanguage, Through, Topology,
+    TrackOwner, Unexcluded, UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant, ViaGroup, ViaMemberIn, ViaObject,
+    Vocabulary, WindowColumn,
 };
 use crate::lexer::{Tok, Token, is_plain_identifier, lex, lex_from};
 use demesne_gocompat::quote;
@@ -429,7 +429,8 @@ impl Parser {
         if s.external_by_name(&name).is_some() {
             return Err(self.err(format!("duplicate external predicate {}", quote(&name))));
         }
-        s.externals.push(External { name, arg_types, pos });
+        let stable = self.accept_kw("stable");
+        s.externals.push(External { name, arg_types, stable, pos });
         Ok(())
     }
 
@@ -482,6 +483,7 @@ impl Parser {
     fn parse_outline(&mut self) -> PResult<Outline> {
         let pos = self.pos();
         self.advance();
+        let whole = self.accept_kw("whole");
         self.expect_kw("claim")?;
         let claim = self.ident()?;
         self.expect_kw("except")?;
@@ -490,7 +492,7 @@ impl Parser {
             self.advance();
             except.push(self.string()?);
         }
-        Ok(Outline { claim, except, pos })
+        Ok(Outline { claim, except, whole, pos })
     }
 
     fn parse_exclusion(&mut self) -> PResult<Exclusion> {
@@ -511,6 +513,7 @@ impl Parser {
         let principal_cols = (self.ident()?, self.ident()?);
         let until = if self.accept_kw("until") { Some(self.ident()?) } else { None };
         let narrowed = if self.accept_kw("narrowed") { Some(self.ident()?) } else { None };
+        let kept = if self.accept_kw("kept") { Some(self.parse_kept_at()?) } else { None };
         self.expect_kw("access")?;
         let mut access = vec![(self.ident()?, self.ident()?)];
         while self.peek() == Tok::Comma {
@@ -525,7 +528,21 @@ impl Parser {
             kinds.push(ExcludedKind { kind, by: self.parse_excluded_by()? });
         }
         self.expect(Tok::RBrace)?;
-        Ok(Exclusion { name, table, scoped, scope_cols, principal_cols, until, narrowed, access, person, kinds, pos })
+        Ok(Exclusion { name, table, scoped, scope_cols, principal_cols, until, narrowed, kept, access, person, kinds, pos })
+    }
+
+    fn parse_kept_at(&mut self) -> PResult<KeptAt> {
+        self.expect_kw("at")?;
+        let col = self.ident()?;
+        self.expect_kw("through")?;
+        self.expect_kw("closure")?;
+        let closure = self.ident()?;
+        self.expect_kw("from")?;
+        self.expect_kw("claim")?;
+        let claim = self.ident()?;
+        self.expect_kw("or")?;
+        self.expect_kw("claim")?;
+        Ok(KeptAt::new(col, closure, claim, (self.ident()?, self.string()?)))
     }
 
     fn parse_excluded_by(&mut self) -> PResult<ExcludedBy> {
@@ -1066,7 +1083,15 @@ impl Parser {
                 return Err(self.err(format!("expected 'composition' or 'association' after kind, got {}", self.got())));
             }
         }
-        Ok(Relation { name, types, repr, kind, pos })
+        let passed_on = if self.accept_kw("never") {
+            for word in ["passed", "on"] {
+                self.expect_kw(word)?;
+            }
+            PassedOn::Never
+        } else {
+            PassedOn::Asked
+        };
+        Ok(Relation { name, types, repr, kind, passed_on, pos })
     }
 
     fn parse_table_cols(&mut self) -> PResult<(String, Vec<String>)> {
@@ -1318,26 +1343,37 @@ impl Parser {
             self.expect(Tok::Arrow)?;
             (self.ident()?, None)
         };
+        let with_the_marked = self.accept_kw("with");
+        if with_the_marked {
+            self.expect_kw("the")?;
+            self.expect_kw("marked")?;
+        }
         self.expect_kw("on")?;
         let col = self.ident()?;
-        let mut v = ViaObject { object, verb, col, op: None, pinned: false, asked_at: None, asked_in: None, admits };
+        let mut v = ViaObject { object, verb, col, op: None, pinned: false, asked_at: None, asked_in: None, admits, with_the_marked };
         if self.accept_kw("for") {
             v.op = Some(self.ident()?);
         }
         v.pinned = self.accept_kw("pinned");
         if self.accept_kw("asked") {
             let together = self.accept_kw("together");
-            for word in if together { ["in", "setting"].as_slice() } else { &["once", "at", "claim"] } {
-                self.expect_kw(word)?;
+            if !together {
+                v.asked_at = Some(self.named_after(&["once", "at", "claim"])?);
             }
-            let name = Some(self.ident()?);
             if together {
-                v.asked_in = name;
-            } else {
-                v.asked_at = name;
+                v.asked_in = Some(self.named_after(&["in", "setting"])?);
+            } else if self.accept_kw("and") {
+                v.asked_in = Some(self.named_after(&["together", "in", "setting"])?);
             }
         }
         Ok(Repr::Object(v))
+    }
+
+    fn named_after(&mut self, words: &[&str]) -> PResult<String> {
+        for word in words {
+            self.expect_kw(word)?;
+        }
+        self.ident()
     }
 
     fn parse_repr_member_in(&mut self) -> PResult<Repr> {
@@ -1816,6 +1852,11 @@ impl Parser {
         let anyone = self.peek() == Tok::Comma;
         if anyone {
             self.advance();
+            if self.accept_kw("except") {
+                self.expect_kw("beneath")?;
+                self.expect(Tok::RParen)?;
+                return Ok(Builtin::ExcludedExceptBeneath { exclusion, access });
+            }
             self.expect_kw("anyone")?;
         }
         self.expect(Tok::RParen)?;
@@ -1893,7 +1934,17 @@ impl Parser {
 
     fn parse_term_kept(&mut self) -> PResult<Builtin> {
         self.expect(Tok::LParen)?;
-        let cols = self.ident_list()?;
+        let first = self.ident()?;
+        if first == "all" && self.accept_kw("except") {
+            let cols = self.ident_list()?;
+            self.expect(Tok::RParen)?;
+            return Ok(Builtin::KeptExcept(cols));
+        }
+        let mut cols = vec![first];
+        if self.peek() == Tok::Comma {
+            self.advance();
+            cols.extend(self.ident_list()?);
+        }
         self.expect(Tok::RParen)?;
         Ok(Builtin::Kept(cols))
     }

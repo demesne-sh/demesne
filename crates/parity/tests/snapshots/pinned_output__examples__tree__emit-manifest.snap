@@ -406,7 +406,7 @@ exit: 0
     },
     {
       "object": "policy atlases_update on public.atlases",
-      "digest": "7d88a753fd3bd813d4dff9a77cc55c697072d5889462133216432be362b37d2e"
+      "digest": "ca924c65d8099ff99cb182fca7d344e4af9fd195944db01244f05e26b26760ed"
     },
     {
       "object": "policy banners_select on public.banners",
@@ -438,7 +438,7 @@ exit: 0
     },
     {
       "object": "policy folders_update on public.folders",
-      "digest": "cdcd4e0840e44ed57b4422414d8e44bf92e86a8288b9e4c36786468d19bf28ed"
+      "digest": "264413fb1847114bc4d4b65f482184cc1e735023857123167ac0ea4df80e3cac"
     },
     {
       "object": "policy ledgers_select on public.ledgers",
@@ -446,11 +446,11 @@ exit: 0
     },
     {
       "object": "policy ledgers_update on public.ledgers",
-      "digest": "c0fcee16dc205d0909fe3e81d276df8b561d466736e87e7eb0ec6ad1bd114c3b"
+      "digest": "06a3e92b1145a282df3e218eb426bfeffc5a581d8cec72ccaa26ce85359238d4"
     },
     {
       "object": "policy ledgers_update_require on public.ledgers",
-      "digest": "330e164804ec501ea18727b5ef5da7cec5bb783f31fb59c00947e01fbe7a488f"
+      "digest": "3d72a52fccdbca9fbe8811d15c5b6f4c30960f35f5457cf3ff38540449137bfe"
     },
     {
       "object": "policy notices_delete on public.notices",
@@ -466,7 +466,7 @@ exit: 0
     },
     {
       "object": "policy notices_update on public.notices",
-      "digest": "2d50cf827cc77dca65f581cb540450e7c41329d1bf71dd1bcbba6c08c3ce4c4b"
+      "digest": "31dbc2c7d689edda5ee3c294396566351bb741b53e9a9647d21c2a4677945a07"
     },
     {
       "object": "policy pages_select on public.pages",
@@ -502,7 +502,7 @@ exit: 0
     },
     {
       "object": "policy templates_update on public.templates",
-      "digest": "d996aacdd42f79bd0b4aaab73c88b197a35610465e384c246b1055bb1b48bab3"
+      "digest": "f69051ff67e45d089857b1caba52d822c493fa24f9741d7c6aaad80cae852f7f"
     },
     {
       "object": "policy themes_select on public.themes",

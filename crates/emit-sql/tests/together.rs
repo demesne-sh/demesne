@@ -1,4 +1,4 @@
-use demesne_emit_sql::{Sql, definers_sql, validate, validate_warnings};
+use demesne_emit_sql::{Execute, Sql, definers_sql, validate, validate_warnings};
 use demesne_syntax::{Repr, Spec};
 
 fn spec(ids: &str, second: &str, words: &str, rule: &str) -> String {
@@ -23,6 +23,7 @@ object page {{
 }
 
 const ASKED: &str = " asked together in setting shelves_named";
+const BOTH: &str = " asked once at claim shelf_written and together in setting shelves_named";
 const VIEW: &str = "@scoped and shelf";
 
 fn compile(src: &str) -> Result<Spec, String> {
@@ -58,6 +59,10 @@ fn the_words_parse_after_the_column_and_after_a_borrowed_operation() {
     assert_eq!(asked(""), None);
     assert_eq!(asked(ASKED).as_deref(), Some("asked together in setting shelves_named"));
     assert_eq!(asked(" for select asked together in setting named").as_deref(), Some("asked together in setting named"));
+    assert_eq!(asked(BOTH).as_deref(), Some(BOTH.trim_start()));
+    for words in [" asked once at claim a and in setting b", " asked once at claim a and together", " asked together in setting b and once at claim a"] {
+        assert!(demesne_syntax::parse(&spec("", "", words, VIEW)).is_err(), "{words:?}");
+    }
     for words in [" asked together at claim named", " asked together in named", " asked once in setting named", " asked together in setting"] {
         assert!(demesne_syntax::parse(&spec("", "", words, VIEW)).is_err(), "{words:?}");
     }
@@ -72,6 +77,17 @@ fn a_policy_asks_the_named_rows_together_and_any_other_row_as_before() {
         assert!(now.contains("auth.shelf_can_keeping_named_in_shelves_named()"), "{now}");
         assert!(!before.contains("named_in"), "{before}");
     }
+}
+
+#[test]
+fn a_borrow_asked_both_ways_looks_at_the_claim_and_then_at_the_named() {
+    let ((plain, _), (once, _), (both, now)) =
+        (emitted(&spec("", "", "", VIEW)), emitted(&spec("", "", " asked once at claim shelf_written", VIEW)), emitted(&spec("", "", BOTH, VIEW)));
+    let (together, each) = (case(""), "auth.shelf_can_keeping(shelf_id)");
+    let named = together.strip_prefix("(CASE").and_then(|rest| rest.strip_suffix(&format!(" ELSE {each} END)"))).expect("the arm of the named");
+    assert_eq!(both.replace(named, ""), once, "the claim is looked at as it is alone");
+    assert!(both.find("shelf_written") < both.find(named), "and before the named: {both}");
+    assert!(once != plain && now.contains("auth.shelf_can_keeping_named_in_shelves_named()"), "{once}\n{now}");
 }
 
 #[test]
@@ -102,7 +118,7 @@ fn a_borrow_is_asked_in_one_way() {
     let two = |words: &str| {
         compile(&spec("", &format!("  relation rack: member via object shelf->keeping on shelf_id{words}\n"), ASKED, "@scoped and shelf and rack"))
     };
-    for words in [" asked once at claim shelf_written", " asked together in setting others"] {
+    for words in [" asked once at claim shelf_written", " asked together in setting others", BOTH] {
         let e = two(words).expect_err(words);
         assert!(e.contains("a borrow on a column is asked in one way"), "{e}");
     }
@@ -144,4 +160,30 @@ fn words_no_policy_uses_are_warned_of_and_make_no_function() {
     assert!(warned(&unused));
     assert!(!warned(&spec("", "", ASKED, VIEW)));
     assert!(!emitted(&unused).1.contains("named_in"));
+}
+
+#[test]
+fn a_function_that_judges_a_set_is_nobody_s_to_call_and_its_name_nobody_s_to_choose() {
+    let src = |beside: &str| {
+        format!(
+            "{}object room {{\n  table rooms\n  scoped estate\n  relation keeper: member via keeper_id\n  permission view = @scoped @rls maps select\n  permission open = @scoped and keeper @rls predicate\n{beside}}}\n",
+            spec("", "", ASKED, VIEW).replace(
+                "  permission keeping = @scoped and keeper",
+                "  relation room: member via object room->open on room_id\n  permission keeping = @scoped and (keeper or room)"
+            )
+        )
+    };
+    let s = compile(&src("")).expect("the shelf borrows of its room");
+    let defs = Sql::new(&s).emit_definers().expect("the definers compile");
+    let sets: Vec<_> = defs.iter().filter(|f| f.name.ends_with("_among")).collect();
+    assert_eq!(sets.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["room_can_open_among"]);
+    for f in sets {
+        assert_eq!(f.execute, Execute::Revoked, "{}", f.name);
+        let made = f.create_sql();
+        assert!(!made.contains("GRANT EXECUTE") && made.contains("REVOKE"), "{made}");
+    }
+    let e = compile(&src("  export view as room_can_open_among(id text as row_id, estate_id text as row_estate_id)\n"))
+        .expect_err("a spec that names the function");
+    assert!(e.contains("a rule needs a function room_can_open_among, and another function of the spec has that name"), "{e}");
+    compile(&src("  export view as room_shown(id text as row_id, estate_id text as row_estate_id)\n")).expect("a name of its own");
 }

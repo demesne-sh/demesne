@@ -384,3 +384,56 @@ fn a_keyed_edge_of_a_transient_set_asks_for_any_listed_principal_and_takes_none_
         assert!(refused.contains("or for a transient set to the principal of a keyed edge"), "{refused}");
     }
 }
+
+const SHARES: &str = "FROM doc_acl WHERE doc_id = p_id";
+
+fn the_listing(src: &str) -> String {
+    let made = definers(src);
+    let listed = made.into_iter().filter(|d| matches!(d.name.as_str(), "docs_accessors" | "docs_accessors_conditional"));
+    listed.map(|d| d.create_sql()).collect()
+}
+
+#[test]
+fn a_condition_on_the_request_beside_a_relation_takes_none_of_its_people_off_the_list() {
+    for beside in [
+        "@claim(\"tier\", \"gold\") and grantee:read",
+        "grantee:read and @claim(\"tier\", \"gold\")",
+        "not @claim(\"tier\", \"gold\") and grantee:read",
+        "grantee:read and not @claim(\"tier\", \"gold\")",
+        "not (@claim(\"tier\", \"gold\") + @claim(\"tier\", \"tin\")) and grantee:read",
+        "(@claim(\"tier\", \"gold\") + not @claim(\"tier\", \"tin\")) and grantee:read",
+        "not @claim(\"tier\", \"gold\") and (not @row(hidden, \"yes\") and grantee:read)",
+        "not @claim(\"tier\", \"gold\") and (owner + grantee:read)",
+        "not @claim(\"tier\", \"gold\") and ((not @claim(\"tier\", \"tin\") and grantee:read) + owner)",
+    ] {
+        for rule in [
+            format!("owner + ({beside})"),
+            format!("@row(kept, \"yes\") and (owner + ({beside}))"),
+            format!("some r in tags prefix \"open.\" ({beside})"),
+            format!("some r in tags prefix \"open.\" (mode visibility = \"open\" + ({beside}))"),
+        ] {
+            let listing = the_listing(&shared(&rule));
+            assert!(listing.contains(SHARES), "{rule} lists nobody it is shared with:\n{listing}");
+        }
+    }
+}
+
+#[test]
+fn a_mode_beside_a_guarded_share_is_listed_as_the_anyone_it_admits() {
+    let src = shared("some r in tags prefix \"open.\" (mode visibility = \"open\" + (not @claim(\"tier\", \"gold\") and grantee:read))");
+    let s = compile(&src).expect("compiles");
+    let rows = s.conditional_accessors(s.object_by_name("doc").expect("the object"));
+    assert_eq!(rows.iter().map(|r| r.source.as_str()).collect::<Vec<_>>(), ["mode"], "{rows:#?}");
+    assert!(rows[0].row_cond.contains("starts_with") && rows[0].row_cond.ends_with("visibility = 'open'"), "{rows:#?}");
+}
+
+#[test]
+fn whom_a_bar_with_a_claim_beside_it_names_stays_on_the_list() {
+    let sure = the_listing(&shared("grantee:read and not (owner and not @row(hidden, \"yes\"))"));
+    assert!(sure.contains("NOT IN"), "{sure}");
+    for bar in ["owner and @claim(\"tier\", \"gold\")", "not @claim(\"tier\", \"gold\") and owner"] {
+        let listing = the_listing(&shared(&format!("grantee:read and not ({bar})")));
+        assert!(listing.contains(SHARES), "{listing}");
+        assert!(!listing.contains("owner_id"), "an owner is barred only while the claim holds, so a share still names them:\n{listing}");
+    }
+}

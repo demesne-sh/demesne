@@ -83,11 +83,11 @@ exit: 0
     },
     {
       "object": "policy invitations_update on public.invitations",
-      "digest": "ef25b16399d6f185359ac456980e81198ce9bb6470637e011bb5e23158e0a7cd"
+      "digest": "018b1804c0df12aae59fe5d738f94e51f2bf944c27ecf40101f9f5e48b359c9f"
     },
     {
       "object": "policy invitations_update_require on public.invitations",
-      "digest": "d8dc24a9cfd62cbaca8c06309c842f5ccc1fce948bf8f70b7976b2baf500d6c0"
+      "digest": "d173b3b25f7d121d9b28a09977f1808aeeffea57546217933787ac405d56529d"
     },
     {
       "object": "rls public.invitations",

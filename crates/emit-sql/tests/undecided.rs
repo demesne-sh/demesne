@@ -236,3 +236,145 @@ fn a_write_chain_asked_by_its_upper_bound_names_what_the_read_chains_it_follows_
         )]
     );
 }
+
+#[test]
+fn a_projection_and_an_admit_arm_name_what_a_not_over_them_leaves_undecided() {
+    let plain = spec("", "owner");
+    let view = plain.lines().find(|l| l.contains("permission view")).expect("the spec has a view");
+    let with = |line: &str| plain.replacen(view, &format!("{view}\n{line}"), 1);
+    let widened = "and the `not` over it reads an undecided term as false, so it admits such a request as if the term were false";
+    for (line, warning) in [
+        (
+            "  projection shown(id text) = owner and not stood",
+            format!("projection note.shown: stood is undecided for a request that carries no \"stand_in_for\" claim, {widened}"),
+        ),
+        (
+            "  admit select = @kind(\"robot\") and @within(estate) and not @claim(\"tier\", \"gold\")",
+            format!("admit select on note: @claim(\"tier\", \"gold\") is undecided for a request that carries no \"tier\" claim, {widened}"),
+        ),
+    ] {
+        let src = with(line);
+        assert_eq!(warned_in(&src), [format!("line {}: {warning}", view_line(&src) + 1)], "{line}");
+        assert!(warned_carrying(&src, &["stand_in_for", "tier"]).is_empty(), "{line}: a claim every request carries is never undecided");
+    }
+    for line in ["  projection shown(id text) = owner and stood", "  projection shown(id text) = owner and not @claim(\"tier\", null)"] {
+        assert!(warned_in(&with(line)).is_empty(), "{line}: nothing is let in by a term left undecided");
+    }
+}
+
+#[test]
+fn a_borrow_that_narrows_names_the_claim_its_rule_lets_nobody_in_without() {
+    let page = |shelved: &str| {
+        format!(
+            "object page {{\n  table pages\n  scoped estate\n  relation owner: member via owner_id\n  relation stood: stand_in via owner_id\n  permission shelved = {shelved} @rls predicate\n}}\n"
+        )
+    };
+    let with = |view: &str, shelved: &str| {
+        spec("", view).replace("  relation lent:", "  relation page_shelved: member via object page->shelved on page_id\n  relation lent:") + &page(shelved)
+    };
+    let src = with("owner and not page_shelved", "owner and stood");
+    let line = view_line(&src);
+    let named = format!(
+        "line {line}: permission note.view: the rule page_shelved borrows lets nobody in without the claim \"stand_in_for\", and here the borrow narrows, so it admits a request that carries none where the claim's value could refuse it"
+    );
+    assert_eq!(warned_in(&src), std::slice::from_ref(&named));
+    assert_eq!(
+        warned_in(&with("owner and not page_shelved", "(owner and stood) + (stood and @claim(\"tier\", \"gold\"))")),
+        [named],
+        "a claim every way in asks for"
+    );
+    assert!(warned_carrying(&src, &["stand_in_for"]).is_empty(), "a claim every request carries");
+    for (view, shelved, why) in [
+        ("stood and not page_shelved", "owner and stood", "the asking rule lets nobody in without it either"),
+        ("(owner and stood) + (stood and not page_shelved)", "stood", "each of the asking rule's ways in asks for it"),
+        ("owner and not page_shelved", "owner + stood", "the lender has a way in without it"),
+        ("owner + page_shelved", "stood", "a borrow that widens is refused without it"),
+    ] {
+        assert!(warned_in(&with(view, shelved)).is_empty(), "{why}: {:?}", warned_in(&with(view, shelved)));
+    }
+}
+
+#[test]
+fn rules_that_borrow_one_another_many_ways_are_each_read_once() {
+    const RUNGS: usize = 40;
+    let rung = |n: usize| {
+        let (lent, seen) = if n == RUNGS {
+            (String::new(), "owner and stood")
+        } else {
+            let next = n + 1;
+            (
+                format!("  relation left: member via object rung{next}->seen on left_id\n  relation right: member via object rung{next}->seen on right_id\n"),
+                "left + right",
+            )
+        };
+        format!(
+            "object rung{n} {{\n  table rungs{n}\n  scoped estate\n  relation owner: member via owner_id\n  relation stood: stand_in via owner_id\n{lent}  permission seen = {seen} @rls predicate\n}}\n"
+        )
+    };
+    let src = spec("", "owner and not climbed").replace("  relation lent:", "  relation climbed: member via object rung0->seen on rung_id\n  relation lent:")
+        + &(0..=RUNGS).map(rung).collect::<String>();
+    let warned = warned_in(&src);
+    assert!(matches!(warned.as_slice(), [one] if one.contains("the rule climbed borrows lets nobody in without the claim \"stand_in_for\"")), "{warned:?}");
+}
+
+const BENEATH: &str = "  relation beneath: member via closure shelf_tree(above_id, below_id) on shelf_id from claim at_shelf missing deny\n  relation lent:";
+
+#[test]
+fn a_claim_the_whole_rule_needs_is_not_named_under_a_not() {
+    for needed in [
+        "owner and @claim(\"tier\", \"gold\") and not @claim(\"tier\", \"silver\")",
+        "owner and not stood and not @claim(\"stand_in_for\", null)",
+        "owner and beneath and not @claim(\"at_shelf\", \"top\")",
+    ] {
+        let src = spec("", needed).replace("  relation lent:", BENEATH);
+        assert!(warned_in(&src).is_empty(), "{needed}: a request without it is let in by nothing: {:?}", warned_in(&src));
+    }
+    let open =
+        spec("", "owner and beneath and not @claim(\"at_shelf\", \"top\")").replace("  relation lent:", &BENEATH.replace("missing deny", "missing allow"));
+    assert_eq!(warned_in(&open).len(), 1, "a closure that lets a request in without its claim doesn't need it");
+    assert_eq!(
+        warned("(owner and @claim(\"tier\", \"gold\")) + (owner and not @claim(\"tier\", \"silver\"))").len(),
+        1,
+        "one way in needs it, the other doesn't"
+    );
+}
+
+#[test]
+fn a_hold_on_one_purpose_is_not_named_for_a_request_of_no_purpose() {
+    let with = |clause: &str| {
+        spec("", "owner")
+            .replace(" @rls maps select\n", &format!(" @rls maps select\n  permission edit = owner @rls maps update\n  require written update = {clause}\n"))
+    };
+    for held in [
+        "not @claim(\"act\", \"stamp\") + @kept(shelf)",
+        "(not @claim(\"act\", \"stamp\") and not @claim(\"act\", \"file\")) + @kept(all except shelf)",
+        "(not @claim(\"act\", \"stamp\") + @kept(shelf)) and (not @claim(\"act\", \"file\") + @kept(all except shelf))",
+    ] {
+        assert!(warned_in(&with(held)).is_empty(), "{held}: {:?}", warned_in(&with(held)));
+    }
+    for named in [
+        "owner and (not @claim(\"act\", \"stamp\") + curated)",
+        "owner and ((not @claim(\"act\", \"stamp\") and not stood) + @kept(shelf))",
+        "owner and (not stood + @kept(shelf))",
+        "not @claim(\"act\", \"stamp\") and @kept(shelf)",
+    ] {
+        assert!(!warned_in(&with(named)).is_empty(), "{named}: it says more than which purpose is held");
+    }
+}
+
+#[test]
+fn a_claim_one_way_in_needs_is_not_named_in_that_way_alone() {
+    let gold = "@claim(\"tier\", \"gold\")";
+    let silver = "not @claim(\"tier\", \"silver\")";
+    for quiet in [format!("owner + (owner and {gold} and {silver})"), format!("owner + (owner and (({gold} and curated) + {gold}) and (stood + {silver}))")] {
+        assert!(warned(&quiet).is_empty(), "{quiet}: {:?}", warned(&quiet));
+    }
+    for named in [
+        format!("(owner and {gold}) + (owner and {silver})"),
+        format!("owner and ({gold} + {silver})"),
+        "owner and not (owner and curated and not stood)".to_string(),
+        "owner and not (stood and not @claim(\"stand_in_for\", \"ann\"))".to_string(),
+    ] {
+        assert!(!warned(&named).is_empty(), "{named}: a request without the claim is let in by it");
+    }
+}

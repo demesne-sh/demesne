@@ -138,6 +138,9 @@ pub struct Outline {
     pub claim: String,
     /// The values whose ways in stay in the policy.
     pub except: Vec<String>,
+    /// `outline whole claim ...`: the whole of a large rule goes into a function, and the function goes straight to the ways
+    /// in the caller's own value opens.
+    pub whole: bool,
     pub pos: Pos,
 }
 
@@ -193,12 +196,35 @@ pub struct Exclusion {
     pub until: Option<String>,
     /// `narrowed <column>`: a value an exclusion may hold that the row it covers must hold too.
     pub narrowed: Option<String>,
+    /// `kept at …`: where in a tree of organisations each exclusion is kept, and where the caller stands in it.
+    pub kept: Option<KeptAt>,
     /// Each access an exclusion can take away, with the boolean column that says it does.
     pub access: Vec<(String, String)>,
     /// The subject whose identity claim is the person judged.
     pub person: String,
     pub kinds: Vec<ExcludedKind>,
     pub pos: Pos,
+}
+
+/// `kept at <column> through closure <table> from claim <key> or claim <key> "<value>"` in an exclusion.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct KeptAt {
+    /// The column that says where an exclusion is kept; null is above the whole tree.
+    pub col: String,
+    /// The closure of the tree.
+    pub closure: String,
+    /// The claim that says where in the tree the caller stands.
+    pub claim: String,
+    /// The claim, and its value, by which a caller who stands nowhere in the tree stands above it.
+    pub above: (String, String),
+}
+
+impl KeptAt {
+    #[must_use]
+    pub fn new(col: String, closure: String, claim: String, above: (String, String)) -> Self {
+        KeptAt { col, closure, claim, above }
+    }
 }
 
 /// One kind of principal an exclusion may name, and how a person is matched to it.
@@ -765,12 +791,25 @@ impl RelationKind {
 }
 
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Relation {
     pub name: String,
     pub types: Vec<String>,
     pub repr: Repr,
     pub kind: Option<RelationKind>,
+    pub passed_on: PassedOn,
     pub pos: Pos,
+}
+
+/// Whether a relation is asked of a row that is reached from another, by a composition or a borrow.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PassedOn {
+    /// Asked as the row's own rule asks it.
+    #[default]
+    Asked,
+    /// `never passed on`: it lets a caller in at the row itself, and holds for nobody where the row is reached from another.
+    Never,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1017,6 +1056,7 @@ pub struct ViaGroup {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ViaObject {
     pub object: String,
     /// The borrowed permission's verb, empty where the borrow asks the object's admission instead.
@@ -1031,17 +1071,20 @@ pub struct ViaObject {
     pub asked_in: Option<String>,
     /// `admits <op>`: the borrow asks whether the object's policies for the operation admit the row, its admit arms and its `require` included.
     pub admits: Option<String>,
+    /// `with the marked`: the borrow asks the relations the object marks `never passed on` too, which answer no without it.
+    pub with_the_marked: bool,
 }
 
 impl ViaObject {
     #[must_use]
     pub fn function_name(&self) -> String {
+        let marked = if self.with_the_marked { "_with_the_marked" } else { "" };
         if let Some(op) = &self.admits {
-            return format!("{}_admission_for_{op}", self.object);
+            return format!("{}_admission_for_{op}{marked}", self.object);
         }
         match &self.op {
-            Some(op) => format!("{}_can_{}_for_{}", self.object, self.verb, op),
-            None => format!("{}_can_{}", self.object, self.verb),
+            Some(op) => format!("{}_can_{}_for_{op}{marked}", self.object, self.verb),
+            None => format!("{}_can_{}{marked}", self.object, self.verb),
         }
     }
 
@@ -1055,18 +1098,20 @@ impl ViaObject {
     #[must_use]
     pub fn asked(&self) -> Option<String> {
         match (&self.asked_at, &self.asked_in) {
-            (Some(key), _) => Some(format!("asked once at claim {key}")),
+            (Some(key), Some(name)) => Some(format!("asked once at claim {key} and together in setting {name}")),
+            (Some(key), None) => Some(format!("asked once at claim {key}")),
             (None, Some(name)) => Some(format!("asked together in setting {name}")),
             (None, None) => None,
         }
     }
 
-    /// Renders what the relation borrows as a spec writes it: `<object>-><verb>`, or `<object> admits <op>`.
+    /// Renders what the relation borrows as a spec writes it: `<object>-><verb>` or `<object> admits <op>`, and `with the marked`.
     #[must_use]
     pub fn borrowed(&self) -> String {
+        let marked = if self.with_the_marked { " with the marked" } else { "" };
         match &self.admits {
-            Some(op) => format!("{} admits {op}", self.object),
-            None => format!("{}->{}", self.object, self.verb),
+            Some(op) => format!("{} admits {op}{marked}", self.object),
+            None => format!("{}->{}{marked}", self.object, self.verb),
         }
     }
 }
@@ -1328,6 +1373,9 @@ impl PermNode {
 pub struct External {
     pub name: String,
     pub arg_types: Vec<String>,
+    /// `external predicate <name>(...) stable`: the adopter's function is `STABLE` or `IMMUTABLE`, which the SQL checks where it
+    /// is applied, so a rule that calls it can go into a function of its own.
+    pub stable: bool,
     pub pos: Pos,
 }
 
@@ -1529,6 +1577,8 @@ pub enum Builtin {
     RowNull(String),
     /// `@kept(<column>, …)`: true of a written row whose columns hold what the stored row holds.
     Kept(Vec<String>),
+    /// `@kept(all except <column>, …)`: true of a written row whose every other column holds what the stored row holds.
+    KeptExcept(Vec<String>),
     /// `@listed(<projection>, <column>)`: true of a row whose column holds the key of a row the projection answers.
     Listed {
         projection: String,
@@ -1565,6 +1615,12 @@ pub enum Builtin {
         exclusion: String,
         access: String,
         anyone: bool,
+    },
+    /// `@excluded(<exclusion>, <access>, except beneath)`: as `@excluded`, leaving out the exclusions kept beneath where
+    /// the caller stands.
+    ExcludedExceptBeneath {
+        exclusion: String,
+        access: String,
     },
     Other(String),
 }
@@ -1628,6 +1684,7 @@ impl Builtin {
             Builtin::Row { col, val } => format!("@row({col}, {})", quote(val)),
             Builtin::RowNull(col) => format!("@row({col}, null)"),
             Builtin::Kept(cols) => format!("@kept({})", cols.join(", ")),
+            Builtin::KeptExcept(cols) => format!("@kept(all except {})", cols.join(", ")),
             Builtin::Listed { projection, col } => format!("@listed({projection}, {col})"),
             Builtin::RowHolds { col, claim } => format!("@row({col} holds claim {claim})"),
             Builtin::RowContains { col, claim } => format!("@row({col} contains claim {claim})"),
@@ -1636,6 +1693,7 @@ impl Builtin {
             Builtin::Nearest { lookup, col, claim } => format!("@nearest({lookup}, {col} from claim {claim})"),
             Builtin::Unexcluded { exclusion, why } => format!("@unexcluded({exclusion}, \"{why}\")"),
             Builtin::Excluded { exclusion, access, anyone } => format!("@excluded({exclusion}, {access}{})", if *anyone { ", anyone" } else { "" }),
+            Builtin::ExcludedExceptBeneath { exclusion, access } => format!("@excluded({exclusion}, {access}, except beneath)"),
             Builtin::Session(None) | Builtin::AppScope(_) | Builtin::Other(_) => format!("@{}", self.name()),
         }
     }
@@ -1663,10 +1721,10 @@ impl Builtin {
             Builtin::Gone { .. } => "gone",
             Builtin::HoldsEvery { .. } => "holds_every",
             Builtin::Row { .. } | Builtin::RowNull(_) => "row",
-            Builtin::Kept(_) => "kept",
+            Builtin::Kept(_) | Builtin::KeptExcept(_) => "kept",
             Builtin::Listed { .. } => "listed",
             Builtin::Nearest { .. } => "nearest",
-            Builtin::Excluded { .. } => "excluded",
+            Builtin::Excluded { .. } | Builtin::ExcludedExceptBeneath { .. } => "excluded",
             Builtin::Unexcluded { .. } => "unexcluded",
             Builtin::RowHolds { .. } => "row_holds",
             Builtin::RowContains { .. } => "row_contains",
@@ -1725,6 +1783,15 @@ impl Term {
     pub fn kept_cols(&self) -> &[String] {
         match self.builtin_ref() {
             Some(Builtin::Kept(cols)) => cols,
+            _ => &[],
+        }
+    }
+
+    /// Returns the columns a `@kept(all except …)` term leaves free, empty for any other term.
+    #[must_use]
+    pub fn kept_except(&self) -> &[String] {
+        match self.builtin_ref() {
+            Some(Builtin::KeptExcept(cols)) => cols,
             _ => &[],
         }
     }
@@ -2030,11 +2097,17 @@ impl Term {
         matches!(self.builtin_ref(), Some(Builtin::Excluded { anyone: true, .. }))
     }
 
+    /// Reports whether an `@excluded` term leaves out the exclusions kept beneath where the caller stands.
+    #[must_use]
+    pub fn excluded_except_beneath(&self) -> bool {
+        matches!(self.builtin_ref(), Some(Builtin::ExcludedExceptBeneath { .. }))
+    }
+
     /// Returns the exclusion and the access of an `@excluded` term.
     #[must_use]
     pub fn excluded(&self) -> Option<(&str, &str)> {
         match self.builtin_ref() {
-            Some(Builtin::Excluded { exclusion, access, .. }) => Some((exclusion, access)),
+            Some(Builtin::Excluded { exclusion, access, .. } | Builtin::ExcludedExceptBeneath { exclusion, access }) => Some((exclusion, access)),
             _ => None,
         }
     }

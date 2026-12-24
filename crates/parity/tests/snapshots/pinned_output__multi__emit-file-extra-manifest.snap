@@ -263,7 +263,7 @@ exit: 0
     },
     {
       "object": "function auth.doc_readable(text, text, text, text)",
-      "digest": "830830f42c6697450fedb68983eef327d6a8b831431c73d2c5d5b3ce9b750a64"
+      "digest": "66cc70f8787c9c0a337f1957f5dfdff0044dd9f5f24d9a3f4cf2265111d22ab9"
     },
     {
       "object": "function auth.docs_accessors(text)",
@@ -311,7 +311,7 @@ exit: 0
     },
     {
       "object": "policy acl_update on public.acl",
-      "digest": "154ab0865c168d09d6ec575204677c0e7eb659cfc0cc76e85339049568cd5149"
+      "digest": "5ce6bebc43b3bb30267b3527ee16a3ea0d54da87607cf1b5eac8cb903fe0c074"
     },
     {
       "object": "policy docs_select on public.docs",
@@ -319,7 +319,7 @@ exit: 0
     },
     {
       "object": "policy docs_update on public.docs",
-      "digest": "b97123a7a7ce5977a9403e35977c765ec1d46ecd6b944f12532eb5875788bcb0"
+      "digest": "6d340281fe449697de7e2bcaac5cb46dcae33e7e52df6d5f9ed8ea2fd037de5e"
     },
     {
       "object": "policy notes_select on public.notes",
@@ -327,7 +327,7 @@ exit: 0
     },
     {
       "object": "policy notes_update on public.notes",
-      "digest": "97083d3b98ab4312d2d4db4ab072bf1a0928669b5653dcaf195169d7886f1e74"
+      "digest": "afeb5a77d9616e1c4b6be796410aa20c05992feb9c893d9a21fb2e8c4d60de10"
     },
     {
       "object": "rls public.acl",

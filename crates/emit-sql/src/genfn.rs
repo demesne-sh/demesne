@@ -23,6 +23,12 @@ pub enum Language {
 /// privileges does not outlast applying the SQL.
 pub const POLICY_ROLE: &str = "authenticated";
 
+/// The quote to write `body` in: `usual`, or one that `body` doesn't hold, since a value in it may hold any text.
+fn dollar_tag(usual: &str, body: &str) -> String {
+    let others = (1..).map(|n| format!("$demesne_{n}$"));
+    std::iter::once(usual.to_owned()).chain(others).find(|tag| !body.contains(tag.as_str())).expect("a body holds finitely many")
+}
+
 /// Which roles may execute a definer.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Execute {
@@ -32,6 +38,9 @@ pub enum Execute {
     /// No role but the definer's owner: execute is revoked from PUBLIC and from [`POLICY_ROLE`], and only generated
     /// functions call it.
     Revoked,
+    /// The role every policy is written for, and no other: execute is revoked from PUBLIC and granted to [`POLICY_ROLE`], and only
+    /// policies call it.
+    Policies,
     /// The roles the adopter grants it to: execute is revoked from PUBLIC and from [`POLICY_ROLE`], and the function is an
     /// interface for such a role.
     Grantable,
@@ -52,6 +61,9 @@ impl Execute {
     pub(crate) fn statement(self, function: &str, arg_types: &str) -> String {
         match self {
             Execute::Public => format!("GRANT EXECUTE ON FUNCTION {function}({arg_types}) TO PUBLIC;"),
+            Execute::Policies => {
+                format!("REVOKE EXECUTE ON FUNCTION {function}({arg_types}) FROM PUBLIC;\nGRANT EXECUTE ON FUNCTION {function}({arg_types}) TO {POLICY_ROLE};")
+            }
             Execute::Revoked | Execute::Grantable => format!("REVOKE EXECUTE ON FUNCTION {function}({arg_types}) FROM PUBLIC, {POLICY_ROLE};"),
         }
     }
@@ -200,6 +212,8 @@ pub struct GenFn {
     pub principal_claims: Vec<String>,
     /// What the SQL does before it creates the function.
     pub before: Before,
+    /// A statement over what the body says, which the SQL has Postgres read, and not run, before it creates the function.
+    pub read_first: Option<String>,
 }
 
 impl GenFn {
@@ -222,27 +236,22 @@ impl GenFn {
     #[must_use]
     pub fn create_sql(&self) -> String {
         let returns = if self.returns.is_empty() { "boolean" } else { &self.returns };
-        let mut lang = match self.language {
-            Language::Sql => "sql",
-            Language::Plpgsql => "plpgsql",
+        let (lang, body) = match self.plpgsql_body() {
+            Some(body) => ("plpgsql", body),
+            None => ("sql", if self.raw_body { self.body.clone() } else { format!("  SELECT {};", self.body) }),
         };
-        let mut body = match self.language {
-            Language::Sql => format!("  SELECT {};", self.body),
-            Language::Plpgsql => format!("#variable_conflict use_column\nBEGIN\n  RETURN {};\nEND", self.body),
-        };
-        if self.raw_body {
-            body.clone_from(&self.body);
-        }
-        if !self.arms.is_empty() {
-            lang = "plpgsql";
-            body = self.arms_body();
-        }
         let strict = if self.strict { "STRICT\n" } else { "" };
         let plans = if lang == "plpgsql" { "SET plan_cache_mode = force_generic_plan\n" } else { "" };
         let mut sql = self.before_sql();
+        if let Some(says) = &self.read_first {
+            let read = quote_literal(&format!("PREPARE demesne_read_first AS {says}"));
+            let tag = dollar_tag("$demesne$", &read);
+            writeln!(sql, "DO {tag} BEGIN\n  EXECUTE {read};\n  DEALLOCATE demesne_read_first;\nEND {tag};").expect("fmt::Write for String never fails");
+        }
+        let tag = dollar_tag("$$", &body);
         write!(
             sql,
-            "CREATE OR REPLACE FUNCTION {}.{}({})\nRETURNS {}\nLANGUAGE {}\n{}\n{}SECURITY {}\nSET search_path = {}, pg_temp\n{}AS $$\n{}\n$$;",
+            "CREATE OR REPLACE FUNCTION {}.{}({})\nRETURNS {}\nLANGUAGE {}\n{}\n{}SECURITY {}\nSET search_path = {}, pg_temp\n{}AS {tag}\n{}\n{tag};",
             self.schema(),
             self.name,
             self.sig(),
@@ -266,6 +275,15 @@ impl GenFn {
         sql.push('\n');
         sql.push_str(&self.execute.statement(&format!("{}.{}", self.schema(), self.name), &sig_types(&self.sig())));
         sql
+    }
+
+    /// The body as the SQL writes it, where the function is written in PL/pgSQL.
+    pub(crate) fn plpgsql_body(&self) -> Option<String> {
+        if !self.arms.is_empty() {
+            return Some(self.arms_body());
+        }
+        (self.language == Language::Plpgsql)
+            .then(|| if self.raw_body { self.body.clone() } else { format!("#variable_conflict use_column\nBEGIN\n  RETURN {};\nEND", self.body) })
     }
 
     fn before_sql(&self) -> String {
@@ -409,13 +427,56 @@ pub fn definers_sql(defs: &[GenFn]) -> String {
     b
 }
 
+/// Returns one call of each function in PL/pgSQL that a policy may come to only by a row, after a comment that names it.
+///
+/// A policy's own query asks it of nothing, and Postgres compiles it at a connection's first call. Each is asked of an id that
+/// nothing has, so it answers no. It goes with [`crate::RlsResult::warming_sql`], as the same role and in the same way.
+#[must_use]
+pub fn warming_calls_sql(defs: &[GenFn]) -> String {
+    let is_asked = |d: &&GenFn| d.execute == Execute::Public && d.volatility == Volatility::Stable && d.returns != "trigger" && !d.params.is_empty();
+    let mut out = String::new();
+    for d in defs.iter().filter(is_asked).filter(|d| d.plpgsql_body().is_some()) {
+        let id = if d.id_type.is_empty() { "text" } else { &d.id_type };
+        let Some(asked) = d.params.iter().map(|p| nothing_has(&p.kind, id)).collect::<Option<Vec<String>>>() else { continue };
+        let name = format!("{}.{}", d.schema(), d.name);
+        writeln!(out, "-- function | {name}\nSELECT * FROM {name}({});", asked.join(", ")).expect("fmt::Write for String never fails");
+    }
+    out
+}
+
+/// A value of the parameter that no row holds, or none for a type nothing is known of.
+fn nothing_has(kind: &ParamKind, id: &str) -> Option<String> {
+    let of_type = |sql_type: &str| match sql_type {
+        "text" => Some("''::text".to_owned()),
+        "uuid" => Some("'00000000-0000-0000-0000-000000000000'::uuid".to_owned()),
+        "bigint" | "integer" => Some(format!("0::{sql_type}")),
+        "jsonb" => Some("'{}'::jsonb".to_owned()),
+        _ => None,
+    };
+    let list = |element: &str| of_type(element).map(|value| format!("ARRAY[{value}]"));
+    match kind {
+        ParamKind::Id => of_type(id),
+        ParamKind::Ids => list(id),
+        ParamKind::Typed(sql_type) => sql_type.strip_suffix("[]").map_or_else(|| of_type(sql_type), list),
+    }
+}
+
 pub(crate) fn grant_edge_exists(edge: &str, conjuncts: &[String]) -> String {
     format!("EXISTS (SELECT 1 FROM {} WHERE {})", edge, conjuncts.join(" AND "))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Calls, GenFn};
+    use super::{Calls, GenFn, dollar_tag};
+
+    #[test]
+    fn a_body_is_written_in_a_quote_it_does_not_hold() {
+        for (body, tag) in [("a = 'x'", "$$"), ("a = '$'", "$$"), ("a = '$$'", "$demesne_1$"), ("a = '$$' OR a = '$demesne_1$'", "$demesne_2$")] {
+            assert_eq!(dollar_tag("$$", body), tag, "{body}");
+            let made = GenFn { name: "f".into(), body: body.into(), ..Default::default() }.create_sql();
+            assert_eq!(made.matches(tag).count(), 2, "{made}");
+        }
+    }
 
     #[test]
     fn the_functions_a_text_calls_are_those_a_search_for_each_finds() {

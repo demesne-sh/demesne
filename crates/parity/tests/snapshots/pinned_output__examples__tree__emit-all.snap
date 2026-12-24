@@ -217,8 +217,7 @@ CREATE POLICY atlases_select ON public.atlases FOR SELECT TO authenticated
 
 DROP POLICY IF EXISTS atlases_update ON public.atlases;
 CREATE POLICY atlases_update ON public.atlases FOR UPDATE TO authenticated
-    USING ((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') AND space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id') AND folder_id IS NOT DISTINCT FROM (SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id')))
-    WITH CHECK ((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') AND space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id') AND folder_id IS NOT DISTINCT FROM (SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id')));
+    USING ((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') AND space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id') AND folder_id IS NOT DISTINCT FROM (SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id')));
 
 DROP POLICY IF EXISTS banners_select ON public.banners;
 CREATE POLICY banners_select ON public.banners FOR SELECT TO authenticated
@@ -250,8 +249,7 @@ CREATE POLICY folders_select ON public.folders FOR SELECT TO authenticated
 
 DROP POLICY IF EXISTS folders_update ON public.folders;
 CREATE POLICY folders_update ON public.folders FOR UPDATE TO authenticated
-    USING ((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') AND space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id') AND ((((SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id') IS NULL OR id IN (SELECT auth.paths_descendants((SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id'))))))))
-    WITH CHECK ((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') AND space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id') AND ((((SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id') IS NULL OR id IN (SELECT auth.paths_descendants((SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id'))))))));
+    USING ((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') AND space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id') AND ((((SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id') IS NULL OR id IN (SELECT auth.paths_descendants((SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id'))))))));
 
 DROP POLICY IF EXISTS ledgers_select ON public.ledgers;
 CREATE POLICY ledgers_select ON public.ledgers FOR SELECT TO authenticated
@@ -259,13 +257,11 @@ CREATE POLICY ledgers_select ON public.ledgers FOR SELECT TO authenticated
 
 DROP POLICY IF EXISTS ledgers_update ON public.ledgers;
 CREATE POLICY ledgers_update ON public.ledgers FOR UPDATE TO authenticated
-    USING ((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id')))
-    WITH CHECK ((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id')));
+    USING ((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id')));
 
 DROP POLICY IF EXISTS ledgers_update_require ON public.ledgers;
 CREATE POLICY ledgers_update_require ON public.ledgers AS RESTRICTIVE FOR UPDATE TO authenticated
-    USING (space_id IS NOT DISTINCT FROM (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id'))
-    WITH CHECK (space_id IS NOT DISTINCT FROM (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id'));
+    USING (space_id IS NOT DISTINCT FROM (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id'));
 
 DROP POLICY IF EXISTS notices_delete ON public.notices;
 CREATE POLICY notices_delete ON public.notices FOR DELETE TO authenticated
@@ -281,8 +277,7 @@ CREATE POLICY notices_select ON public.notices FOR SELECT TO authenticated
 
 DROP POLICY IF EXISTS notices_update ON public.notices;
 CREATE POLICY notices_update ON public.notices FOR UPDATE TO authenticated
-    USING ((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') AND space_id IS NOT DISTINCT FROM (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id')))
-    WITH CHECK ((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') AND space_id IS NOT DISTINCT FROM (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id')));
+    USING ((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') AND space_id IS NOT DISTINCT FROM (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id')));
 
 DROP POLICY IF EXISTS pages_select ON public.pages;
 CREATE POLICY pages_select ON public.pages FOR SELECT TO authenticated
@@ -318,8 +313,7 @@ CREATE POLICY templates_select_require ON public.templates AS RESTRICTIVE FOR SE
 
 DROP POLICY IF EXISTS templates_update ON public.templates;
 CREATE POLICY templates_update ON public.templates FOR UPDATE TO authenticated
-    USING ((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') AND space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id') AND ((((SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id') IS NULL OR folder_id IN (SELECT auth.paths_descendants((SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id'))))))))
-    WITH CHECK ((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') AND space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id') AND ((((SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id') IS NULL OR folder_id IN (SELECT auth.paths_descendants((SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id'))))))));
+    USING ((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') AND space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id') AND ((((SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id') IS NULL OR folder_id IN (SELECT auth.paths_descendants((SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id'))))))));
 
 DROP POLICY IF EXISTS themes_select ON public.themes;
 CREATE POLICY themes_select ON public.themes FOR SELECT TO authenticated

@@ -213,3 +213,23 @@ fn a_window_ordered_by_a_column_that_may_be_null_is_named() {
     assert_eq!(warned("window by made timestamptz, id text", Nullability::NotNull), [] as [String; 0]);
     assert_eq!(warned("sample 20", Nullability::Nullable), [] as [String; 0]);
 }
+
+#[test]
+fn a_kept_column_needs_the_key_its_stored_row_is_found_by() {
+    let spec = |table: &str, clause: &str| {
+        demesne_syntax::parse(&format!(
+            "topology {{ level estate }}\nsubject member {{ anchor estate; reach self; identifies sub; roles none }}\nobject tally {{\n  table {table}\n  scoped estate\n  permission view = @scoped @rls maps select\n  permission edit = @scoped @rls maps update\n{clause}}}\n"
+        ))
+        .expect("the spec parses")
+    };
+    let mut sc = Schema::new();
+    for col in ["estate_id", "sent", "lane"] {
+        sc.add_column("tallies", col, "text", Nullability::Nullable);
+    }
+    let held = "  require written update = @kept(lane)\n";
+    let lacking = refusals(&spec("tallies", held), &sc);
+    assert_eq!(lacking.len(), 1, "{lacking:?}");
+    assert!(lacking[0].contains("`@kept` finds the stored row") && lacking[0].contains("no column \"id\""), "{lacking:?}");
+    assert!(refusals(&spec("tallies pk (sent, lane)", held), &sc).is_empty(), "the table's own key is named");
+    assert!(refusals(&spec("tallies", ""), &sc).is_empty(), "no column is kept, so no row is looked for");
+}

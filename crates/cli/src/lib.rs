@@ -21,7 +21,7 @@ USAGE:
   demesne explain <spec.demesne>... <object> <verb> --id <id> --claims <file> [--format json]
                                                explain a read through live RLS; uses DATABASE_URL
   demesne emit     <spec.demesne>... [kind]    print generated SQL
-                                               kind: rls|definers|enablement|triggers|pdp|all (default all)
+                                               kind: rls|definers|enablement|triggers|warming|pdp|all (default all)
                                                manifest: JSON record of every object the SQL creates
                                                migrate <manifest.json>: all, then exact drops of what that
                                                             manifest's surface had and this spec no longer emits
@@ -48,6 +48,9 @@ USAGE:
                                                --grantee names a role you grant the manifest's grantable
                                                functions to, whose grants of them are not drift
   demesne coverage <spec.demesne> <dsn> [--exit-code]   ungoverned tables (no object → no RLS); --exit-code fails (exit 1) if any (CI guard)
+  demesne call     <spec.demesne> <dsn>        call a copy of every function the spec compiles to, through every branch, and fail
+                                               (exit 1) on any that names a column, table, function or type the database
+                                               lacks; rolled back, but run it on a database nobody is using
   demesne version                              print the build version
 
 <spec.demesne>... is a spec in one file, or in several, given in order: each file may refer to what the
@@ -188,7 +191,7 @@ pub fn finish(out: Out, res: R) -> Output {
     }
 }
 
-pub const LIVE_COMMANDS: &[&str] = &["introspect", "scaffold", "check", "diff", "coverage", "explain"];
+pub const LIVE_COMMANDS: &[&str] = &["introspect", "scaffold", "check", "diff", "coverage", "call", "explain"];
 
 pub const NATIVE_COMMANDS: &[&str] = &["visualise", "visualize"];
 
@@ -377,6 +380,11 @@ fn cmd_emit(out: &mut Out, files: &dyn Files, args: &[String]) -> R {
         "definers" => emit_definers_sql(out, &sql),
         "rls" | "policies" => emit_rls_sql(out, &sql),
         "enablement" => emit_enablement_sql(out, &sql),
+        "warming" => {
+            out.print(&sql.emit_rls().map_err(|e| e.to_string())?.warming_sql());
+            out.print(&demesne_emit_sql::warming_calls_sql(&sql.emit_definers().map_err(|e| e.to_string())?));
+            Ok(())
+        }
         "triggers" => {
             out.print(&sql.triggers_sql());
             Ok(())
@@ -392,7 +400,7 @@ fn cmd_emit(out: &mut Out, files: &dyn Files, args: &[String]) -> R {
             out.print(&script(sql.migration(&previous_manifest(files, &rest)?).map_err(|e| e.to_string())?, transaction));
             Ok(())
         }
-        other => Err(format!("unknown emit kind {} (rls|definers|enablement|triggers|pdp|all|manifest|migrate)", quote(other))),
+        other => Err(format!("unknown emit kind {} (rls|definers|enablement|triggers|warming|pdp|all|manifest|migrate)", quote(other))),
     }
 }
 

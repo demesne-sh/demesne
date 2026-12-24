@@ -253,7 +253,7 @@ exit: 0
     },
     {
       "object": "policy assets_update on public.assets",
-      "digest": "5c49ed8b77e24502e0d42f406b4484d329318f7e9465df104a079906b1e58764"
+      "digest": "a13a6f1b8310c4539ab1fe243e489e478c7ea77bd398598bff29039e3fd53db1"
     },
     {
       "object": "policy spaces_select on public.spaces",
@@ -261,7 +261,7 @@ exit: 0
     },
     {
       "object": "policy spaces_update on public.spaces",
-      "digest": "3ca06b257b59e7c07cf497f569d83626a7467294810fef18ead9b15bb8356893"
+      "digest": "bbef38f8ea63855c2ea5ad53c2c3f30a8b559ec39b262ac2cff1e226a75d5e00"
     },
     {
       "object": "rls public.assets",

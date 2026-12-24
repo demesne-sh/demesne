@@ -61,6 +61,9 @@ and bound the `mint(claims)` result.
   identity, so it gets no `can`, `listResources`, or `checkMany`. The generated code
   lists it in a banner. Check those rows through a related object or your own
   predicate.
+  `@kept` finds such a row by every column of the key. Every other term that finds a
+  row by its key takes a column `id`, and `validate` warns where the SQL does so: that
+  is right only where the table has one and it is unique.
 - *Admission filters.* `holds` bakes in the generic active-assignment read. When
   you need adopter filters such as disabled roles or scoped grants, use the
   `assignmentsSQL` + `resolveHeld` seam instead: run your own filtered read, then

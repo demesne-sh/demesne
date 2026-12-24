@@ -1,4 +1,7 @@
-use demesne_syntax::{Builtin, DeclaredScope, Object, Perm, PermNode, Pos, Quantifier, Relation, Repr, Require, Term, TermKind, ViaGrant};
+use demesne_syntax::{
+    Admit, Builtin, DeclaredScope, Object, PassedOn, Perm, PermNode, Pos, Quantifier, Relation, Repr, Require, Term, TermKind, ViaGrant, ViaObject,
+};
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 pub const ORDERED_TABLE_OPS: [&str; 4] = ["select", "insert", "update", "delete"];
@@ -109,6 +112,13 @@ pub fn object_uses_store_manage(o: &Object) -> bool {
 #[must_use]
 pub fn object_select_perm(o: &Object) -> Option<&Perm> {
     o.perms.iter().find(|pm| pm.maps() == "select")
+}
+
+#[must_use]
+pub fn reads_except_beneath(obj: &Object) -> bool {
+    object_select_policy_perm(obj)
+        .and_then(|pm| obj.require_for(&pm.verb))
+        .is_some_and(|rq| rq.tree.leaves_deep().into_iter().any(Term::excluded_except_beneath))
 }
 
 #[must_use]
@@ -241,14 +251,57 @@ pub fn reached_through(o: &Object, through: &str, cut: Cut<'_>, followed: &[&str
     cut_object(o, cut, followed, Some(through))
 }
 
+/// Returns the object's relations marked `never passed on`, in the order written.
+#[must_use]
+pub fn never_passed_on(o: &Object) -> Vec<&str> {
+    o.relations.iter().filter(|r| r.passed_on == PassedOn::Never).map(|r| r.name.as_str()).collect()
+}
+
+/// Returns the object with its relations marked `never passed on` answering no, its compositions kept: what another row can reach of it.
+#[must_use]
+pub fn as_a_hop_asks_it(o: &Object) -> Object {
+    let cut = Cut { upper: false, positive: CutAt::Keep, negative: CutAt::Keep, given: None };
+    let own = never_passed_on(o);
+    let pruning = Pruning { comp: &[], own: &own, cut, through: None };
+    let mut cp = pruned_object(o, pruning);
+    cp.admits = o
+        .admits
+        .iter()
+        .filter_map(|arm| match pruned_branches(&arm.tree, pruning, cut.root()) {
+            Pruned::Kept(tree) => Some(Admit { tree, ..arm.clone() }),
+            Pruned::Always => Some(arm.clone()),
+            Pruned::Never => None,
+        })
+        .collect();
+    cp
+}
+
+/// Returns the object as another object's rule asks it: as it stands where it marks nothing, or as [`as_a_hop_asks_it`] cuts it.
+#[must_use]
+pub fn as_another_asks_it(o: &Object) -> Cow<'_, Object> {
+    if never_passed_on(o).is_empty() { Cow::Borrowed(o) } else { Cow::Owned(as_a_hop_asks_it(o)) }
+}
+
+/// Returns the object as the borrow asks it: whole where it says `with the marked`.
+#[must_use]
+pub fn as_borrowed<'a>(o: &'a Object, vo: &ViaObject) -> Cow<'a, Object> {
+    if vo.with_the_marked { Cow::Borrowed(o) } else { as_another_asks_it(o) }
+}
+
 fn cut_object(o: &Object, cut: Cut<'_>, followed: &[&str], through: Option<&str>) -> Object {
     let comp: Vec<&str> = cut_relations(o, cut).into_iter().filter(|name| !followed.contains(name)).collect();
-    let pruning = Pruning { comp: &comp, cut, through };
-    let mut cp = o.clone();
+    let own = if through.is_some() { never_passed_on(o) } else { Vec::new() };
+    let mut cp = pruned_object(o, Pruning { comp: &comp, own: &own, cut, through });
     if !cut.keeps() && cut.given.is_none() && followed.is_empty() {
         let asked = compositions_asked_for_the_gone(o);
         cp.relations = o.relations.iter().filter(|r| !matches!(r.repr, Repr::Composition(_)) || asked.contains(&r.name.as_str())).cloned().collect();
     }
+    cp
+}
+
+fn pruned_object(o: &Object, pruning: Pruning<'_>) -> Object {
+    let cut = pruning.cut;
+    let mut cp = o.clone();
     cp.perms = o
         .perms
         .iter()
@@ -267,7 +320,7 @@ fn cut_object(o: &Object, cut: Cut<'_>, followed: &[&str], through: Option<&str>
         .requires
         .iter()
         .filter_map(|rq| {
-            if !rq.tree.leaves_deep().iter().any(|t| comp.contains(&t.ident())) {
+            if !rq.tree.leaves_deep().iter().any(|t| pruning.comp.contains(&t.ident()) || pruning.own.contains(&t.ident())) {
                 return Some(rq.clone());
             }
             match pruned_branches(&rq.tree, pruning, cut.root()) {
@@ -304,7 +357,7 @@ pub fn cut_tree(o: &Object, n: &PermNode, cut: Cut<'_>) -> Bounded {
 #[must_use]
 pub fn cut_tree_following(o: &Object, n: &PermNode, cut: Cut<'_>, followed: &[&str]) -> Bounded {
     let comp: Vec<&str> = cut_relations(o, cut).into_iter().filter(|name| !followed.contains(name)).collect();
-    match pruned_branches(n, Pruning { comp: &comp, cut, through: None }, cut.root()) {
+    match pruned_branches(n, Pruning { comp: &comp, own: &[], cut, through: None }, cut.root()) {
         Pruned::Kept(body) => Bounded::Kept(body),
         Pruned::Never => Bounded::Never,
         Pruned::Always => Bounded::Always,
@@ -319,6 +372,8 @@ fn cut_relations<'a>(o: &'a Object, cut: Cut<'_>) -> Vec<&'a str> {
 #[derive(Clone, Copy)]
 struct Pruning<'a> {
     comp: &'a [&'a str],
+    /// The relations that hold for nobody here, whichever way the rule is bounded.
+    own: &'a [&'a str],
     cut: Cut<'a>,
     through: Option<&'a str>,
 }
@@ -394,6 +449,9 @@ impl Bound {
 }
 
 fn pruned_leaf(t: &Term, comp: Pruning<'_>, bound: Bound) -> Pruned {
+    if comp.own.contains(&t.ident()) {
+        return Pruned::Never;
+    }
     if comp.comp.contains(&t.ident()) {
         let at = if bound == comp.cut.root() { comp.widening(t.ident()) } else { comp.cut.negative };
         return match at {

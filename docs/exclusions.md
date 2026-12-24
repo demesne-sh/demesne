@@ -86,6 +86,47 @@ request's too, so one excluded only at its own level is shown to a request at
 another. Use it only where rows may be at no level: `demesne check` warns where
 the table's level columns are never null.
 
+## Where it is kept
+
+Every exclusion that covers a row counts, wherever in a tree of organisations it was
+made. Where somebody above has to see or change what is beneath them all the same, say
+in the declaration where an exclusion is kept:
+
+```text
+kept at space_id through closure paths from claim space_id or claim reach "estate"
+```
+
+`kept at` names the exclusion's column, null for one of the whole estate, and the
+closure of the tree. The first claim says where in the tree the caller stands. The
+second, with its value, says that a caller with no such claim stands above the whole
+tree. The declaration changes nothing by itself. A rule asks for it:
+
+```text
+require view = not @excluded(barred, read, except beneath)
+```
+
+counts every exclusion but those kept strictly beneath where the caller stands. One kept
+where the caller stands counts, and so does one kept above, beside, or at a place the
+tree doesn't hold. **A caller the claims don't place has every exclusion counted**: so
+does one whose first claim is missing or empty and whose second isn't there or has
+another value.
+
+Put the words in the read as well as in the write. Postgres changes only rows the read
+shows, so a write that leaves out what the read counts is refused, unless the read has
+a way in that says `@unexcluded`. The list `scopes for` makes counts what the read
+counts, so it leaves out the same exclusions once each `@excluded` of the read for that
+access says the words. Where only some of them do, it counts every exclusion, and
+`validate` says so.
+
+[The listing of readers](#who-is-listed) does know. It becomes
+`<table>_accessors_conditional`, and somebody left out only by exclusions kept beneath
+some place has a row for each place above all of them, with the claims that say they
+stand there: `{space_id}` with `{top}`, or `{space_id,reach}` with `{"",estate}` for the
+whole estate. The row says what they could read from there. It doesn't say that they
+may stand there: ask that of whatever gives out the claim, and show nobody as a reader
+by a row whose claims they can't have. A table that takes its readers from such an
+object, or from the row it is part of, is refused, since its listing couldn't say it.
+
 ## Whom it names
 
 The person is the request's `sub`, the identity claim of the `person` subject.
@@ -184,11 +225,16 @@ excluded by barred covers "doc" id, "space" space_id through closure paths
 `barred_scopes(p_topic_id)` returns a row of `kind` and `id` for each scope that an
 exclusion of the caller covers, and for everything beneath one that is covered
 through a closure. It is made of the same conditions as the check. It answers for
-the request's person alone and takes nobody's id, and only a role you grant it to
-may call it.
+the request's person alone and takes nobody's id, so the manifest lists it
+`callable`: a query calls it as the caller whose rows it narrows.
 
-Use it to narrow a query and never as the answer: the policy still decides. Four
-things are the query's to keep:
+**Use it as a condition, and never answer it.** It lists the ids of things the caller
+may not know of. Where the claim that lists what they hold is missing, a missing list
+binds here too, so it also lists what an exclusion of somebody else covers, though
+never whom. Ask it only inside a `WHERE`, and keep it out of every column you return,
+every count, every error and every log.
+
+It only narrows: the policy still decides. Four things are the query's to keep:
 
 - **Spare whom the exclusion spares.** The function can't: that is the row's column.
 - **Keep the rows a rule shows anyway**, under `@unexcluded`.

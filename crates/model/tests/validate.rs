@@ -336,12 +336,44 @@ fn rules_on_borrowed_verbs() {
                         "  relation owner:   member via owner_id\n",
                         "  relation owner:   member via owner_id\n  relation child: member via object note->view on note_id\n"
                     )
+                    .replace("permission view = owner + grantee:read", "permission view = owner + grantee:read + child")
                 )
             }),
             "form a cycle through",
             true,
         ),
+        (
+            "a relation back that no permission asks",
+            with(|b| {
+                format!(
+                    "{}object note {{\n  table  notes\n  scoped tenant > project\n  relation parent: member via object doc->view on doc_id\n  permission view = parent @rls maps select\n}}\n",
+                    b.replace(
+                        "  relation owner:   member via owner_id\n",
+                        "  relation owner:   member via owner_id\n  relation child: member via object note->view on note_id\n"
+                    )
+                )
+            }),
+            "form a cycle",
+            false,
+        ),
+        ("a part asks its whole, which asks the object's other permission", parts("part->edit", "owner", ""), "form a cycle", false),
+        (
+            "the other permission asks the whole again",
+            parts("part->edit", "whole", ""),
+            "form a cycle through \"part\": part_can_edit, which asks whole_can_changed, which asks part_can_edit",
+            true,
+        ),
+        ("a requirement closes the circle", parts("part->edit", "owner", "require edit = whole + owner"), "form a cycle through", true),
+        ("an admission closes the circle", parts("part admits update", "owner", "admit update = @within(tenant) and whole"), "form a cycle through", true),
     ]);
+}
+
+fn parts(itself: &str, edit: &str, beside: &str) -> Vec<String> {
+    with(|b| {
+        format!(
+            "{b}object whole {{\n  table  parts\n  scoped tenant > project\n  relation itself: member via object {itself} on id\n  permission changed = itself @rls predicate\n}}\nobject part {{\n  table  parts\n  scoped tenant > project\n  relation owner: member via owner_id\n  relation whole: member via object whole->changed on whole_id\n  permission view = owner @rls maps select\n  permission edit = {edit} @rls maps update\n  permission add = whole @rls maps insert\n  {beside}\n}}\n"
+        )
+    })
 }
 
 #[test]

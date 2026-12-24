@@ -1,6 +1,8 @@
 #![doc = "Live-database support for demesne: introspection into a `Schema`, the drift `diff` reports, the schema traps, the global-assignment audit and the RLS role check."]
 #![forbid(unsafe_code)]
 
+mod branches;
+mod called;
 mod connect;
 mod drift;
 mod dsn;
@@ -9,12 +11,13 @@ mod explain;
 mod goerr;
 mod lint;
 
+pub use called::{Called, CalledFunction, call_functions};
 pub use connect::connect;
 pub use drift::{Drift, DriftKind, Finding, Grantees, drift};
 pub use dsn::parse_config_dump;
 pub use error::Error;
 pub use explain::{BranchEvidence, PolicyEvidence, ReadExplanation, ReadTarget, RelationshipEvidence, explain_read, explain_read_with_plan};
-pub use lint::{Severity, Trap, schema_traps};
+pub use lint::{Severity, Trap, generated_from_free_columns, keys_of_several_rows, schema_traps};
 
 use demesne_model::{Nullability, Schema};
 use postgres::Client;

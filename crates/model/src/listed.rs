@@ -1,4 +1,4 @@
-use crate::analysis::rels_of;
+use crate::analysis::{never_passed_on, rels_of};
 use demesne_gocompat::quote;
 use demesne_syntax::{Finding, Object, PermNode, Projection, Quantifier, Repr, Spec, Term};
 use std::collections::HashSet;
@@ -74,6 +74,14 @@ fn fault_of(s: &Spec, name: &str) -> Option<String> {
     }
     if key_returned(o, p).is_none() {
         return Some(format!("whose projection doesn't return {}, the key of {}", quote(o.pk()), quote(&o.name)));
+    }
+    let marked = never_passed_on(o);
+    if let Some(t) = p.tree.leaves_deep().into_iter().find(|t| marked.contains(&t.ident())) {
+        return Some(format!(
+            "whose projection asks {}, which {} marks `never passed on`: a listing would show another object's rows by it",
+            quote(t.ident()),
+            quote(&o.name)
+        ));
     }
     asks_a_listing(s, o, &p.tree, &mut HashSet::new())
         .then(|| "whose projection asks a listing itself, by its own rule or by one it borrows: a listing may not ask another".into())

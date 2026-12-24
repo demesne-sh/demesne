@@ -178,6 +178,52 @@ permission may_pass_read = @within(estate) and some r in rules_live … next_len
   composition is followed for, a write's reading included: a write's far end is
   shown to read only where what it is asked shows what reading asks.
 
+**`never passed on`: a relation that lets in at the row and lends nothing on.** A
+composition asks the far row's own rule, so whatever lets a caller into that row lets
+them into what borrows from it. Where one way in is for the row alone, say so:
+
+```
+relation opened: member via object opening->held on id never passed on
+```
+
+`opened` still lets its holder read the row. Reached by any composition of the object,
+with a `path` or without, it holds for nobody, and the far row's other ways in are
+asked as before. **At a hop the term answers no.** It isn't dropped as if it weren't
+there: in `@row(kind, "open") and opened` that would leave the first test alone, and
+let in everybody it holds for. The hops ask a rule of their own, written without these
+terms, and never the one that a plain read of the row asks.
+
+The mark is refused where it would let somebody in, or where a hop would ask the
+relation all the same: under a `not`, inside brackets, in `@session`, on a composition,
+and in a permission that a hop asks by name.
+
+Another object that borrows the row's rule, `via object`, is a hop too: the relation
+answers no there as well, and to a grant table that asks who may edit the row. An
+object that is to pass it on says so:
+
+```
+relation on_doc: doc via object doc->view with the marked on doc_id
+```
+
+`demesne validate` names each borrow `with the marked`, so the list of them is the list
+of what an opening shows beside the row itself; an object written later is shut until it
+says otherwise. A borrow of a permission that only a marked relation gives, by its own rule or
+by its `require`, is refused unless it says so too. Under a `not`, a borrow has to say `with the marked`: left out, whom only
+the marked relation lets in would pass the `not`. A listing of readers through a hop still
+names whom the relation lets into the far row, so `<table>_admits` decides.
+
+What answers for the row itself asks the relation as the row's own policy does:
+`<table>_accessors`, `<table>_accessors_shown` and `<table>_admits`. So whoever it lets
+into a row may be shown who else reads that row.
+
+A projection asks the relation too, since it answers for the object's own rows. So
+`@listed` of a projection whose rule asks a marked relation is refused: another object's
+rows would be shown by it.
+
+A marked borrow has no readers to list by name. An arm that lets somebody in by one alone
+is listed as a row that names nobody and carries the arm's claims, so the arm has to ask a
+`@claim`, such as one that says the caller has openings at all.
+
 **`followed for select`: a chain that asks reading in every rule.** A composition is
 followed for the operation of the rule it stands in: in `require edit` it asks who
 may change the far row, not who reads it. Written after the `path`, or the `slot`

@@ -109,8 +109,8 @@ test, where Postgres asks it once a statement and not once a row.
 
 A way in is taken out only where every path through it needs a value that
 `except` doesn't name, through the rules it borrows too. One that any other
-caller could take stays, as does one that calls an `external predicate`, whose
-volatility the compiler doesn't know, one under a `not`, and a group that reads
+caller could take stays, as does one that calls an `external predicate` not declared
+`stable`, one under a `not`, and a group that reads
 fewer than five claims. The function runs with the caller's rights, as the policy
 does, and is `STABLE`, so it sees the rows the policy sees.
 
@@ -131,6 +131,30 @@ migration that drops the table or changes its columns. Called with a row of any
 other table, it raises an error. A column a policy names
 Postgres refuses to drop; one that only such a function names it doesn't, and the
 next call fails. A function a later spec no longer needs stays until you drop it.
+
+### A large rule kept whole
+
+`outline whole claim job except "none"` moves every rule that reads ten claims or
+more into one function, `auth.<policy>_kept`, for every caller. Postgres sets up
+each claim a policy reads whenever a statement starts, and keeps that with every
+prepared statement of every connection. A function's own plans are made once a
+connection and shared by all its statements.
+
+The function is handed the claims once and the columns the rule reads, never the
+whole row, whose large values Postgres would have to fetch. It asks one question: is the
+rule true? It looks at the ways in that need nothing but the row and the claims,
+goes straight to those of the caller's own `job`, and calls another function only
+when those say no. What needs no row, such as the rights a member holds, is asked
+once a statement, by `auth.<policy>_kept_told`, and only when a row needs it. A
+column that every way in holds equal to a claim stays in the policy too, where an
+index can serve it. Who is admitted doesn't change.
+
+It costs more than the policy's own text where a statement reads many rows its
+caller may not see. A rule stays in its policy where it reads a system column,
+asks `@kept`, or calls an `external predicate` not declared `stable`; `demesne
+validate` names each, with the claims it reads. The other terms above, on `USAGE`,
+and the `record`, hold here too. A column the rule reads is named in the policy, so
+Postgres refuses to drop it.
 
 Refused: a claim that names a level, a subject or the caller's kind; an empty
 value or one named twice; and a line that takes nothing out.
@@ -180,7 +204,9 @@ id**, the `source` that admitted it, and the claims a caller's request must
 carry to be admitted: every one of them, the i-th key with the i-th value. A
 value read from the row, such as a scope column under `@within`, is that column's
 value. A row that needs no claim, such as `@public` or a `mode` on its own, has
-NULL arrays.
+NULL arrays. One kind of row names both a principal and claims: somebody an
+exclusion leaves out unless they stand above it
+([where it is kept](exclusions.md#where-it-is-kept)).
 
 Where the term carries a test against the **row**, the row is anchored on it and
 appears only when it actually holds — a `mode` row shows up on a public row and
@@ -217,6 +243,11 @@ carry the claim" is no more enumerable than everyone who does. This is not
 extended to the other claim-side builtins: `@app_scope` *gates* the role branch,
 so negating it is not a conjunct that lifts out cleanly, and `not @app_scope`
 still fails closed.
+
+So is an `or` beside other conjuncts in which **nobody** is named: every term of it
+tests the request or the row, or borrows a permission made of nothing else, such as
+`not waiting`, where another table says what waits. Whom the other conjuncts name is
+listed, and `<table>_admits` says whether the row is one they read.
 
 A `via object` **borrow** of a permission that lists conditionally makes the
 borrower's listing conditional too. The readers the permission names are listed
@@ -341,6 +372,7 @@ spec line makes yours to call:
 - `projection <name>`: the columns of the rows the caller's select admits;
 - `check <verb> as <name>(<key> …)`: whether the caller passes a
   predicate-only permission on the row the key names;
+- an exclusion's `scopes for <access> as <name>`: the scopes the caller is kept from;
 - `<principal>_can_access_<object>`, for a `@kernel` permission;
 - `<flat>_resources()`, which the generated app surface reads to list an
   object whose select is one materialized group;
@@ -376,7 +408,7 @@ differs live, in either direction, and, as `GRANTED`, each other role that may
 run a function the SQL revokes (see `diff` above).
 
 **The manifest says who may run each function.** `demesne emit … manifest`
-puts every function the SQL creates in exactly one of four lists:
+puts every function the SQL creates in exactly one of these lists:
 
 - `callable`: a spec line makes it yours to call, as listed above;
 - `grantable`: PUBLIC may not run it, and it is yours to grant to a role of
@@ -392,7 +424,12 @@ puts every function the SQL creates in exactly one of four lists:
   is one a policy or a generated check calls as the caller, or a trigger's
   function, whose `EXECUTE` Postgres checks when the trigger is created, not
   when it fires;
-- `revoked`: PUBLIC may not run it, and only the generated functions call it.
+- `revoked`: PUBLIC may not run it, and only the generated functions call it;
+- `for_policies`, there only where the spec keeps large rules in functions
+  (`outline whole`): PUBLIC may not run it, and the SQL grants it to
+  `authenticated`, since a policy calls it as the caller. If you set privileges
+  from the manifest yourself, grant these to `authenticated`: without the grant
+  Postgres refuses every statement on the policy's table.
 
 Code of your own calls what `callable` lists, and what `grantable` lists from a
 role you granted it to. The compiler refuses a spec whose policy or generated

@@ -28,6 +28,8 @@ use std::fmt::Write as _;
 
 type R<T> = Result<T, String>;
 
+pub(crate) const READ_OP: &str = "select";
+
 const ARMS: [(&str, &str); 3] = [("read", "select"), ("write", "update"), ("delete", "delete")];
 
 pub(crate) fn mapped<'a>(obj: &'a Object, op: &str) -> Option<&'a Perm> {
@@ -402,6 +404,23 @@ fn required_fn(obj: &Object, asked: RowRule<'_>, upper: bool) -> String {
     format!("{}_{what}{}", obj.name, if upper { "_upper" } else { "" })
 }
 
+/// How many rows of a set are asked at once.
+const PART: usize = 5000;
+
+pub(crate) fn among_fn(asked: &str) -> String {
+    format!("{asked}_among")
+}
+
+fn chains_taken_through(obj: &Object) -> impl Iterator<Item = (&Object, &ViaComposition)> {
+    let taken = obj.projections.iter().filter_map(|p| p.through());
+    taken.filter_map(move |through| {
+        obj.relations.iter().find_map(|r| match &r.repr {
+            Repr::Composition(vc) if r.name == through.relation => Some((obj, vc)),
+            _ => None,
+        })
+    })
+}
+
 fn kept_plan(f: &mut GenFn) {
     if f.language != Language::Sql || !f.arms.is_empty() {
         return;
@@ -587,7 +606,7 @@ impl<'a> Sql<'a> {
         Ok(())
     }
 
-    fn refuse_the_name(&self, defs: &mut Definers, obj: &Object, name: &str) -> R<()> {
+    pub(crate) fn refuse_the_name(&self, defs: &mut Definers, obj: &Object, name: &str) -> R<()> {
         if name.len() > NAME_BYTES {
             return Err(format!(
                 "object {}: a hop asks {name}, whose name is {} bytes, and Postgres cuts a name at {NAME_BYTES}",
@@ -601,7 +620,101 @@ impl<'a> Sql<'a> {
         Ok(())
     }
 
+    /// The function that says which rows of a set the far row's own permission lets in, where the chain asks one.
+    pub(crate) fn far_rows_asked(&self, obj: &Object, vc: &ViaComposition, op: &str) -> Option<String> {
+        vc.asked_for(op).map(|verb| format!("{}.{}", self.s.definer_schema(), among_fn(&required_fn(obj, RowRule::Passes { verb, op }, false))))
+    }
+
+    /// Emits, for each chain a projection takes its rows through, the far rows' own permission asked of a set.
+    pub(crate) fn def_emit_asked_of_a_set(&self, defs: &mut Definers, virt: &Virtual) -> R<()> {
+        for (obj, vc) in self.s.objects.iter().flat_map(chains_taken_through) {
+            self.def_emit_far_rows_asked(defs, (obj, vc), virt)?;
+        }
+        Ok(())
+    }
+
+    fn def_emit_far_rows_asked(&self, defs: &mut Definers, (obj, vc): (&Object, &ViaComposition), virt: &Virtual) -> R<()> {
+        let Some(verb) = vc.asked_for(READ_OP) else { return Ok(()) };
+        let asked = RowRule::Passes { verb, op: READ_OP };
+        let name = among_fn(&required_fn(obj, asked, false));
+        if defs.fns.iter().any(|f| f.name == name) {
+            return Ok(());
+        }
+        self.refuse_the_name(defs, obj, &name)?;
+        defs.fns.push(self.per_call().asked_of_a_set(obj, asked, name, virt)?);
+        Ok(())
+    }
+
+    /// Emits each chain that `rule` asks of a set of `obj`'s rows, and returns what is written before the rule so that
+    /// each is asked once.
+    pub(crate) fn def_emit_chains_asked_of_a_set(&self, defs: &mut Definers, (obj, named): (&Object, &str), rule: &str, virt: &Virtual) -> R<Vec<String>> {
+        let (table, mut before) = (&obj.table, Vec::new());
+        for r in &obj.relations {
+            let Repr::Composition(vc) = &r.repr else { continue };
+            let name = among_fn(&self.composition_fn(obj, r));
+            if !rule.contains(&format!("FROM {name} s)")) {
+                continue;
+            }
+            before.push(format!(
+                "{name} AS MATERIALIZED (SELECT * FROM {}.{name}(ARRAY(SELECT DISTINCT {} FROM {table} WHERE {table}.{} = ANY(ARRAY({named})))))",
+                self.s.definer_schema(),
+                asked_by(table, vc, obj.pk()),
+                obj.pk()
+            ));
+            if defs.fns.iter().any(|f| f.name == name) {
+                continue;
+            }
+            self.refuse_the_name(defs, obj, &name)?;
+            defs.fns.push(self.chain_asked_of_a_set((obj, r, vc), name, virt)?);
+            self.def_emit_far_rows_asked(defs, (obj, vc), virt)?;
+        }
+        Ok(before)
+    }
+
+    fn asked_of_a_set(&self, obj: &Object, asked: RowRule<'_>, name: String, virt: &Virtual) -> R<GenFn> {
+        let rule = self.row_rule_asked(obj, asked, &name, virt)?;
+        Ok(self.set_fn(obj, &rule, name))
+    }
+
+    /// The function `name` that says which rows of a set `rule` lets in.
+    pub(crate) fn set_fn(&self, obj: &Object, rule: &str, name: String) -> GenFn {
+        let (table, pk, ids, ty) = (&obj.table, obj.pk(), format!("p_{}_ids", obj.name), self.s.id_type());
+        let shown = format!(
+            "unnest(ARRAY(SELECT {table}.{pk}::{ty} FROM {table} WHERE {table}.{pk} = ANY({ids}[demesne_from:demesne_from + {}]) AND ({rule})))",
+            PART - 1
+        );
+        let body = format!(
+            "#variable_conflict use_column
+BEGIN
+  -- An id left out is refused, gone or unknown alike.
+  FOR demesne_from IN 1..cardinality({ids}) BY {PART} LOOP
+    RETURN QUERY SELECT {};
+  END LOOP;
+END",
+            self.call_body(&shown, None)
+        );
+        GenFn {
+            name,
+            params: vec![Param::ids(ids)],
+            returns: format!("SETOF {ty}"),
+            body,
+            raw_body: true,
+            language: Language::Plpgsql,
+            strict: true,
+            execute: Execute::Revoked,
+            ..Default::default()
+        }
+    }
+
     fn required_definer(&self, obj: &Object, asked: RowRule<'_>, name: String, virt: &Virtual) -> R<GenFn> {
+        let rule = self.row_rule_asked(obj, asked, &name, virt)?;
+        let undecided = if self.bounds_above() { " IS NOT FALSE" } else { "" };
+        let row = format!("p_{}_id", obj.name);
+        let body = format!("EXISTS (SELECT 1 FROM {table} WHERE {table}.{} = {row} AND ({rule}){undecided})", obj.pk(), table = obj.table);
+        Ok(GenFn { name, params: vec![Param::id(row)], body: self.call_body(&body, None), strict: true, ..Default::default() })
+    }
+
+    fn row_rule_asked(&self, obj: &Object, asked: RowRule<'_>, name: &str, virt: &Virtual) -> R<String> {
         let rule = match asked {
             RowRule::Passes { verb, op } => self.object_verb_predicate_for(obj, verb, op, virt)?,
             RowRule::Require(op) => match mapped(obj, op) {
@@ -618,10 +731,7 @@ impl<'a> Sql<'a> {
         if rule.is_empty() {
             return Err(format!("object {}: a hop asks {name}, which would ask nothing", quote(&obj.name)));
         }
-        let undecided = if self.bounds_above() { " IS NOT FALSE" } else { "" };
-        let row = format!("p_{}_id", obj.name);
-        let body = format!("EXISTS (SELECT 1 FROM {table} WHERE {table}.{} = {row} AND ({rule}){undecided})", obj.pk(), table = obj.table);
-        Ok(GenFn { name, params: vec![Param::id(row)], body: self.call_body(&body, None), strict: true, ..Default::default() })
+        Ok(rule)
     }
 
     pub(crate) fn def_emit_composition(&self, defs: &mut Definers, virt: &Virtual) -> R<()> {
@@ -773,10 +883,7 @@ impl<'a> Sql<'a> {
         if pred.is_empty() {
             return Err(format!("object {} composition relation {}: object has no cascadable @rls verb predicate", quote(&obj.name), quote(&r.name)));
         }
-        let asked = vc.asked_for(op).map_or_else(String::new, |verb| {
-            format!(" AND ({}.{}({}.{}))", self.s.definer_schema(), required_fn(obj, RowRule::Passes { verb, op }, false), obj.table, obj.pk())
-        });
-        Ok(format!("({pred}){asked}"))
+        Ok(format!("({pred})"))
     }
 
     fn ancestor_admits(
