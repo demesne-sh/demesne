@@ -212,7 +212,7 @@ pub struct GenFn {
     pub principal_claims: Vec<String>,
     /// What the SQL does before it creates the function.
     pub before: Before,
-    /// A statement over what the body says, which the SQL has Postgres read, and not run, before it creates the function.
+    /// A statement over what the body says, for Postgres to read and not run once every function stands: see [`GenFn::read_sql`].
     pub read_first: Option<String>,
 }
 
@@ -243,11 +243,6 @@ impl GenFn {
         let strict = if self.strict { "STRICT\n" } else { "" };
         let plans = if lang == "plpgsql" { "SET plan_cache_mode = force_generic_plan\n" } else { "" };
         let mut sql = self.before_sql();
-        if let Some(says) = &self.read_first {
-            let read = quote_literal(&format!("PREPARE demesne_read_first AS {says}"));
-            let tag = dollar_tag("$demesne$", &read);
-            writeln!(sql, "DO {tag} BEGIN\n  EXECUTE {read};\n  DEALLOCATE demesne_read_first;\nEND {tag};").expect("fmt::Write for String never fails");
-        }
         let tag = dollar_tag("$$", &body);
         write!(
             sql,
@@ -275,6 +270,16 @@ impl GenFn {
         sql.push('\n');
         sql.push_str(&self.execute.statement(&format!("{}.{}", self.schema(), self.name), &sig_types(&self.sig())));
         sql
+    }
+
+    /// Returns the block that has Postgres read each condition of the body, so that a wrong name in one is refused as the SQL is
+    /// laid. It goes after every function the body calls, and two that call each other can't each come after the other: so
+    /// [`definers_sql`] writes these blocks after all the functions.
+    #[must_use]
+    pub fn read_sql(&self) -> Option<String> {
+        let read = quote_literal(&format!("PREPARE demesne_read_first AS {}", self.read_first.as_ref()?));
+        let tag = dollar_tag("$demesne$", &read);
+        Some(format!("DO {tag} BEGIN\n  EXECUTE {read};\n  DEALLOCATE demesne_read_first;\nEND {tag};\n"))
     }
 
     /// The body as the SQL writes it, where the function is written in PL/pgSQL.
@@ -417,12 +422,17 @@ pub(crate) fn order_by_calls(fns: Vec<GenFn>) -> Vec<GenFn> {
     order.into_iter().map(|i| slots[i].take().expect("each function is placed once")).collect()
 }
 
+/// Returns the SQL that creates each function, in the order given, and after them all what [`GenFn::read_sql`] has Postgres read.
 #[must_use]
 pub fn definers_sql(defs: &[GenFn]) -> String {
     let mut b = String::new();
     for d in defs {
         b.push_str(&d.create_sql());
         b.push_str("\n\n");
+    }
+    for read in defs.iter().filter_map(GenFn::read_sql) {
+        b.push_str(&read);
+        b.push('\n');
     }
     b
 }

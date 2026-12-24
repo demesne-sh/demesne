@@ -206,10 +206,13 @@ impl Judged<'_> {
         format!("({})", arms.join(" OR "))
     }
 
-    fn stands_against(&self, sql: &Sql<'_>, person: &str) -> Vec<String> {
+    fn within_the_claims_scope(&self, sql: &Sql<'_>) -> Vec<String> {
         let claims = self.exclusion.scoped.iter().map(|lvl| sql.id_claim(&sql.s.claim_key_for_level(lvl)));
-        let within = self.scope_cols(sql).into_iter().zip(claims).map(|(col, claim)| format!("x.{col} = {claim}"));
-        within.chain(still_stands(self.exclusion)).chain([self.names_the_caller(sql, person)]).collect()
+        self.scope_cols(sql).into_iter().zip(claims).map(|(col, claim)| format!("x.{col} = {claim}")).collect()
+    }
+
+    fn stands_against(&self, sql: &Sql<'_>, person: &str) -> Vec<String> {
+        self.within_the_claims_scope(sql).into_iter().chain(still_stands(self.exclusion)).chain([self.names_the_caller(sql, person)]).collect()
     }
 
     fn holds_everywhere(&self, sql: &Sql<'_>, rs: &RoleStore, person: &str) -> String {
@@ -344,11 +347,7 @@ impl Sql<'_> {
             let uses: Vec<Judged<'_>> = self.s.objects.iter().filter_map(|o| self.excluded_by(o, &x.name)).collect();
             let Some(first) = uses.first() else { continue };
             let person = self.excluded_person(x);
-            out.push(GenFn {
-                name: format!("{}_any", x.name),
-                body: format!("{person} IS NOT NULL AND EXISTS (SELECT 1 FROM {} x WHERE {})", x.table, first.stands_against(self, &person).join(" AND ")),
-                ..Default::default()
-            });
+            out.push(self.whether_any_stands(first, &person));
             let of_anyone: Vec<GenFn> = uses.iter().filter(|j| asks_of_anyone(j.object, &x.name)).map(|j| self.anyones_definer(j)).collect();
             if !of_anyone.is_empty() {
                 out.push(GenFn { name: format!("{}_stands", x.name), body: format!("EXISTS (SELECT 1 FROM {} x)", x.table), ..Default::default() });
@@ -369,6 +368,32 @@ impl Sql<'_> {
             }
         }
         Ok(kept)
+    }
+
+    /// The function that says whether any exclusion stands against the caller, which every rule asks before the row's own.
+    ///
+    /// Where the spec keeps its rules whole, each test runs by itself: one against somebody the claims don't name, or
+    /// where nothing at all is excluded, answers before the caller's roles and memberships are looked at.
+    fn whether_any_stands(&self, judged: &Judged<'_>, person: &str) -> GenFn {
+        let (name, table) = (format!("{}_any", judged.exclusion.name), &judged.exclusion.table);
+        let against = judged.stands_against(self, person).join(" AND ");
+        let body = format!("{person} IS NOT NULL AND EXISTS (SELECT 1 FROM {table} x WHERE {against})");
+        if !self.s.outline.as_ref().is_some_and(|line| line.whole) {
+            return GenFn { name, body, ..Default::default() };
+        }
+        let here = judged.within_the_claims_scope(self);
+        let nothing = if here.is_empty() {
+            String::new()
+        } else {
+            format!("  IF NOT EXISTS (SELECT 1 FROM {table} x WHERE {}) THEN\n    RETURN false;\n  END IF;\n", here.join(" AND "))
+        };
+        GenFn {
+            name,
+            body: format!("#variable_conflict use_column\nBEGIN\n  IF {person} IS NULL THEN\n    RETURN false;\n  END IF;\n{nothing}  RETURN {body};\nEND"),
+            raw_body: true,
+            language: Language::Plpgsql,
+            ..Default::default()
+        }
     }
 
     fn excluded_person(&self, x: &Exclusion) -> String {

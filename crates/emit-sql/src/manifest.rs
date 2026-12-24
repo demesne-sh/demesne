@@ -41,6 +41,8 @@ pub struct Head {
     pub parameters: String,
     /// The return type, such as `boolean`.
     pub returns: String,
+    /// Whether the function answers rows by one query, whose plan the connection keeps, as a projection that `keeps one plan` does.
+    pub one_plan: bool,
     /// The policies that call the function, as `(table, name)`.
     pub policies: BTreeSet<(String, String)>,
 }
@@ -101,7 +103,15 @@ impl Manifest {
             if let Object::Function(sig) = object
                 && let Some((parameters, returns)) = function_head(stmt)
             {
-                heads.insert(sig.clone(), Head { parameters, returns, policies: BTreeSet::new() });
+                heads.insert(
+                    sig.clone(),
+                    Head {
+                        one_plan: returns.starts_with("TABLE(") && stmt.contains("\n#variable_conflict use_column\nBEGIN\n  RETURN QUERY "),
+                        parameters,
+                        returns,
+                        policies: BTreeSet::new(),
+                    },
+                );
             }
         }
         let name_of = |sig: &str| sig.split('(').next().unwrap_or_default().to_string();
@@ -229,12 +239,14 @@ impl Manifest {
         ]);
         if let Some(heads) = &self.heads {
             let head = |(f, h): (&String, &Head)| {
-                Value::Struct(vec![
+                let one_plan = h.one_plan.then(|| ("one_plan".into(), Value::Bool(true)));
+                let said = vec![
                     ("function".into(), Value::str(f.as_str())),
                     ("parameters".into(), Value::str(h.parameters.as_str())),
                     ("returns".into(), Value::str(h.returns.as_str())),
                     ("policies".into(), pairs(&h.policies)),
-                ])
+                ];
+                Value::Struct(said.into_iter().chain(one_plan).collect())
             };
             fields.push(("heads".into(), Value::Array(heads.iter().map(head).collect())));
         }
@@ -464,7 +476,10 @@ fn read_heads(v: &Value) -> Result<BTreeMap<String, Head>, String> {
                     _ => Err("manifest: a head's policy needs a table and a name".to_string()),
                 })
                 .collect::<Result<_, _>>()?;
-            Ok((text(i, "function")?, Head { parameters: text(i, "parameters")?, returns: text(i, "returns")?, policies }))
+            Ok((
+                text(i, "function")?,
+                Head { parameters: text(i, "parameters")?, returns: text(i, "returns")?, one_plan: i.get("one_plan") == Some(&Value::Bool(true)), policies },
+            ))
         })
         .collect()
 }

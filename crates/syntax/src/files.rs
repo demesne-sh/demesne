@@ -150,6 +150,7 @@ fn merge(into: &mut Spec, fragment: Fragment) -> Result<(), Error> {
         changelog,
         extensions,
         proofs,
+        barred,
         outline,
     } = from;
     if let Some(r) = replaces.iter().find(|r| r.kind == Kind::Proof) {
@@ -158,7 +159,11 @@ fn merge(into: &mut Spec, fragment: Fragment) -> Result<(), Error> {
             "a `prove` is not replaced: a later file would change what an earlier one's rules rest on. Change it where it is declared",
         ));
     }
+    if let Some(r) = replaces.iter().find(|r| r.kind == Kind::Barred) {
+        return Err(Error::at(r.pos.line, "a `claim … barred by …` is not replaced: change it where it is declared"));
+    }
     into.proofs.extend(proofs);
+    into.barred.extend(barred);
     into.topology = topology.or(into.topology.take());
     into.claims = claims.or(into.claims.take());
     into.definer_schema = definer_schema.or(into.definer_schema.take());

@@ -1,5 +1,63 @@
 # Changelog
 
+## v22.0.0
+
+### A claim can have a second that keeps out
+
+`claim <claim> barred by <second>` names a claim that says what the caller holds uncut. Where a
+rule keeps a caller out, a test of the first holds by either, and where the second isn't
+said. Where a rule lets one in, the second is never asked and the SQL is the same. See
+`docs/claims.md`. `Spec` in the syntax crate has the field `barred`.
+
+### A kept rule asks about the row the claims name once a statement
+
+A relation `asked once at claim` in a rule that `outline whole claim` keeps was asked again
+for each row of the statement. The rule's `<name>_kept_once` now answers for the row the
+claims name, and the policy hands its answers to the rule. An answer names the row it is of.
+A row that isn't the one named, or that has no answer, is asked about where it stands, so
+nobody is let in who wasn't, or kept out. Only rules with such a relation are written anew,
+and their `<name>_kept` takes one argument more.
+
+### A kept rule can be laid where the functions it asks are new
+
+Before each function of a rule that `outline whole claim` keeps, the SQL had Postgres read what the
+rule says. Where two such rules ask each other, one was read before the function it asks was
+made, and the SQL stopped there on a database without it. Postgres now reads them all after
+the last function. `GenFn::create_sql` no longer holds that block: `GenFn::read_sql` returns
+it, and `definers_sql` writes both.
+
+### A chain can be judged by a permission of its own
+
+`followed for update judged by <permission>` on a composition with a `path` asks that
+permission of the far row and of each hop, in place of the one that maps the operation. See
+`docs/chains.md`. In the syntax crate `ViaComposition` has the field `judged_by`.
+
+### A projection can keep one plan
+
+`projection <name>(…) keeps one plan = …` has each connection plan the projection's query
+once and not on every call. See `docs/projections.md`. `Head` in the manifest has the field
+`one_plan`, and `Projection` in the syntax crate has one of the same name.
+
+### Whether anything is excluded is answered early
+
+Where `outline whole claim` keeps a spec's rules, `<exclusion>_any` answers no as soon as the
+claims name nobody or nothing in the request's scope is excluded, before it reads the
+caller's roles and memberships. Its answers are the same.
+
+### A sample says `all` where every row looked at is shown
+
+It said `some` where one wasn't. The words and their meaning are the same.
+
+### A borrow under a `not` asks its chains by their upper bounds
+
+A borrowed rule that follows a chain past its `nested` counted as a no there, so the `not` let
+the caller in. It is now answered by a function of its own (`…_upper`) whose chains count what
+they can't follow or decide as a yes. So such a `not` now keeps out callers it used to let in:
+those the chain can't judge, a caller with no `sub` among them. The rule's own terms are read as before: a claim the
+caller doesn't carry is a no. A spec whose chain reads a claim that a `prove` line proves is
+no longer refused there. A spec is written anew where such a borrow stands under a `not`, or in
+the rule of a chain that keeps callers out.
+
 ## v21.0.0
 
 ### A large rule can be kept whole in one function

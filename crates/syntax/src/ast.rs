@@ -34,6 +34,8 @@ pub struct Spec {
     pub extensions: Vec<Extension>,
     /// Claims believed only of a caller for whom a permission holds.
     pub proofs: Vec<ClaimProof>,
+    /// Claims a second one stands beside wherever a rule keeps a caller out.
+    pub barred: Vec<BarredClaim>,
     /// The claim whose values open ways in that the policies keep in functions of their own.
     pub outline: Option<Outline>,
 }
@@ -102,6 +104,15 @@ impl Extension {
     pub fn schema(&self) -> &str {
         self.schema.as_deref().unwrap_or("public")
     }
+}
+
+/// `claim <claim> barred by <second>`: where a rule keeps a caller out, a test of the claim holds where either holds, and
+/// where the second isn't said. Where a rule lets one in, the second is never asked.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BarredClaim {
+    pub claim: String,
+    pub second: String,
+    pub pos: Pos,
 }
 
 /// `prove claim <claim> = "<value>" by <object>-><permission> at claim <at>`: wherever a rule reads that value of the
@@ -975,6 +986,9 @@ pub struct ViaComposition {
     /// `followed for <operation>`: the one operation the composition is followed for, whichever rule names it, or `None` where it is
     /// followed for the operation of the rule it stands in.
     pub followed_for: Option<String>,
+    /// `judged by <permission>`: the predicate that judges the row at the far end and each hop of the path, in place of the permission
+    /// that maps the operation the composition is followed for.
+    pub judged_by: Option<String>,
     /// `asks <permission> for <operation>, …`: what the row at the far end is asked for an operation in place of the object's `require`.
     pub asks: Vec<FarEndAsk>,
 }
@@ -2374,6 +2388,8 @@ pub struct Projection {
     /// `where … and …`: how a row must match them, beside the rule that admits it.
     pub matching: Vec<Matching>,
     pub unexcluded: Vec<Unexcluded>,
+    /// `keeps one plan`: the connection plans the function's query once, for every caller.
+    pub one_plan: bool,
     pub tree: PermNode,
     pub pos: Pos,
 }

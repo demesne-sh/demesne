@@ -51,7 +51,7 @@ impl Sql<'_> {
                     child = asked_by(&obj.table, followed.chain, obj.pk()),
                 ));
                 let body = format!(
-                    "  WITH {LOOKED} AS MATERIALIZED ({looked}), {shown} SELECT CASE WHEN (SELECT count(*) FROM {LOOKED}) < {rows} THEN 'few' WHEN EXISTS (SELECT 1 FROM {LOOKED} l WHERE NOT EXISTS (SELECT 1 FROM {SHOWN} s WHERE s.demesne_row = l.demesne_row)) THEN 'some' ELSE 'all' END;"
+                    "  WITH {LOOKED} AS MATERIALIZED ({looked}), {shown} SELECT CASE WHEN (SELECT count(*) FROM {LOOKED}) < {rows} THEN 'few' WHEN (SELECT count(*) FROM {LOOKED} l WHERE l.demesne_row IN (SELECT s.demesne_row FROM {SHOWN} s)) = (SELECT count(*) FROM {LOOKED}) THEN 'all' ELSE 'some' END;"
                 );
                 Ok(vec![GenFn { name: p.name.clone(), params: given().collect(), returns: "text".into(), raw_body: true, body, ..Default::default() }])
             }

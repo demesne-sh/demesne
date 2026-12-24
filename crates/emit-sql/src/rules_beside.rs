@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 const RULE: &str = "demesne_rule";
@@ -15,6 +16,21 @@ impl RulesBeside {
             rules.len() - 1
         });
         format!("{RULE}_{at}")
+    }
+
+    /// Rewrites each rule in the order they were named: `write` is given a rule and the names of those rewritten so
+    /// far that it said yes of, and answers the new text and whether to say yes of this one.
+    pub(crate) fn rewritten(&self, mut write: impl FnMut(&str, &BTreeSet<String>) -> (String, bool)) -> BTreeSet<String> {
+        let mut rules = self.rules.lock().expect("the borrowed rules lock poisoned");
+        let mut said = BTreeSet::new();
+        for (at, rule) in rules.iter_mut().enumerate() {
+            let (text, yes) = write(rule, &said);
+            *rule = text;
+            if yes {
+                said.insert(format!("{RULE}_{at}"));
+            }
+        }
+        said
     }
 
     pub(crate) fn before(&self, query: &str) -> String {

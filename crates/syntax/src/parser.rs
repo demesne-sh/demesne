@@ -1,5 +1,4 @@
 use crate::Error;
-use crate::ast::Outline;
 use crate::ast::{
     Admit, ArgSrc, Beneath, Builtin, Changelog, ClaimProof, ClaimsAccessor, Closure, ClosureBase, CompPath, Comparison, Counted, Covered, DeclaredScope,
     DeclaredSource, ElementsAnswer, ElementsExcept, ElementsFn, ExcludedBy, ExcludedKind, ExcludedScopes, ExcludedUse, Exclusion, ExportParameter, Extension,
@@ -10,6 +9,7 @@ use crate::ast::{
     TrackOwner, Unexcluded, UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant, ViaGroup, ViaMemberIn, ViaObject,
     Vocabulary, WindowColumn,
 };
+use crate::ast::{BarredClaim, Outline};
 use crate::lexer::{Tok, Token, is_plain_identifier, lex, lex_from};
 use demesne_gocompat::quote;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -133,6 +133,7 @@ pub(crate) enum Kind {
     Changelog,
     Extension,
     Proof,
+    Barred,
     Outline,
 }
 
@@ -159,6 +160,7 @@ impl Kind {
             "changelog" => Kind::Changelog,
             "extension" => Kind::Extension,
             "prove" => Kind::Proof,
+            "claim" => Kind::Barred,
             "outline" => Kind::Outline,
             _ => return None,
         })
@@ -186,6 +188,7 @@ impl Kind {
             Kind::Changelog => "changelog",
             Kind::Extension => "extension",
             Kind::Proof => "prove",
+            Kind::Barred => "claim",
             Kind::Outline => "outline",
         }
     }
@@ -210,6 +213,7 @@ impl Kind {
             Kind::Exclusion => s.exclusions.len(),
             Kind::Extension => s.extensions.len(),
             Kind::Proof => s.proofs.len(),
+            Kind::Barred => s.barred.len(),
             Kind::Topology | Kind::Claims | Kind::Definers | Kind::Tables | Kind::Identifiers | Kind::Changelog | Kind::Outline => 0,
         }
     }
@@ -360,6 +364,7 @@ impl Parser {
             "closure" => s.closures.push(self.parse_closure()?),
             "exclusion" => s.exclusions.push(self.parse_exclusion()?),
             "prove" => s.proofs.push(self.parse_proof()?),
+            "claim" => s.barred.push(self.parse_barred()?),
             "outline" => {
                 let line = self.parse_outline()?;
                 if s.outline.is_some() {
@@ -478,6 +483,16 @@ impl Parser {
         self.expect_kw("claim")?;
         let at = self.ident()?;
         Ok(ClaimProof { claim, value, object, verb, at, pos })
+    }
+
+    fn parse_barred(&mut self) -> PResult<BarredClaim> {
+        let pos = self.pos();
+        self.advance();
+        let claim = self.ident()?;
+        self.expect_kw("barred")?;
+        self.expect_kw("by")?;
+        let second = self.ident()?;
+        Ok(BarredClaim { claim, second, pos })
     }
 
     fn parse_outline(&mut self) -> PResult<Outline> {
@@ -1215,6 +1230,10 @@ impl Parser {
         if self.accept_kw("followed") {
             self.expect_kw("for")?;
             vc.followed_for = Some(self.ident()?);
+        }
+        if self.accept_kw("judged") {
+            self.expect_kw("by")?;
+            vc.judged_by = Some(self.ident()?);
         }
         if self.accept_kw("asks") {
             vc.asks = self.parse_far_end_asks()?;
@@ -2376,9 +2395,14 @@ impl Parser {
         while self.is_kw("unexcluded") {
             unexcluded.push(self.parse_unexcluded(false)?);
         }
+        let one_plan = self.accept_kw("keeps");
+        if one_plan {
+            self.expect_kw("one")?;
+            self.expect_kw("plan")?;
+        }
         self.expect(Tok::Eq)?;
         let tree = self.parse_perm_union()?;
-        o.projections.push(Projection { name, columns, given, matching, unexcluded, tree, pos });
+        o.projections.push(Projection { name, columns, given, matching, unexcluded, one_plan, tree, pos });
         Ok(())
     }
 

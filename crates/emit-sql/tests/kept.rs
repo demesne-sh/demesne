@@ -152,11 +152,11 @@ fn a_column_only_tested_for_a_null_is_handed_over_as_the_test() {
 /// Postgres reads a condition of a PL/pgSQL function when a caller first comes to it, so a wrong name in the last of them would lie
 /// there unseen.
 #[test]
-fn postgres_reads_every_condition_of_the_function_before_it_is_made() {
+fn postgres_reads_every_condition_of_the_function_once_it_is_made() {
     let (_, made) = compiled(LINE, &format!("@scoped and (keeper + room + {})", ways()));
-    let sql = made[0].create_sql();
-    let (before, function) = sql.split_once("CREATE OR REPLACE FUNCTION").expect("the function");
-    let read = before.replace("''", "'");
+    let sql = definers_sql(&made[..1]);
+    let (function, after) = sql.split_once("\nDO $demesne$ BEGIN").expect("the block after the function");
+    let read = after.replace("''", "'");
     let asked: Vec<&str> = function
         .split("IF (")
         .skip(1)
@@ -167,6 +167,15 @@ fn postgres_reads_every_condition_of_the_function_before_it_is_made() {
     for test in asked.iter().filter(|test| !test.contains("demesne_opened")) {
         assert!(read.contains(&format!("(({test}) IS TRUE)")), "{test} is read first: {read}");
     }
+}
+
+#[test]
+fn what_postgres_reads_first_comes_after_every_function() {
+    let src = shelf(LINE, &format!("@scoped and (keeper + room + {})", ways()));
+    let sql = definers_sql(&Sql::new(&parse(&src).expect("the spec parses")).emit_definers().expect("the functions compile"));
+    let last_made = sql.rfind("CREATE OR REPLACE FUNCTION").expect("a function");
+    let first_read = sql.find("PREPARE demesne_read_first").expect("a block");
+    assert!(last_made < first_read, "{sql}");
 }
 
 /// A borrowed rule is asked of one row, by its id: the row is read once, and its conditions one after another.
@@ -189,7 +198,7 @@ fn one_row_is_read_once(beside: &str) {
         let src = src(line);
         let s = parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
         let fns = Sql::new(&s).emit_definers().expect("the functions compile");
-        fns.into_iter().find(|f| f.name == "room_can_clearing").unwrap_or_else(|| panic!("the borrow")).create_sql()
+        definers_sql(&[fns.into_iter().find(|f| f.name == "room_can_clearing").unwrap_or_else(|| panic!("the borrow"))])
     };
     let (today, kept) = (made(""), made(LINE));
     assert!(today.contains("EXISTS (SELECT 1 FROM rooms WHERE") && !today.contains("demesne_row"), "{today}");
@@ -348,4 +357,38 @@ fn a_value_that_reads_like_sql_is_asked_word_for_word() {
         let lent = Sql::new(&s).emit_definers().expect("the functions compile").into_iter().find(|f| f.name == "room_can_clearing").expect("the borrow");
         assert!(lent.create_sql().contains("demesne_row") != value.contains('$') && lent.create_sql().contains(&said), "{said}: {}", lent.create_sql());
     }
+}
+
+fn asked_once(rule: &str) -> (String, Vec<GenFn>) {
+    let src = shelf(LINE, rule).replace("on room_id\n", "on room_id asked once at claim room_written\n");
+    let s = parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    let sql = Sql::new(&s);
+    let using = sql.emit_rls().expect("the policies compile").policies.iter().find(|p| p.name == "shelves_select").expect("the select policy").using.clone();
+    (using, sql.emit_definers().expect("the functions compile").into_iter().filter(|f| f.name.contains("_kept")).collect())
+}
+
+#[test]
+fn a_row_the_claims_name_is_asked_about_once_for_the_statement() {
+    let (using, made) = asked_once(&format!("@scoped and (keeper + room + {})", ways()));
+    let [rule, once] = &*made else { panic!("the rule and its answers: {made:?}") };
+    assert_eq!((rule.name.as_str(), once.name.as_str()), ("shelves_select_kept", "shelves_select_kept_once"));
+    assert_eq!((using.matches("(SELECT auth.shelves_select_kept_once(").count(), using.matches(", NULL::text[], ROW(").count()), (1, 1), "{using}");
+    assert_eq!(rule.body.matches("room_can_clearing(").count(), 1, "called for any other row alone: {}", rule.body);
+    assert!(
+        rule.body.contains(" = ANY (demesne_once) THEN true WHEN '0-' || demesne_row.f")
+            && rule.body.contains(" = ANY (demesne_once) THEN false ELSE auth.room_can_clearing(demesne_row.f"),
+        "{}",
+        rule.body
+    );
+    assert_eq!(once.body.matches("room_can_clearing(").count(), 1, "{}", once.body);
+}
+
+/// The answers of the named row come before the statement's others, which most callers never need.
+#[test]
+fn the_named_row_s_answers_come_before_the_statement_s_others() {
+    let (using, made) = asked_once(&format!("@scoped and (keeper + room + beneath + {})", ways()));
+    assert_eq!(made.len(), 3, "the rule and both kinds of answer: {made:?}");
+    let at = |text: &str| using.find(text).unwrap_or_else(|| panic!("no {text}: {using}"));
+    assert!(at("NULL::text[], NULL::text[], ROW(") < at("_kept_once("), "{using}");
+    assert!(at("_kept_once(") < at("_kept_told("), "{using}");
 }

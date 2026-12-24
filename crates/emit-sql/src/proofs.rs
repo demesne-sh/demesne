@@ -350,19 +350,23 @@ impl Texts {
 
 /// How the text of one proof's readings looks.
 struct Proven {
-    asked: String,
-    word: String,
+    asked: Vec<String>,
+    word: Vec<String>,
 }
 
 impl Proven {
     fn read_in(&self, text: &str) -> bool {
-        text.contains(&self.asked) || text.contains(&self.word)
+        self.asked.iter().chain(&self.word).any(|w| text.contains(w))
     }
 
     fn places(&self, text: &str, schema: &str) -> Vec<Place> {
         let parts = parts_of(text);
-        let at = |found: &str, reads: &Reading| -> Vec<Place> {
-            text.match_indices(found).map(|(at, _)| Place { side: side_at(&parts, at, None), reads: reads.clone() }).collect()
+        let at = |found: &[String], reads: &Reading| -> Vec<Place> {
+            found
+                .iter()
+                .flat_map(|found| text.match_indices(found.as_str()))
+                .map(|(at, _)| Place { side: side_at(&parts, at, None), reads: reads.clone() })
+                .collect()
         };
         let mut out = at(&self.asked, &Reading::AsksTheProof);
         out.extend(at(&self.word, &Reading::TakesItsWord));
@@ -446,12 +450,22 @@ fn told(fault: &Fault, faults: &Faults) -> String {
     }
 }
 
+/// The rules a borrow asks of the object it is over.
+fn rules_borrowed<'o>(obj: &'o Object, vo: &'o ViaObject) -> impl Iterator<Item = &'o PermNode> {
+    let own = obj.perms.iter().filter(|pm| vo.admits.is_none() && pm.verb == vo.verb);
+    let command = vo.admits.as_deref().or(vo.op.as_deref()).or_else(|| own.clone().next().map(Perm::maps)).unwrap_or_default();
+    let mapped = obj.perms.iter().filter(move |pm| vo.admits.is_some() && pm.maps() == command);
+    let arms = obj.admits.iter().filter(move |a| a.ops.iter().any(|op| op == command)).map(|a| &a.tree);
+    let lent = obj.marker_lends_for(command).flat_map(|lend| obj.perms.iter().filter(|pm| pm.verb == lend.verb));
+    own.chain(mapped).chain(lent).map(|pm| &pm.tree).chain(arms).chain(obj.requires.iter().map(|r| &r.tree))
+}
+
 impl Sql<'_> {
     /// The SQL that tests claim `key` for `value`, and for its proof where the spec declares one.
     pub(crate) fn claim_is(&self, key: &str, value: &str) -> String {
         let test = format!("{} = {}", self.claim(key), quote_literal(value));
         match self.s.proofs.iter().find(|p| p.claim == key && p.value == value) {
-            Some(p) if self.takes_words() => format!("({} {test})", word(self.s, p)),
+            Some(p) if self.keeps_out_here() => format!("({} {test})", word(self.s, p)),
             Some(p) => format!("({test} AND {}{})))", asked(self.s, p), self.id_claim(&p.at)),
             None => test,
         }
@@ -460,7 +474,7 @@ impl Sql<'_> {
     /// Whether a borrow's rule reads a proven claim, so a `not` around it needs the twin that takes the claim's word.
     ///
     /// The check of the whole text refuses what this overlooks.
-    pub(crate) fn takes_the_claims_word(&self, vo: &ViaObject) -> bool {
+    fn takes_the_claims_word(&self, vo: &ViaObject) -> bool {
         !self.s.proofs.is_empty() && self.reads_a_proven_claim(vo, &mut BTreeSet::new())
     }
 
@@ -470,12 +484,7 @@ impl Sql<'_> {
         if self.s.grants.iter().any(|g| obj.scoped.contains(&g.level) && proven(g.claim_key(), g.claim_value())) {
             return true;
         }
-        let own = obj.perms.iter().filter(|pm| vo.admits.is_none() && pm.verb == vo.verb);
-        let command = vo.admits.as_deref().or(vo.op.as_deref()).or_else(|| own.clone().next().map(Perm::maps)).unwrap_or_default();
-        let mapped = obj.perms.iter().filter(|pm| vo.admits.is_some() && pm.maps() == command);
-        let arms = obj.admits.iter().filter(|a| a.ops.iter().any(|op| op == command)).map(|a| &a.tree);
-        let trees = own.chain(mapped).map(|pm| &pm.tree).chain(arms).chain(obj.requires.iter().map(|r| &r.tree));
-        trees.flat_map(PermNode::leaves_deep).any(|t| {
+        rules_borrowed(obj, vo).flat_map(PermNode::leaves_deep).any(|t| {
             proven(t.claim_key(), t.claim_val())
                 || obj.relations.iter().filter(|r| r.name == t.ident()).any(|r| match &r.repr {
                     Repr::Object(next) => self.reads_a_proven_claim(next, seen),
@@ -484,33 +493,70 @@ impl Sql<'_> {
         })
     }
 
-    /// The twins that Postgres could not keep apart from another function: by a name it cuts, or one already given.
-    fn unnamed_twins(&self) -> BTreeSet<String> {
+    /// Whether a borrow under a `not` is asked of a function of its own: its rule reads a proven claim, or follows a chain, itself
+    /// or through what it borrows in turn, so the two sides of a `not` differ.
+    pub(crate) fn needs_a_twin(&self, vo: &ViaObject) -> bool {
+        self.takes_the_claims_word(vo) || self.follows_a_chain(vo, &mut BTreeSet::new()) || self.has_a_second(vo, &mut BTreeSet::new())
+    }
+
+    fn has_a_second(&self, vo: &ViaObject, seen: &mut BTreeSet<String>) -> bool {
+        if self.s.barred.is_empty() {
+            return false;
+        }
+        let Some(obj) = self.s.object_by_name(&vo.object).filter(|_| seen.insert(vo.function_name())) else { return false };
+        rules_borrowed(obj, vo).any(|rule| {
+            self.goes_by_a_barred_claim(obj, rule)
+                || rule.leaves_deep().into_iter().any(|t| {
+                    obj.relations.iter().filter(|r| r.name == t.ident()).any(|r| match &r.repr {
+                        Repr::Object(next) => self.has_a_second(next, seen),
+                        _ => false,
+                    })
+                })
+        })
+    }
+
+    fn follows_a_chain(&self, vo: &ViaObject, seen: &mut BTreeSet<String>) -> bool {
+        let Some(obj) = self.s.object_by_name(&vo.object).filter(|_| seen.insert(vo.function_name())) else { return false };
+        rules_borrowed(obj, vo).flat_map(PermNode::leaves_deep).any(|t| {
+            obj.relations.iter().filter(|r| r.name == t.ident()).any(|r| match &r.repr {
+                Repr::Composition(_) => true,
+                Repr::Object(next) => self.follows_a_chain(next, seen),
+                _ => false,
+            })
+        })
+    }
+
+    /// The twins that Postgres could not keep apart from another function, by a name it cuts or one already given, each with why.
+    fn unnamed_twins(&self) -> BTreeMap<String, String> {
         let borrow = |r: &'_ demesne_syntax::Relation| if let Repr::Object(vo) = &r.repr { Some(vo.clone()) } else { None };
         let borrows: Vec<ViaObject> = self.s.relations().filter_map(|(_, r)| borrow(r)).collect();
         let proofs: Vec<ViaObject> = self.s.proofs.iter().map(ClaimProof::borrow).collect();
         let functions: BTreeSet<String> = borrows.iter().chain(&proofs).map(ViaObject::function_name).collect();
         let chosen: BTreeSet<&str> = self.s.objects.iter().flat_map(chosen_names).collect();
-        let mut out = BTreeSet::new();
-        for vo in borrows.iter().filter(|vo| self.takes_the_claims_word(vo)) {
+        let mut out = BTreeMap::new();
+        for vo in borrows.iter().filter(|vo| self.needs_a_twin(vo)) {
             let (borrow, twin) = (vo.function_name(), twin_of(&vo.function_name()));
             if twin.len() > NAME_BYTES {
-                out.insert(format!("{borrow} needs a second function, {twin}, whose name is {} bytes, and Postgres cuts a name at {NAME_BYTES}: shorten the object's or the permission's name", twin.len()));
-            }
-            if functions.contains(&twin) || chosen.contains(twin.as_str()) {
-                out.insert(format!("{borrow} needs a second function, {twin}, and another function of the spec has that name: rename it"));
+                let why = format!(
+                    "{borrow} needs a second function, {twin}, whose name is {} bytes, and Postgres cuts a name at {NAME_BYTES}: shorten the object's or the permission's name",
+                    twin.len()
+                );
+                out.insert(twin, why);
+            } else if functions.contains(&twin) || chosen.contains(twin.as_str()) {
+                let why = format!("{borrow} needs a second function, {twin}, and another function of the spec has that name: rename it");
+                out.insert(twin, why);
             }
         }
         out
     }
 
-    /// Whether what is written next keeps callers out where it holds, so a proven claim is taken at its word there.
-    fn takes_words(&self) -> bool {
+    /// Whether what is written next keeps callers out where it holds, so a proven claim is taken at its word there and a chain is asked by its upper bound.
+    pub(crate) fn keeps_out_here(&self) -> bool {
         self.bounds_above() == (self.proof == Proof::Asked)
     }
 
     pub(crate) fn asks_the_twin(&self, vo: &ViaObject) -> bool {
-        self.takes_words() && self.takes_the_claims_word(vo)
+        self.keeps_out_here() && self.needs_a_twin(vo)
     }
 
     pub(crate) fn borrow_fn(&self, vo: &ViaObject) -> String {
@@ -528,11 +574,17 @@ impl Sql<'_> {
     }
 
     pub(crate) fn unsound_proofs(&self) -> Vec<Finding> {
-        if self.s.proofs.is_empty() {
+        let unnamed = self.unnamed_twins();
+        if self.s.proofs.is_empty() && unnamed.is_empty() {
             return Vec::new();
         }
         match self.texts() {
-            Ok(texts) => self.s.proofs.iter().flat_map(|p| self.unsound(p, &texts)).collect(),
+            Ok(texts) => {
+                let (schema, called) = (self.s.definer_schema(), texts.called(self.s.definer_schema()));
+                let asked = unnamed.into_iter().filter(|(twin, _)| called.contains(&format!("{schema}.{twin}")));
+                asked.map(|(_, why)| Finding::unplaced(why)).chain(self.s.proofs.iter().flat_map(|p| self.unsound(p, &texts))).collect()
+            }
+            Err(_) if self.s.proofs.is_empty() => Vec::new(),
             Err(e) => vec![Finding::unplaced(format!("the proofs cannot be checked: {e}"))],
         }
     }
@@ -555,10 +607,41 @@ impl Sql<'_> {
         Ok(texts)
     }
 
+    pub(crate) fn pairs_misasked(&self) -> Result<Vec<Finding>, crate::Error> {
+        self.misasked(&self.texts()?)
+    }
+
+    fn misasked(&self, texts: &Texts) -> Result<Vec<Finding>, crate::Error> {
+        let schema = self.s.definer_schema();
+        let of_a_second = self.seconds_functions();
+        let borrows = self.s.relations().filter_map(|(_, r)| if let Repr::Object(vo) = &r.repr { Some(vo.function_name()) } else { None });
+        let chosen: BTreeSet<String> = self.s.objects.iter().flat_map(chosen_names).map(str::to_owned).chain(borrows).collect();
+        let mut out: BTreeSet<String> = self.misnamed(&self.definers_as_said().map_err(crate::Error::unplaced)?, &chosen).into_iter().collect();
+        for (site, text) in texts.all() {
+            out.extend(crate::barred::asked_alone(text).map(|claim| {
+                format!("{site} keeps a caller out by claim {} where its second can't be asked beside it: say the rule without the `not`", quote(claim))
+            }));
+        }
+        let proven = Proven { asked: Vec::new(), word: self.s.barred.iter().map(crate::barred::second_asked).collect() };
+        let places: BTreeMap<&str, Vec<Place>> = texts.functions.iter().map(|(name, text)| (name.as_str(), proven.places(text, schema))).collect();
+        let (faults, called) = (faults(&places), texts.called(schema));
+        let told = |site: &str, fault: &Fault| match told(fault, &faults) {
+            why if why.contains("takes the claim's word") => format!("{site} asks a claim's second where that lets a caller in"),
+            why => format!("{site} {why}"),
+        };
+        for (site, text) in &texts.policies {
+            out.extend(fault_of(&proven.places(text, schema), Side::Admits, &faults).map(|fault| told(site, &fault)));
+        }
+        for site in texts.functions.keys().filter(|name| !answers_its_callers(name, &called) && !of_a_second.contains(*name)) {
+            out.extend(faults.get(&(site.clone(), Side::Admits)).map(|fault| told(site, fault)));
+        }
+        Ok(out.into_iter().map(|why| Finding::unplaced(format!("claims with a second: {why}"))).collect())
+    }
+
     fn unsound(&self, p: &ClaimProof, texts: &Texts) -> Vec<Finding> {
         let refuse = |why: String| Finding::at(p.pos.line, format!("prove {}: {why}", p.display()));
         let (schema, own) = (self.s.definer_schema(), function(self.s, p));
-        let proven = Proven { asked: asked(self.s, p), word: word(self.s, p) };
+        let proven = Proven { asked: vec![asked(self.s, p)], word: vec![word(self.s, p)] };
         if !texts.all().any(|(_, text)| proven.read_in(text)) {
             return vec![refuse("no rule reads the claim for that value, so the proof is never asked: is the value spelt as the rules spell it?".into())];
         }
@@ -567,7 +650,7 @@ impl Sql<'_> {
         }
         let places: BTreeMap<&str, Vec<Place>> = texts.functions.iter().map(|(name, text)| (name.as_str(), proven.places(text, schema))).collect();
         let (faults, called) = (faults(&places), texts.called(schema));
-        let mut out: BTreeSet<String> = self.unnamed_twins();
+        let mut out = BTreeSet::new();
         for (site, text) in &texts.policies {
             out.extend(fault_of(&proven.places(text, schema), Side::Admits, &faults).map(|fault| format!("{site} {}", told(&fault, &faults))));
         }
@@ -600,7 +683,7 @@ mod tests {
             ("IF auth.f(x) THEN RETURN false; END IF", vec![keeps_out]),
             ("IF NOT auth.f(x) THEN RETURN false; END IF", vec![admits]),
         ] {
-            let proven = Proven { asked: "(SELECT auth.p(".into(), word: "/* p */".into() };
+            let proven = Proven { asked: vec!["(SELECT auth.p(".into()], word: vec!["/* p */".into()] };
             let got: Vec<Option<Side>> = proven.places(sql, "auth").into_iter().map(|p| p.side).collect();
             assert_eq!(got, want, "{sql}");
         }
@@ -744,6 +827,32 @@ object book {
             texts.functions.insert("auth.shelf_can_across".into(), twin);
         });
         assert!(bare.contains("policy \"books_select\" on \"books\" takes the claim's word, through auth.shelf_can_across where"), "{bare}");
+    }
+
+    #[test]
+    fn a_second_asked_where_it_lets_in_and_a_first_asked_alone_are_refused() {
+        let src = SPEC.replace("prove claim span = \"estate\" by estates->spans at claim estate_id\n", "claim span barred by span_there\n");
+        let s = parse(&src).unwrap_or_else(|e| panic!("{e}"));
+        let sql = Sql::new(&s);
+        let said = |plant: &dyn Fn(&mut Texts)| {
+            let mut texts = sql.texts().expect("the spec compiles");
+            plant(&mut texts);
+            sql.misasked(&texts).expect("the check runs").iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")
+        };
+        assert_eq!(said(&|_| ()), "");
+        let swap = |from: &'static str, to: &'static str| {
+            move |texts: &mut Texts| {
+                let changed = texts.policies.iter_mut().filter(|(_, t)| t.contains(from)).map(|(_, t)| *t = t.replace(from, to)).count();
+                assert!(changed > 0, "no policy says {from}");
+            }
+        };
+        let lets_in = said(&swap("auth.shelf_can_across(", "auth.shelf_can_across_upper("));
+        assert!(lets_in.contains("policy \"books_select\" on \"books\" asks a claim's second where that lets a caller in"), "{lets_in}");
+        let alone = said(&|texts| {
+            let twin = texts.functions.get_mut("auth.shelf_can_across_upper").expect("the second function");
+            *twin = twin.replacen("'span')", "'span' /* asked without its second */)", 1);
+        });
+        assert!(alone.contains("auth.shelf_can_across_upper keeps a caller out by claim \"span\" where its second can't be asked"), "{alone}");
     }
 
     #[test]

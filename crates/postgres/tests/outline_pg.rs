@@ -308,6 +308,30 @@ fn a_connection_that_has_answered_one_caller_answers_the_next_as_itself() {
     }
 }
 
+/// Two rules can ask each other by way of a chain, so one of their functions is made before the other whatever the order.
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_function_may_be_made_before_the_ones_it_asks_and_a_wrong_name_in_it_is_still_refused() {
+    let mut db = connect();
+    install(&mut db, "late", WHOLE, SHELVES);
+    let (rows, auth) = schemas("late");
+    let s = demesne_syntax::parse(&format!("definers schema \"{auth}\"\ntables schema \"{rows}\"\n{WHOLE}{RULES}")).expect("the spec parses");
+    let mut defs = demesne_emit_sql::Sql::new(&s).emit_definers().expect("the functions compile");
+    defs.sort_by_key(|f| f.read_first.is_none());
+    let place = |name: &str| defs.iter().position(|f| f.name == name).unwrap_or_else(|| panic!("no {name}"));
+    let asked = defs.iter().position(|f| f.read_first.as_ref().is_some_and(|read| read.contains(&format!("{auth}.barred_"))));
+    let made = defs.iter().position(|f| f.name.starts_with("barred_")).expect("what the rules ask");
+    assert!(asked.expect("a rule that asks it") < made && place("shelf_can_edit") < made, "the rules come first");
+    let empty = format!("DROP SCHEMA {auth} CASCADE; CREATE SCHEMA {auth};");
+    db.batch_execute(&empty).expect("no function stands");
+    db.batch_execute(&demesne_emit_sql::definers_sql(&defs)).unwrap_or_else(|e| panic!("laid on a database without them: {e}"));
+
+    defs[0].read_first = Some(format!("SELECT 1 WHERE {auth}.nobody()"));
+    db.batch_execute(&empty).expect("no function stands");
+    let refused = db.batch_execute(&demesne_emit_sql::definers_sql(&defs)).expect_err("no function has that name");
+    assert_eq!(refused.code(), Some(&postgres::error::SqlState::UNDEFINED_FUNCTION), "{refused}");
+}
+
 #[test]
 #[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
 fn a_function_called_by_hand_says_no_to_a_caller_without_one_of_its_values() {

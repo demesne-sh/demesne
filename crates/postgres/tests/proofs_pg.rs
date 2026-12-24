@@ -46,6 +46,33 @@ object by_a_turned_borrow {
   relation shelf: shelf via object shelf->across on shelf_id
   permission view = @scoped and not shelf @rls maps select
 }
+object doc {
+  table docs
+  scoped estate
+  nested 1
+  relation keeper: member via keeper_id
+  relation tree: doc via composition doc_routes(below_id, above_id) where chain = "tree"
+      path route along ( every h in route_hops(route) ( @holds_at(doc_id, rule for update) ) )
+  relation side: doc via composition doc_routes(below_id, above_id) where chain = "side"
+      path route along ( every h in route_hops(route) ( @holds_at(doc_id, rule for update) ) )
+  permission view = @scoped @rls maps select
+  permission edit = @scoped and some r in rules_live prefix "write." held rules_held (every s in rule_slots(rule) where role = "require" nonempty (
+      (@slot(kind, "keep") and keeper) + (@slot(kind, "tree") and tree) + (@slot(kind, "side") and side))) @rls maps update
+  permission ruled = @scoped and (@claim("span", "estate") + (@scoped and @row(state, "open"))) and some r in rules_live prefix "write." held rules_held (every s in rule_slots(rule) where role = "require" nonempty (
+      (@slot(kind, "keep") and keeper) + (@slot(kind, "tree") and tree) + (@slot(kind, "side") and side))) @rls predicate
+}
+object by_a_chain {
+  table by_a_chain
+  scoped estate
+  relation of: doc via object doc->ruled on doc_id
+  permission view = @scoped and of @rls maps select
+}
+object by_a_turned_chain {
+  table by_a_turned_chain
+  scoped estate
+  relation of: doc via object doc->ruled on doc_id
+  permission view = @scoped and not of @rls maps select
+}
 object by_a_need {
   table by_a_need
   scoped estate
@@ -91,6 +118,13 @@ fn install(db: &mut Client, tag: &str) -> Installed {
          CREATE TABLE by_a_grant (id text PRIMARY KEY, estate_id text, floor_id text);
          CREATE TABLE by_a_not (id text PRIMARY KEY, estate_id text);
          CREATE TABLE by_a_turned_borrow (id text PRIMARY KEY, estate_id text, shelf_id text);
+         CREATE TABLE docs (id text PRIMARY KEY, estate_id text, keeper_id text, state text, rules_live text[]);
+         CREATE TABLE doc_routes (below_id text, above_id text, chain text, route text);
+         CREATE TABLE route_hops (route text, doc_id text, rule text);
+         CREATE TABLE rule_slots (rule text, role text, kind text);
+         INSERT INTO rule_slots SELECT 'write.' || k, 'require', k FROM unnest(ARRAY['keep', 'tree', 'side']) k;
+         CREATE TABLE by_a_chain (id text PRIMARY KEY, estate_id text, doc_id text);
+         CREATE TABLE by_a_turned_chain (LIKE by_a_chain);
          CREATE TABLE by_a_need (id text PRIMARY KEY, estate_id text, shelf_id text, keeper_id text, tags text[]);
          CREATE TABLE by_an_except (LIKE by_a_need);
          INSERT INTO estates VALUES ('e1', 'e1', 'ann', 'open'), ('e2', 'e2', 'bob', 'open'), ('e3', 'e3', 'ann', 'shut');
@@ -163,5 +197,52 @@ fn the_borrow_that_admits_asks_the_proof_and_its_twin_takes_the_claims_word() {
             let got: Option<bool> = tx.query_one(&format!("SELECT {}.{function}('s1')", at.auth), &[]).expect("the answer").get(0);
             assert_eq!(got.unwrap_or(false), want, "{function} for {claims}");
         }
+    }
+}
+
+/// What it is, the rules from the lowest row to the last, who keeps them, their state, and whether Ann is shown the row that asks and the one that asks for the reverse.
+type Line = (&'static str, &'static [&'static str], &'static str, Option<&'static str>, [i64; 2]);
+
+/// Each line of docs, the lowest first, and whether a rule that asks the lowest one's lets Ann in, and one that asks it under a `not`.
+const LINES: [Line; 7] = [
+    ("hers", &["keep"], "ann", Some("open"), [1, 0]),
+    ("another's", &["keep"], "bob", Some("open"), [0, 1]),
+    ("by a chain to hers", &["tree", "keep"], "ann", Some("open"), [1, 0]),
+    ("by a chain to another's", &["tree", "keep"], "bob", Some("open"), [0, 1]),
+    ("by a chain to hers, and shut", &["tree", "keep"], "ann", Some("shut"), [0, 1]),
+    ("hers, and its state isn't told", &["keep"], "ann", None, [0, 1]),
+    ("by more chains than are followed", &["tree", "side", "tree", "side", "tree", "side", "keep"], "ann", Some("open"), [0, 0]),
+];
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_borrow_that_follows_a_chain_keeps_out_whoever_it_cannot_judge_under_a_not() {
+    let mut db = connect();
+    let at = install(&mut db, "by_a_chain");
+    let rows = &at.rows;
+    for (line, (_, kinds, keeper, state, _)) in LINES.iter().enumerate() {
+        for (step, kind) in kinds.iter().enumerate() {
+            let (id, above) = (format!("{line}/{step}"), format!("{line}/{}", step + 1));
+            db.execute(&format!("INSERT INTO {rows}.docs VALUES ($1, 'e1', $2, $3, ARRAY['write.' || $4])"), &[&id, keeper, state, kind]).expect("a doc");
+            db.execute(&format!("INSERT INTO {rows}.doc_routes SELECT $1, $2, $3, $1 WHERE $3 <> 'keep'"), &[&id, &above, kind]).expect("its route");
+        }
+        for table in ["by_a_chain", "by_a_turned_chain"] {
+            db.execute(&format!("INSERT INTO {rows}.{table} VALUES ($1, 'e1', $1 || '/0')"), &[&line.to_string()]).expect("what asks it");
+        }
+    }
+    let shown = |db: &mut Client, line: usize, claims: &[&str]| {
+        let claims = format!("{{{}}}", claims.join(","));
+        ["by_a_chain", "by_a_turned_chain"].map(|t| read(db, rows, &claims, &format!("{t} WHERE id = '{line}'")))
+    };
+    let (sub, at_e1, span, held) = (r#""sub":"ann""#, r#""estate_id":"e1""#, r#""span":"estate""#, r#""rules_held":["write.keep","write.tree","write.side"]"#);
+    for (line, (what, kinds, keeper, state, lets_in)) in LINES.iter().enumerate() {
+        let open = *state == Some("open");
+        assert_eq!(shown(&mut db, line, &[sub, at_e1, held]), *lets_in, "{what}");
+        let proven = if open || *keeper != "ann" { *lets_in } else { [1, 0] };
+        assert_eq!(shown(&mut db, line, &[sub, at_e1, held, span]), proven, "{what}, by a claim that is proven");
+        assert_eq!(shown(&mut db, line, &[sub, at_e1]), [0, 1], "{what}, without the rules she holds: a no");
+        assert_eq!(shown(&mut db, line, &[sub, held]), [0, 0], "{what}, at no estate: neither row is hers to see");
+        let nobody = if open && kinds.len() > 1 { [0, 0] } else { [0, 1] };
+        assert_eq!(shown(&mut db, line, &[at_e1, held]), nobody, "{what}, with nobody named: a no of the rule's own, and undecided by a chain");
     }
 }

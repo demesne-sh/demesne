@@ -33,6 +33,9 @@ object note {
   relation of: member via object doc->seen on doc_id
   permission view = of @rls maps select
   projection notes_of_wholes(id text) = @within(estate) and of
+  projection notes_kept(id text) keeps one plan = @within(estate) and of
+  projection notes_without(id text) keeps one plan = @within(estate) and not of
+  projection notes_by_the_row(id text) = @within(estate) and not of
 }
 "#;
 
@@ -40,12 +43,16 @@ const LISTED: &str = "docs.id = ANY(ARRAY(SELECT demesne_borrowed.key FROM demes
 const ASKED: &str = "EXISTS (SELECT 1 FROM demesne_rule_0 demesne_borrowed WHERE demesne_borrowed.key = docs.id)";
 
 fn install(db: &mut Client) -> Vec<demesne_emit_sql::GenFn> {
-    let s = demesne_syntax::parse(&format!("definers schema \"{AUTH}\"\ntables schema \"{ROWS}\"\n{RULES}")).expect("the spec parses");
+    install_in(db, ROWS, AUTH)
+}
+
+fn install_in(db: &mut Client, rows: &str, auth: &str) -> Vec<demesne_emit_sql::GenFn> {
+    let s = demesne_syntax::parse(&format!("definers schema \"{auth}\"\ntables schema \"{rows}\"\n{RULES}")).expect("the spec parses");
     demesne_emit_sql::validate(&s).expect("the spec validates");
     let defs = demesne_emit_sql::Sql::new(&s).emit_definers().expect("the definers compile");
     db.batch_execute(&format!(
-        "DROP SCHEMA IF EXISTS {ROWS} CASCADE; DROP SCHEMA IF EXISTS {AUTH} CASCADE; CREATE SCHEMA {ROWS}; CREATE SCHEMA {AUTH};
-         SET search_path = {ROWS};
+        "DROP SCHEMA IF EXISTS {rows} CASCADE; DROP SCHEMA IF EXISTS {auth} CASCADE; CREATE SCHEMA {rows}; CREATE SCHEMA {auth};
+         SET search_path = {rows};
          CREATE TABLE docs (id text PRIMARY KEY, estate_id text NOT NULL, root_id text, owner_id text);
          INSERT INTO docs SELECT 'd' || n, CASE WHEN n % 10 = 0 THEN 'e2' ELSE 'e1' END, CASE WHEN n % 2 = 0 THEN 'd' || (n / 2) END, 'u' || (n % 50)
            FROM generate_series(1, 6000) n;
@@ -60,7 +67,11 @@ fn install(db: &mut Client) -> Vec<demesne_emit_sql::GenFn> {
 }
 
 fn shown(db: &mut Client, function: &str) -> Vec<String> {
-    let rows = db.query(&format!("SELECT id FROM {AUTH}.{function}() ORDER BY id"), &[]).unwrap_or_else(|e| panic!("{function}: {e:?}"));
+    shown_by(db, AUTH, function)
+}
+
+fn shown_by(db: &mut Client, auth: &str, function: &str) -> Vec<String> {
+    let rows = db.query(&format!("SELECT id FROM {auth}.{function}() ORDER BY id"), &[]).unwrap_or_else(|e| panic!("{function}: {e:?}"));
     rows.iter().map(|r| r.get(0)).collect()
 }
 
@@ -110,4 +121,32 @@ fn a_borrowed_row_looked_up_by_its_key_is_the_row_asked_for_one_by_one() {
     }
     let asked = made("docs_with_wholes").body.replace(LISTED, ASKED);
     assert!(plan(&asked).contains("Seq Scan on docs"), "asked one by one, the whole table is read");
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_projection_that_keeps_one_plan_answers_every_caller_as_one_that_plans_for_each() {
+    let url = std::env::var("DEMESNE_PG_URL").expect("DEMESNE_PG_URL names a scratch database");
+    let mut db = Client::connect(&url, NoTls).expect("connect");
+    let defs = install_in(&mut db, "demesne_one_plan_rows", "demesne_one_plan_auth");
+    let body = &defs.iter().find(|d| d.name == "notes_kept").expect("the projection").body;
+    assert!(body.contains("RETURN QUERY") && !body.contains("EXISTS (SELECT 1 FROM demesne_rule_"), "each borrow is a list of few keys:\n{body}");
+    let without = &defs.iter().find(|d| d.name == "notes_without").expect("the projection").body;
+    assert!(without.contains("demesne_borrowed.key = notes.doc_id"), "what keeps out is asked of the row:\n{without}");
+    let callers =
+        [("", "e1"), ("[]", "e1"), ("[null]", "e1"), (r#"["d8"]"#, "e1"), (r#"["d8",null,"d1","nowhere"]"#, "e1"), (r#"["d20"]"#, "e2"), (r#"["d20"]"#, "e1")];
+    let mut seen = 0;
+    for _ in 0..2 {
+        for (list, estate) in callers {
+            let picks = if list.is_empty() { String::new() } else { format!(r#","picks":{list}"#) };
+            db.execute("SELECT set_config('request.jwt.claims', $1, false)", &[&format!(r#"{{"sub":"u1","estate_id":"{estate}"{picks}}}"#)])
+                .expect("the claims");
+            for (kept, planned) in [("notes_kept", "notes_of_wholes"), ("notes_without", "notes_by_the_row")] {
+                let answer = shown_by(&mut db, "demesne_one_plan_auth", kept);
+                assert_eq!(answer, shown_by(&mut db, "demesne_one_plan_auth", planned), "{kept}: {estate} {list}");
+                seen += answer.len();
+            }
+        }
+    }
+    assert!(seen > 6000, "rows were compared: {seen}");
 }
