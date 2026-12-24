@@ -62,7 +62,8 @@ fn the_scopes_that_keep_the_caller_out_are_asked_with_the_gates_own_words() {
     let src = spec(&narrowed, &format!("{covers}{READS}"));
     assert_eq!(refusal(&src), None);
     let s = demesne_syntax::parse(&src).expect("parses");
-    let defs = Sql::new(&s).emit_definers().expect("the definers compile");
+    let sql = Sql::new(&s);
+    let defs = sql.emit_definers().expect("the definers compile");
     let named = |name: &str| defs.iter().find(|f| f.name == name).unwrap_or_else(|| panic!("no function {name}"));
     let (scopes, gate) = (named("barred_scopes"), &named("barred_any").body);
     let gates = gate.split_once(" WHERE ").and_then(|(_, rest)| rest.strip_suffix(')')).unwrap_or_else(|| panic!("{gate}"));
@@ -74,7 +75,11 @@ fn the_scopes_that_keep_the_caller_out_are_asked_with_the_gates_own_words() {
         }
     }
     assert!(arms[0].contains("x.what IN ('doc', 'space')") && arms[1].contains("JOIN paths c ON c.anc = x.what_id"), "{}", scopes.body);
-    assert_eq!(scopes.execute, demesne_emit_sql::Execute::Grantable);
+    assert_eq!(scopes.execute, demesne_emit_sql::Execute::Public, "a query runs it as the caller it narrows for");
+    let lists = sql.manifest().expect("the manifest is made").execute.expect("it says who may run each function");
+    let of = |list: &std::collections::BTreeSet<String>| list.iter().filter(|f| f.contains("barred_scopes")).cloned().collect::<Vec<_>>();
+    assert_eq!(of(&lists.callable), ["auth.barred_scopes(text)"], "a spec line makes it yours to call");
+    assert!([&lists.grantable, &lists.internal, &lists.revoked].into_iter().all(|list| of(list).is_empty()), "{lists:?}");
     assert_eq!(scopes.params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["p_topic"], "it takes nobody's id");
 }
 
@@ -380,4 +385,103 @@ fn a_kind_only_a_claim_answers_is_warned_of_where_a_read_is_listed() {
     let asked = warned(&listed(&held));
     assert_eq!(asked.len(), 1, "{asked:#?}");
     assert!(asked[0].contains("exclusion \"barred\" kind \"team\": a listing of who may read docs keeps whom it names"), "{asked:#?}");
+}
+
+const KEPT: &str = "  kept at space_id through closure paths from claim space_id or claim reach \"estate\"\n  access read stops_read";
+
+#[test]
+fn an_exclusion_kept_beneath_the_caller_is_left_out_only_where_the_rule_says_so() {
+    let kept = BARRED.replace("  access read stops_read", KEPT);
+    let src = spec(&kept, &format!("{COVERS}{}", READS.replace("read)", "read, except beneath)")));
+    assert_eq!(refusal(&src), None);
+    let s = demesne_syntax::parse(&src).expect("parses");
+    let defs = Sql::new(&s).emit_definers().expect("the definers compile");
+    let body = |name: &str| defs.iter().find(|f| f.name == name).unwrap_or_else(|| panic!("no function {name}")).body.as_str();
+    assert!(!defs.iter().any(|f| f.name == "docs_barred"), "nothing asks the check that counts every one");
+    assert!(body("docs_barred_except_beneath").contains("x.space_id::text <> "), "the caller's own counts: {}", body("docs_barred_except_beneath"));
+
+    let plain = Sql::new(&demesne_syntax::parse(&spec(&kept, &format!("{COVERS}{READS}"))).expect("parses")).emit_definers().expect("the definers compile");
+    let before = Sql::new(&demesne_syntax::parse(&spec(BARRED, &format!("{COVERS}{READS}"))).expect("parses")).emit_definers().expect("the definers compile");
+    assert_eq!(demesne_emit_sql::definers_sql(&plain), demesne_emit_sql::definers_sql(&before), "saying where one is kept changes nothing by itself");
+
+    let unsaid = spec(BARRED, &format!("{COVERS}{}", READS.replace("read)", "read, except beneath)")));
+    assert!(refusal(&unsaid).is_some_and(|e| e.contains("does not say where it is kept")));
+    let lost = src.replace("kept at space_id through closure paths", "kept at space_id through closure trails");
+    assert!(refusal(&lost).is_some_and(|e| e.contains("is kept through closure \"trails\", which the spec does not declare")));
+}
+
+#[test]
+fn a_write_that_leaves_out_what_the_read_counts_is_refused() {
+    let kept = BARRED.replace("  access read stops_read", &format!("{KEPT}, write stops_write"));
+    let with = |view: &str| {
+        let clauses = format!(
+            "{COVERS}  require view = {view}\n  permission edit = owner @rls maps update\n  require edit = not @excluded(barred, read, except beneath) and not @excluded(barred, write, except beneath)\n"
+        );
+        spec(&kept, &clauses)
+    };
+    let hidden = refusal(&with("not @excluded(barred, read)")).expect("the read hides the row");
+    assert!(hidden.contains("doc.edit uses @excluded(barred, read, except beneath), but the object's read counts every exclusion"), "{hidden}");
+    assert_eq!(refusal(&with("not @excluded(barred, read, except beneath)")), None);
+    let named = with("not @excluded(barred, read) or @claim(\"act\", \"write\") and owner and @unexcluded(barred, \"a row the rule let be written\")");
+    let unnamed = refusal(&named).expect("the read shows the row to whoever says what they are about, and the write lets in others");
+    assert!(unnamed.contains("its term `owner` admits callers that doc's `require view` refuses"), "{unnamed}");
+    let same = named.replace("permission edit = owner", "permission edit = owner and @claim(\"act\", \"write\")");
+    assert_ne!(same, named);
+    assert_eq!(refusal(&same), None, "a write is let past the exclusion where the read has a way in for that write alone");
+    let of_writes_alone =
+        with("not @excluded(barred, read)").replace("edit = not @excluded(barred, read, except beneath)", "edit = not @excluded(barred, read)");
+    assert_eq!(refusal(&of_writes_alone), None, "the read shows a row whose exclusion stops writes alone");
+}
+
+#[test]
+fn a_list_of_scopes_counts_as_the_read_does_and_a_list_of_readers_knows_where_they_stand() {
+    let kept = BARRED.replace("  access read stops_read", KEPT);
+    let warned = |src: &str| -> Vec<String> {
+        let s = demesne_syntax::parse(src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        demesne_emit_sql::validate(&s).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        demesne_emit_sql::validate_warnings(&s).iter().map(ToString::to_string).filter(|w| w.contains("narrower than the rule")).collect()
+    };
+    let plain = listed(&kept).replace("covers \"doc\" id\n", "covers \"doc\" id scopes for read as barred_scopes\n");
+    assert_eq!(warned(&plain), [] as [String; 0], "the read counts every one too");
+    let knowing_all = plain.replace("@excluded(barred, read)", "@excluded(barred, read, except beneath)");
+    assert_eq!(warned(&knowing_all), [] as [String; 0], "the list leaves out what the read does");
+    let both = "(not @excluded(barred, read, except beneath) and not @excluded(barred, read))";
+    let named = warned(&plain.replace("not @excluded(barred, read)", both));
+    assert_eq!(named.len(), 1, "{named:#?}");
+    assert!(named[0].contains("barred_scopes lists the scopes of every exclusion"), "{named:#?}");
+
+    let lists_beneath = |src: &str| {
+        let s = demesne_syntax::parse(src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        let made = Sql::new(&s).emit_definers().unwrap_or_else(|e| panic!("{e}\n{src}"));
+        !made.iter().find(|f| f.name == "barred_scopes").expect("the list").body.contains("IS NOT TRUE")
+    };
+    assert_eq!([&plain, &knowing_all, &plain.replace("not @excluded(barred, read)", both)].map(|src| lists_beneath(src)), [true, false, true]);
+
+    let accessors = |src: &str| -> Vec<String> {
+        let s = demesne_syntax::parse(src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        Sql::new(&s).emit_definers().unwrap_or_else(|e| panic!("{e}\n{src}")).into_iter().map(|f| f.name).filter(|n| n.contains("_accessors")).collect()
+    };
+    assert_eq!(accessors(&plain), ["docs_accessors", "docs_accessors_shown"]);
+    let knowing = accessors(&knowing_all);
+    assert_eq!(knowing, ["docs_accessors_conditional", "docs_accessors_conditional_shown"], "who asks for the old name is told so by its absence");
+}
+
+#[test]
+fn a_listing_that_takes_readers_from_the_row_a_row_is_part_of_cannot_say_where_they_stand() {
+    let kept = BARRED.replace("  access read stops_read", KEPT);
+    let part = "  relation part: member via composition doc_parts(part_id, whole_id)\n  relation grantee: ";
+    let with = |way: &str, words: &str| {
+        let src = listed(&kept).replace("  relation grantee: ", part).replace("owner + grantee:read @rls", &format!("owner + grantee:read + {way} @rls"));
+        src.replace("@excluded(barred, read)", &format!("@excluded(barred, read{words})"))
+    };
+    let (by_itself, in_brackets) = ("part", "(some r in ways_live prefix \"read.\" held ways_held (owner + (@row(state, \"open\") and part)))");
+    assert_eq!([by_itself, in_brackets].map(|way| refusal(&with(way, ""))), [None, None], "each is listed where every exclusion counts");
+    let refused = refusal(&with(by_itself, ", except beneath")).expect("the listing asks the readers of the other row, wherever they stand");
+    assert!(refused.contains("takes readers from the row it is part of"), "{refused}");
+
+    let src = with(in_brackets, ", except beneath");
+    assert_eq!(refusal(&src), None, "the listing names nobody for what only the brackets ask");
+    let made = Sql::new(&demesne_syntax::parse(&src).expect("parses")).emit_definers().expect("the definers compile");
+    let listing = &made.iter().find(|f| f.name == "docs_accessors_conditional").expect("the listing").body;
+    assert!(listing.contains("s.here") && !made.iter().any(|f| f.name == "docs_direct_accessors"), "{listing}");
 }

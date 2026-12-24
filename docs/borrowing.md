@@ -26,6 +26,34 @@ This emits `template_reach_can_bound_for_select` beside `template_reach_can_boun
 `for` applies only to a predicate-only permission; a permission that maps an
 operation already has one.
 
+## Objects that borrow of each other
+
+Two objects may borrow of each other as long as no permission comes back to
+itself. Here a part is added by whoever may change its whole, and changing the
+whole asks who may edit it:
+
+```demesne context=estate-spaces
+object whole {
+  table parts
+  scoped estate
+  relation itself: member via object part->edit on id
+  permission changed = itself @rls predicate
+}
+object part {
+  table parts
+  scoped estate
+  relation keeper: member via keeper_id
+  relation whole: member via object whole->changed on whole_id
+  permission view = @scoped @rls maps select
+  permission edit = @scoped and keeper @rls maps update
+  permission add = @scoped and whole @rls maps insert
+}
+```
+
+Were `edit` to ask `whole` too, the spec would be refused, and the finding names
+the way round: each function would call the other without end. What a permission's
+`require`, the `admit` arms and the markers lent to it ask counts as asked by it.
+
 ## A borrow asked once a statement
 
 A borrowed permission is a function call on the row's column, and Postgres runs
@@ -150,9 +178,20 @@ and a row whose id isn't named is asked as without the words. A request that nam
 nothing gets the same answers more slowly. A setting that isn't a JSON array, or an id that isn't of the
 spec's id type, fails the statement.
 
+The rule asks of all the named rows at once what it would otherwise ask of each: a chain,
+by `auth.<object>_composition_<relation>_among(ids)`, and a borrow, by
+`auth.<object>_can_<permission>_among(ids)`, so that a lender of a thousand documents is
+judged once. Where the rule keeps a caller out by a chain or a borrow, each row is asked
+by itself.
+
 Name the ids where a statement reads many rows of many documents. For one document,
 `asked once at claim` is the shorter way. Like it, these words are written in policies
-alone, and a borrow on a column is asked in one of the two ways.
+alone, and every relation that asks a borrow on the same column says the same words.
+
+A table that is read by many documents and written for one takes both: `asked once at
+claim written_doc and together in setting docs_named`. A row of the claim's document
+is judged by the one ask, a row whose document is named with the others named, and any
+other by itself.
 
 The function's name holds the setting's. A name longer than the 63 bytes Postgres keeps
 is refused, and so is one that another function of the spec has.

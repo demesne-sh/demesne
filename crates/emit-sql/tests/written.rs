@@ -57,6 +57,22 @@ fn the_clause_is_one_restrictive_policy_that_asks_the_written_row_alone() {
     assert_eq!(rest, without, "a rule some written row could pass leaves everything else as it was");
 }
 
+fn policy_named(name: &str) -> String {
+    let sql = sql(&spec("  require written update = @row(is_on, \"false\") + owner"));
+    let at = sql.find(&format!("CREATE POLICY {name} ")).unwrap_or_else(|| panic!("{name} is written: {sql}"));
+    sql[at..].split(";\n").next().expect("the policy ends").to_string()
+}
+
+#[test]
+fn an_update_says_its_rule_once_where_the_written_row_is_judged_by_the_same() {
+    let edit = policy_named("devices_update");
+    assert!(edit.contains("\n    USING (") && !edit.contains("WITH CHECK"), "{edit}");
+    let written = policy_named("devices_update_written");
+    assert!(written.contains("\n    USING (") && written.contains("\n    WITH CHECK ("), "two rules that differ are both said: {written}");
+    let add = policy_named("devices_insert");
+    assert!(!add.contains("USING") && add.contains("\n    WITH CHECK ("), "{add}");
+}
+
 #[test]
 fn a_borrow_asks_only_what_the_request_settles() {
     let by_request = sql(&spec("  require written update = not @claim(\"purpose\", \"lock\")"));
@@ -114,7 +130,18 @@ fn the_clause_warns_where_no_policy_shows_the_row() {
     let warned = |src: &str| validate_warnings(&parsed(src)).iter().filter(|w| w.to_string().contains("this clause is never asked")).count();
     let clause = spec("  require written update = not @claim(\"purpose\", \"lock\")");
     assert_eq!(warned(&clause), 0);
-    assert_eq!(warned(&clause.replacen("owner @rls maps select", "owner @rls predicate", 1)), 1);
+    let unshown = clause.replacen("owner @rls maps select", "owner @rls predicate", 1);
+    assert_eq!(warned(&unshown), 1);
+    let beside =
+        |table: &str, says: &str| format!("{unshown}object beside {{\n  table {table}\n  scoped estate\n  relation owner: member via owner_id\n  {says}\n}}\n");
+    let view = "permission view = owner @rls maps select";
+    assert_eq!(warned(&beside("devices", view)), 0, "another object of the table shows the row");
+    assert_eq!(warned(&beside("others", view)), 1, "an object of another table shows nothing of it");
+    assert_eq!(
+        warned(&unshown.replacen("  require written", "  admit select = @kind(\"robot\") and @within(estate)\n  require written", 1)),
+        0,
+        "an admit arm shows it"
+    );
 }
 
 #[test]

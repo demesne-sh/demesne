@@ -145,3 +145,73 @@ fn a_held_verb_reaches_what_an_assignment_at_the_sessions_place_reaches_and_no_f
     );
     db.batch_execute(&format!("RESET search_path; DROP SCHEMA {ROWS} CASCADE; DROP SCHEMA {AUTH} CASCADE;")).expect("drop the schemas");
 }
+
+/// The check of a claim's permissions, and the table of what implies what, answer as the longer way of writing them: a row a
+/// permission, and the claim's list taken apart.
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_permission_is_looked_up_as_in_a_table_of_them_all() {
+    const ROWS: &str = "demesne_steps_rows";
+    const AUTH: &str = "demesne_steps_auth";
+    let url = std::env::var("DEMESNE_PG_URL").expect("DEMESNE_PG_URL names a scratch database");
+    let mut db = Client::connect(&url, NoTls).expect("connect to $DEMESNE_PG_URL");
+    let implied = [
+        ("docs:read", "docs:manage docs:read docs:write"),
+        ("docs:write", "docs:manage docs:write"),
+        ("docs:manage", "docs:manage"),
+        ("docs:audit", "docs:audit"),
+    ];
+    let mut spec = SPEC.replace("permission docs:audit }", "permission docs:audit permission docs:manage implies docs:write }");
+    spec = format!("definers schema \"{AUTH}\"\ntables schema \"{ROWS}\"\n{spec}");
+    let s = demesne_syntax::parse(&spec).unwrap_or_else(|e| panic!("{e}\n{spec}"));
+    let defs = demesne_emit_sql::Sql::new(&s).emit_definers().expect("the definers compile");
+    let asked: Vec<_> = defs.into_iter().filter(|f| ["staff_perm_implied_by", "staff_holds_by_claim"].contains(&f.name.as_str())).collect();
+    let table: Vec<String> = implied.iter().map(|(p, by)| format!("('{p}', string_to_array('{by}', ' '))")).collect();
+    db.batch_execute(&format!(
+        "DROP SCHEMA IF EXISTS {ROWS} CASCADE; DROP SCHEMA IF EXISTS {AUTH} CASCADE; CREATE SCHEMA {ROWS}; CREATE SCHEMA {AUTH};
+         {}
+         CREATE FUNCTION {AUTH}.implied_at_length(p text) RETURNS text[] LANGUAGE sql STABLE AS $$
+           SELECT COALESCE((SELECT m.impliers FROM (VALUES {}) AS m(perm, impliers) WHERE m.perm = p), ARRAY[p]) $$;
+         CREATE FUNCTION {AUTH}.held_at_length(p text, held jsonb) RETURNS boolean LANGUAGE sql STABLE STRICT AS $$
+           SELECT CASE WHEN jsonb_typeof(held) = 'array' THEN EXISTS (SELECT 1 FROM jsonb_array_elements_text(held) v WHERE v = ANY({AUTH}.implied_at_length(p))) ELSE false END $$;",
+        demesne_emit_sql::definers_sql(&asked),
+        table.join(", ")
+    ))
+    .expect("both ways of writing them");
+    let perms: Vec<Option<&str>> = implied.iter().map(|(p, _)| Some(*p)).chain([Some("docs:unknown"), Some(""), Some("DOCS:READ"), None]).collect();
+    for p in &perms {
+        let row = db.query_one(&format!("SELECT {AUTH}.staff_perm_implied_by($1), {AUTH}.implied_at_length($1)"), &[p]).expect("both answers");
+        assert_eq!(row.get::<_, Vec<Option<String>>>(0), row.get::<_, Vec<Option<String>>>(1), "what implies {p:?}");
+    }
+    let lists = [
+        "[]",
+        "null",
+        "true",
+        "\"docs:read\"",
+        "{\"docs:read\":true}",
+        "[null]",
+        "[\"\"]",
+        "[[\"docs:read\"]]",
+        "[{\"docs:read\":true}]",
+        "[\"docs:unknown\"]",
+        "[\"docs:audit\", \"docs:write\"]",
+    ];
+    let of_one = implied.iter().map(|(p, _)| format!("[\"{p}\"]"));
+    let mut said = BTreeSet::new();
+    for held in lists.into_iter().map(str::to_owned).chain(of_one) {
+        for p in &perms {
+            let claims = format!("{{\"held_verbs\":{held}}}");
+            db.execute("SELECT set_config('request.jwt.claims', $1, false)", &[&claims]).expect("the claims");
+            let row = db
+                .query_one(&format!("SELECT {AUTH}.staff_holds_by_claim($1), {AUTH}.held_at_length($1, $2::text::jsonb)"), &[p, &held])
+                .expect("both answers");
+            let (now, at_length): (Option<bool>, Option<bool>) = (row.get(0), row.get(1));
+            assert_eq!(now, at_length, "{p:?} of {held}");
+            said.insert(now);
+        }
+    }
+    assert_eq!(said.len(), 3, "a yes, a no, and no answer where nothing is asked: {said:?}");
+    db.execute("SELECT set_config('request.jwt.claims', '{\"other\":1}', false)", &[]).expect("claims without the list");
+    let none: Option<bool> = db.query_one(&format!("SELECT {AUTH}.staff_holds_by_claim('docs:read')"), &[]).expect("an answer").get(0);
+    assert_ne!(none, Some(true), "a claim that isn't there holds nothing");
+}

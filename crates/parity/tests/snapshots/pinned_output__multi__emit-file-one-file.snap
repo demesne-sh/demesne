@@ -136,7 +136,7 @@ SET plan_cache_mode = force_generic_plan
 AS $$
 #variable_conflict use_column
 BEGIN
-  RETURN ((tenant_id = (demesne_call.claims ->> 'tenant_id') OR tenant_id IN (SELECT auth.support_grants_reach_set((demesne_call.claims ->> 'sub')))) AND workspace_id = (demesne_call.claims ->> 'workspace_id') AND (owner_id = (demesne_call.claims ->> 'member_id') OR auth.acl_grants_doc((demesne_call.claims ->> 'member_id'), docs.id, 'read') OR auth.acl_grants_doc((demesne_call.claims ->> 'member_id'), docs.id, 'write'))) FROM (SELECT check_doc_id AS id, row_tenant_id AS tenant_id, row_workspace_id AS workspace_id, row_owner_id AS owner_id) AS docs, (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::jsonb AS claims OFFSET 0) AS demesne_call;
+  RETURN (workspace_id = (demesne_call.claims ->> 'workspace_id') AND (tenant_id = (demesne_call.claims ->> 'tenant_id') OR tenant_id IN (SELECT auth.support_grants_reach_set((demesne_call.claims ->> 'sub')))) AND (owner_id = (demesne_call.claims ->> 'member_id') OR auth.acl_grants_doc((demesne_call.claims ->> 'member_id'), docs.id, 'read') OR auth.acl_grants_doc((demesne_call.claims ->> 'member_id'), docs.id, 'write'))) FROM (SELECT check_doc_id AS id, row_tenant_id AS tenant_id, row_workspace_id AS workspace_id, row_owner_id AS owner_id) AS docs, (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::jsonb AS claims OFFSET 0) AS demesne_call;
 END
 $$;
 GRANT EXECUTE ON FUNCTION auth.doc_readable(text, text, text, text) TO PUBLIC;
@@ -161,8 +161,7 @@ CREATE POLICY acl_select ON public.acl FOR SELECT TO authenticated
 
 DROP POLICY IF EXISTS acl_update ON public.acl;
 CREATE POLICY acl_update ON public.acl FOR UPDATE TO authenticated
-    USING ((workspace_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'workspace_id') AND (tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') OR tenant_id IN (SELECT auth.support_grants_reach_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub')))) AND (auth.acl_manage(resource_type, resource_id))))
-    WITH CHECK ((workspace_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'workspace_id') AND (tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') OR tenant_id IN (SELECT auth.support_grants_reach_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub')))) AND (auth.acl_manage(resource_type, resource_id))));
+    USING ((workspace_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'workspace_id') AND (tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') OR tenant_id IN (SELECT auth.support_grants_reach_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub')))) AND (auth.acl_manage(resource_type, resource_id))));
 
 DROP POLICY IF EXISTS docs_select ON public.docs;
 CREATE POLICY docs_select ON public.docs FOR SELECT TO authenticated
@@ -170,8 +169,7 @@ CREATE POLICY docs_select ON public.docs FOR SELECT TO authenticated
 
 DROP POLICY IF EXISTS docs_update ON public.docs;
 CREATE POLICY docs_update ON public.docs FOR UPDATE TO authenticated
-    USING ((workspace_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'workspace_id') AND (tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') OR tenant_id IN (SELECT auth.support_grants_reach_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub')))) AND (owner_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'member_id') OR auth.acl_grants_doc((SELECT current_setting('request.jwt.claims', true)::json ->> 'member_id'), docs.id, 'write'))))
-    WITH CHECK ((workspace_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'workspace_id') AND (tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') OR tenant_id IN (SELECT auth.support_grants_reach_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub')))) AND (owner_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'member_id') OR auth.acl_grants_doc((SELECT current_setting('request.jwt.claims', true)::json ->> 'member_id'), docs.id, 'write'))));
+    USING ((workspace_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'workspace_id') AND (tenant_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'tenant_id') OR tenant_id IN (SELECT auth.support_grants_reach_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub')))) AND (owner_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'member_id') OR auth.acl_grants_doc((SELECT current_setting('request.jwt.claims', true)::json ->> 'member_id'), docs.id, 'write'))));
 
 
 --- stderr ---

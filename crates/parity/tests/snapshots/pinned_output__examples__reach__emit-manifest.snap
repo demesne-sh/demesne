@@ -304,11 +304,11 @@ exit: 0
   "digests": [
     {
       "object": "function auth.approvals_reach_in_folder(text, text, text, text)",
-      "digest": "c06cb86ecfe88af91e7b0461434046b5b25fb607167d52b05c7aca6178170083"
+      "digest": "b0f5d2827e8d759321bb5c0a278c8808c0ddab6f3ceaa073c6208d20a16c6a0d"
     },
     {
       "object": "function auth.approvals_reach_in_space(text, text, text)",
-      "digest": "8ec6455f0de6b8878eff1c061eab4c79e42395ea2dcb8172fac5e81a0fbc5097"
+      "digest": "e542eb6b8249726d282d9b29a58a81cbc5cafa037ecc6f8ae183a4d6d373d67b"
     },
     {
       "object": "function auth.approvals_reach_set(text)",
@@ -328,7 +328,7 @@ exit: 0
     },
     {
       "object": "function auth.folder_write_allowed(text, text, text)",
-      "digest": "55e8bcdcc4419c1a8d66cdcd5ac8ae5577a8af749bfa5952e2fa85d8e6f30815"
+      "digest": "59bd65cbd55f2c2faa1f8b637b6c3c4a20ab7c17fab671975b0ce51b41a2f347"
     },
     {
       "object": "function auth.paths_reach_set(text)",
@@ -356,7 +356,7 @@ exit: 0
     },
     {
       "object": "policy allowances_update on public.allowances",
-      "digest": "ca514c6eaa1c84a7bbdf14319703ae7b505eaf44f0b009f601e78e3cf080e0c8"
+      "digest": "d988b27e38de28c65560f74e71ce69260adba90de26d78e837f7dc422e3027c7"
     },
     {
       "object": "policy assets_insert on public.assets",
@@ -368,7 +368,7 @@ exit: 0
     },
     {
       "object": "policy assets_update on public.assets",
-      "digest": "65c3ce9e98f03f4e95784b826a6381df2f882b03a1dc82335d521fcdf82cded2"
+      "digest": "924f26b6e09b923ce1bd0056e83e8699064fcf8f771fecf34fdee5d5673d8cbc"
     },
     {
       "object": "policy blueprints_select on public.blueprints",
@@ -376,7 +376,7 @@ exit: 0
     },
     {
       "object": "policy blueprints_update on public.blueprints",
-      "digest": "b94c53078443db463e6cd063f1a044fc45cc1560e53159f354fc704a083a93f7"
+      "digest": "93c0b27c7b904ca5f688d0d937a771beccaf7d8fc3a0e885838b4afe8c0b8dee"
     },
     {
       "object": "policy entries_select on public.entries",
@@ -384,7 +384,7 @@ exit: 0
     },
     {
       "object": "policy entries_update on public.entries",
-      "digest": "bd755c408304643d8537632c70c7596e512500e1fcc4d3bdb86fb0ca24ff3022"
+      "digest": "6063a2425b0ac02c831e21e819a39c1f889ed5c6d90263f1d2f04777aef35164"
     },
     {
       "object": "policy folders_delete on public.folders",
@@ -400,7 +400,7 @@ exit: 0
     },
     {
       "object": "policy folders_update on public.folders",
-      "digest": "83d4faa6d5d567664e3ee5a462965c7d6cb354a6133f128bb52d605ce5db37d2"
+      "digest": "22da2b6a5e9361b455f45c1694b2574d220b914e9d3a39589b675fe834141239"
     },
     {
       "object": "policy ledgers_select on public.ledgers",
@@ -412,7 +412,7 @@ exit: 0
     },
     {
       "object": "policy spaces_update on public.spaces",
-      "digest": "5d9904e13944c7cf83ac21e94a2195faabec112d34ef32d48590990f9699fa41"
+      "digest": "e27397753ced197b560dd93822220727d189c7f008196ea7b84368ee2d3c5518"
     },
     {
       "object": "rls public.allowances",

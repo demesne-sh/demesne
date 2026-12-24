@@ -83,11 +83,11 @@ exit: 0
     },
     {
       "object": "policy docs_update on public.docs",
-      "digest": "68dd0239fa9ea13ea622504db563439c53740c68f2a6ab79b7de123381cdfa99"
+      "digest": "06b878640a1e0376cab40b83323cc1fe8fe9a5e20e37689d179eee34c23f9a6a"
     },
     {
       "object": "policy docs_update_require on public.docs",
-      "digest": "20a635b48fd42f0068691ddc214713b50422fe8e52f13d6023e6ce01fc2caecc"
+      "digest": "42fd81581128396fb0b527fae6e62dbf7bc2764355d907c289c947eb72ff3dcb"
     },
     {
       "object": "rls public.docs",

@@ -165,6 +165,7 @@ fn run_reach_patterns(t: &T, url: &str, spec: &demesne_syntax::Spec, tree: Reach
 
     t.run("scope ladder decides from the session", |t| check_ladder(&mut Db { t, tx: &mut tx }, &tree));
     t.run("each level's check agrees with the set it shares a body with", |t| check_in_levels_against_the_set(&mut Db { t, tx: &mut tx }, &tree));
+    t.run("a grant pinned deeper than what is asked", |t| check_pinned_deeper(&mut Db { t, tx: &mut tx }, spec, &tree));
     t.run("selections", |t| check_selections(&mut Db { t, tx: &mut tx }, &tree));
     t.run("edge direction per object", |t| check_direction(&mut Db { t, tx: &mut tx }, &tree));
     t.run("claim lifts reads only", |t| check_claim_lift(&mut Db { t, tx: &mut tx }, &tree));
@@ -261,7 +262,7 @@ fn check_ladder(d: &mut Db, tr: &ReachTree) {
     let v = d.visible(&claims(&[("sub", "h_ended"), ("space_id", "s1"), ("folder_id", tr.root)]), "assets");
     want_ids(t, "ended approval", &v, &[]);
 
-    let probe = format!("SELECT {REACH_AUTH}.approvals_reach_in_space($1, 'e1', '')");
+    let probe = format!("SELECT {REACH_AUTH}.approvals_reach_in_space($1, 'e1', 's1')");
     d.exec("SAVEPOINT empty_claims", &[]);
     d.exec("SELECT set_config('request.jwt.claims', '', true)", &[]);
     match d.tx.query_one(&probe, &[&"h_space"]).and_then(|r| r.try_get::<_, Option<bool>>(0)) {
@@ -273,11 +274,18 @@ fn check_ladder(d: &mut Db, tr: &ReachTree) {
 
     let in_space = format!("SELECT {REACH_AUTH}.approvals_reach_in_space($1, 'e1', $2)");
     let in_folder = format!("SELECT {REACH_AUTH}.approvals_reach_in_folder($1, 'e1', $2, $3)");
+    let in_no_space = format!("SELECT {REACH_AUTH}.approvals_reach_in_space($1, 'e1', NULL)");
     for (sql, a, want) in [
-        (&in_space, vec!["h_space", ""], true),
+        (&in_space, vec!["h_space", ""], false),
+        (&in_space, vec!["h_estate", ""], false),
+        (&in_space, vec!["h_estate", "s1"], true),
+        (&in_no_space, vec!["h_space"], false),
+        (&in_no_space, vec!["h_estate"], false),
         (&in_space, vec!["h_space", "s2"], false),
         (&in_space, vec!["h_space", "s1"], true),
-        (&in_folder, vec!["h_folder", "s1", ""], true),
+        (&in_folder, vec!["h_folder", "s1", ""], false),
+        (&in_folder, vec!["h_folder", "", tr.root], false),
+        (&in_folder, vec!["h_estate", "s1", ""], false),
         (&in_folder, vec!["h_folder", "s1", tr.other], false),
         (&in_folder, vec!["h_folder", "s1", tr.root], true),
         (&in_space, vec!["h_folder", "s2"], false),
@@ -327,9 +335,37 @@ fn check_in_levels_against_the_set(d: &mut Db, tr: &ReachTree) {
     }
     let empty_level = d.truth(&claims(&[("sub", "h_space")]), &in_space, &args(&["e1", "h_space", ""]));
     let empty_set = d.truth(&claims(&[("sub", "h_space")]), &set, &args(&["e1", "h_space"]));
-    if !empty_level || empty_set {
-        t.errorf(format!("an empty selection admits a pinned approval in the level's check ({empty_level}) and not in the set ({empty_set})"));
+    if empty_level || empty_set {
+        t.errorf(format!("an empty selection is refused by the level's check ({empty_level}) and by the set ({empty_set})"));
     }
+}
+
+fn check_pinned_deeper(d: &mut Db, spec: &demesne_syntax::Spec, tr: &ReachTree) {
+    let t = d.t;
+    let in_space = format!("SELECT {REACH_AUTH}.approvals_reach_in_space($1, 'e1', $2)");
+    let asked = |d: &mut Db, holder: &str| d.truth(&claims(&[("sub", holder)]), &in_space, &args(&[holder, "s1"]));
+    if !asked(d, "h_folder") {
+        t.errorf("a folder's holder reaches its space where the folder may be missing");
+    }
+    let mut denying = spec.clone();
+    for scope in denying.grants.iter_mut().flat_map(|g| &mut g.scopes) {
+        scope.missing = "deny".into();
+    }
+    d.exec("SAVEPOINT denying", &[]);
+    let defs = demesne_emit_sql::Sql::new(&denying).emit_definers().unwrap_or_else(|e| panic!("{e}"));
+    let ladder: Vec<_> = defs.iter().filter(|def| def.name.starts_with("approvals_reach")).collect();
+    assert!(ladder.len() > 3, "the ladder's functions are written again: {}", ladder.len());
+    for def in ladder {
+        d.exec(&def.create_sql(), &[]);
+    }
+    for (holder, want) in [("h_folder", false), ("h_space", true), ("h_estate", true)] {
+        let got = asked(d, holder);
+        if got != want {
+            t.errorf(format!("{holder} at the space, where a missing folder is denied: {got}, want {want}"));
+        }
+    }
+    check_in_levels_against_the_set(d, tr);
+    d.exec("ROLLBACK TO SAVEPOINT denying", &[]);
 }
 
 fn check_selections(d: &mut Db, tr: &ReachTree) {

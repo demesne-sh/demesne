@@ -69,6 +69,12 @@ arity, emits the call, and counts the name as satisfying the definer-closure
 check (V11). You write the function body — as `SECURITY DEFINER` with a pinned
 `search_path`, like every generated definer — and ship it in your own migration.
 
+Add `stable` after the arguments, as in `external predicate reached(text) stable`,
+where the function is `STABLE` or `IMMUTABLE`. A rule that calls it can then move
+into a function of its own under [`outline`](claims.md). The SQL demesne emits
+reads the function's volatility from the database, and stops where it is
+`VOLATILE` or missing.
+
 An `@external` term is legal **only inside a `require`**. That is the point of
 the restriction: an adopter-supplied predicate can subtract authority and can
 never add it, so the worst a wrong one can do is lock people out. A declared
@@ -234,19 +240,49 @@ object badge {
 Everybody leaves both columns alone, but for a promotion, which may set the grade to
 gold. To hold only some callers, name them: `not @claim("act", "sort") + @kept(grade)`.
 A new row is never asked, and an `INSERT … ON CONFLICT DO UPDATE` is asked where it
-updates. The key needs no naming, since the stored row is found by it.
+updates. The key needs no naming, since the stored row is found by it: an update that
+changes the key, or any column of a key of several, finds no stored row and is refused.
+One that takes another row's key is held to that row's values, and the key, being
+unique, refuses it. A policy sees the written row alone, so the old key can't be asked
+for: a purpose that moves a row to another key can't be held by `@kept` on that object.
+
+A column of a key of several may be NULL, and its row is found by that. Name the
+table's own key with `pk`: checked against a database, a key column the table doesn't
+have is an error, and a key no unique index covers earns a warning, since a write to one
+of the rows that share it passes with the values of another.
 
 The term calls `<table>_kept_<n>(<key>, ROW(<columns>))`, which compares the values as
 they are stored, so a value that is equal and written otherwise, such as `1.0` over
-`1.00`, counts as a change. It is the only kind of generated function that is
-`VOLATILE`. An update that waits for another's write of the row is judged again
-afterwards, and must be held to what that write left: a `STABLE` function would
-refuse the update that leaves the column alone, and let through the one that puts
-the old value back. `@kept` is refused in any other clause and under a `not`.
+`1.00`, counts as a change. A key of several columns is passed as `ROW(<key>, …)`. It is
+the only kind of generated function that is `VOLATILE`. An update that waits for
+another's write of the row is judged again afterwards, and must be held to what that
+write left: a `STABLE` function would refuse the update that leaves the column alone,
+and let through the one that puts the old value back. `@kept` is refused in any other
+clause and under a `not`.
 
 Whoever may run SQL as the role may call the function itself, and learn whether a row of
 a given key holds given values, a row they can't read included. Name no column whose value
 can be guessed and mustn't be confirmed.
+
+**All columns but the ones named.** `@kept(all except <column>, …)` holds every other
+column of the table, so a purpose can say what it writes:
+
+```demesne context=estate-spaces
+object pass {
+  table passes
+  scoped estate
+  permission view = @scoped @rls maps select
+  permission edit = @scoped @rls maps update
+  require written update = not @claim("act", "stamp") + @kept(all except stamped_at)
+}
+```
+
+A column the table gains later is held without a word here. The function is handed the
+whole written row, sets the named columns aside and compares the rest with the stored
+row's. That row is the one `BEFORE` triggers have left, its generated columns worked
+out: name a column such a trigger sets, and one generated from a column you name, or the
+write is refused. `demesne check` against a database warns of the second. An `AFTER`
+trigger's own update is asked by itself.
 
 **The application's check sees only the stored row.** `canEdit`, and a borrow of
 the update, ask the part of the rule that the request settles, its `@claim` and
@@ -255,8 +291,9 @@ the write may change what it reads. So the check says no only where no written
 row could pass, and may say yes to a write the policy then refuses. It is asked
 beside what the check asked already, so a borrow never gains by it.
 
-An object with no `@rls` permission that maps `select` earns a warning: an update
-or a lock finds no row there, so the clause is never asked.
+A table whose rows no policy shows earns a warning: an update or a lock finds no row
+there, so the clause is never asked. Any object of the table may show them, by an
+`@rls` permission that maps `select` or an `admit select`.
 
 ## `require` does not replace a trigger
 

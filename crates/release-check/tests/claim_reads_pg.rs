@@ -532,7 +532,7 @@ fn judge(db: &mut Client, setup: &Setup<'_>, pools: &Pools, ddl: &str, claims: &
     ))
     .map_err(|e| why(&e))?;
     let policies: Vec<Policy> = tx
-        .query("SELECT tablename::text, policyname::text, qual, with_check FROM pg_policies WHERE schemaname = $1 ORDER BY 1, 2", &[&schema])
+        .query("SELECT tablename::text, policyname::text, qual, coalesce(with_check, CASE WHEN cmd IN ('UPDATE', 'ALL') THEN qual END) FROM pg_policies WHERE schemaname = $1 ORDER BY 1, 2", &[&schema])
         .map_err(|e| why(&e))?
         .iter()
         .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3)))
@@ -1059,6 +1059,60 @@ fn keeping_no_plan(now: &str) -> String {
     now.replace("\nSET plan_cache_mode = force_generic_plan\nAS $$", "\nAS $$")
 }
 
+/// A grant's ladder that refuses an empty identifier, written as v1.1.0 wrote it, where an empty one stood for any.
+fn with_an_empty_id_for_any(now: &str) -> String {
+    let mut out = now.to_string();
+    for (given, any) in [(" <> '' AND (", "= ''"), (" IS NOT NULL AND (", "IS NULL")] {
+        let mut from = 0;
+        while let Some(at) = out[from..].find(given).map(|found| from + found) {
+            let starts = out[..at].rfind(|c: char| !c.is_alphanumeric() && c != '_').map_or(0, |before| before + 1);
+            let asked = out[starts..at].to_string();
+            let opens = at + given.len();
+            let column = out[opens..].split(' ').next().unwrap_or_default().to_string();
+            let ladder = format!("{column} IS NULL OR {column} = {asked})");
+            from = opens;
+            if asked.starts_with("check_") && out[opens..].starts_with(&ladder) {
+                out.replace_range(starts..opens + ladder.len(), &format!("({column} IS NULL OR {asked} {any} OR {column} = {asked})"));
+                from = starts;
+            }
+        }
+    }
+    out
+}
+
+/// An UPDATE policy that leaves its check to its `USING`, written with the check v1.1.0 gave the policy of its name.
+fn with_checks_said_twice(now: &str, before: &str) -> String {
+    let policies = |sql: &str| -> Vec<(String, String)> {
+        sql.split(";\n")
+            .filter_map(|stmt| Some((stmt.trim_start().strip_prefix("CREATE POLICY ")?.split(" FOR ").next()?.to_string(), stmt.to_string())))
+            .collect()
+    };
+    let checked: BTreeSet<String> = policies(before).into_iter().filter(|(_, stmt)| stmt.contains("\n    WITH CHECK (")).map(|(name, _)| name).collect();
+    let mut out = now.to_string();
+    for (_, stmt) in
+        policies(now).into_iter().filter(|(name, stmt)| checked.contains(name) && stmt.contains(" FOR UPDATE ") && !stmt.contains("\n    WITH CHECK ("))
+    {
+        let Some((_, rule)) = stmt.split_once("\n    USING ") else { continue };
+        out = out.replacen(&stmt, &format!("{stmt}\n    WITH CHECK {rule}"), 1);
+    }
+    out
+}
+
+/// A permission is looked up by its name, where v1.1.0 looked in a table of them all: the same rows, written as that table.
+fn with_permissions_in_a_table_as_v1_1_0(now: &str) -> String {
+    const OPENS: &str = "SELECT CASE p_perm WHEN ";
+    const ENDS: &str = " ELSE ARRAY[p_perm]::text[] END";
+    let mut out = now.to_string();
+    while let Some(at) = out.find(OPENS) {
+        let rows = at + OPENS.len();
+        let end = rows + out[rows..].find(ENDS).expect("a permission none of them names stands for itself");
+        let table = out[rows..end].split(" WHEN ").map(|row| format!("({})", row.replacen(" THEN ", ", ", 1))).collect::<Vec<_>>().join(", ");
+        let looked_up = format!("SELECT COALESCE((SELECT m.impliers FROM (VALUES {table}) AS m(perm, impliers) WHERE m.perm = p_perm), ARRAY[p_perm]::text[])");
+        out.replace_range(at..end + ENDS.len(), &looked_up);
+    }
+    out
+}
+
 fn with_yes_or_no_in_sql_as_v1_1_0(now: &str, before: &str) -> String {
     const OPENS: &str = "AS $$\n#variable_conflict use_column\nBEGIN\n  RETURN ";
     const ENDS: &str = ";\nEND\n$$";
@@ -1522,7 +1576,8 @@ fn the_sql_differs_from_v1_1_0_only_in_the_ways_this_release_states() {
     for (name, src) in specs() {
         match (ddl_now(&src), ddl_before(&src)) {
             (Some((s, now)), Some(before)) => {
-                let now = without_the_listings_shown_to_a_caller(&now, &s);
+                let now = with_permissions_in_a_table_as_v1_1_0(&without_the_listings_shown_to_a_caller(&now, &s));
+                let now = with_checks_said_twice(&with_an_empty_id_for_any(&now), &before);
                 let (now, before) = with_compositions_as_v1_1_0(&with_yes_or_no_in_sql_as_v1_1_0(&keeping_no_plan(&now), &before), &before);
                 let before = with_triggers_searching_the_tables_schema(&before, s.table_schema());
                 let dropped: BTreeSet<String> =
@@ -1554,7 +1609,7 @@ fn the_sql_differs_from_v1_1_0_only_in_the_ways_this_release_states() {
     assert_eq!(
         changed.keys().map(String::as_str).collect::<Vec<_>>(),
         SPECS_WHOSE_RULES_NOW_ASK_THEIR_CLAIMS_FIRST,
-        "the SQL changed beyond its claim reads, the callers its sets answer, pg_temp last, the triggers' tables schema, the functions since pruned, the listings shown to a caller, the parameters declared and named as ids retyped to the spec's ids, the store copy's renamed parameter, the claims a definer reads from its call, the compositions that judge each ancestor once a statement, the generic plans a PL/pgSQL function keeps, the yes and no of a function in PL/pgSQL, the order and brackets of conditions, a column asked at the claim it is held to, and the specs listed as asking a rule's claims first or a column at a claim of another name:\n{changed:#?}"
+        "the SQL changed beyond its claim reads, the callers its sets answer, pg_temp last, the triggers' tables schema, the functions since pruned, the listings shown to a caller, the parameters declared and named as ids retyped to the spec's ids, the store copy's renamed parameter, the claims a definer reads from its call, the compositions that judge each ancestor once a statement, the generic plans a PL/pgSQL function keeps, the yes and no of a function in PL/pgSQL, an update's check that said its rule again, an empty id that stood for any in a grant's ladder, a permission looked up by its name, the order and brackets of conditions, a column asked at the claim it is held to, and the specs listed as asking a rule's claims first or a column at a claim of another name:\n{changed:#?}"
     );
     for (name, (gone, new)) in &changed {
         assert!(gone.is_empty(), "{name}: a condition is gone: {gone:?}");

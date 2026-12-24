@@ -52,15 +52,15 @@ fn a_held_verb_counts_where_an_assignment_at_the_sessions_place_would() {
 
 #[test]
 fn the_verb_check_reads_the_claim_as_an_array_and_follows_the_vocabularys_implications() {
-    let carried = "(SELECT (current_setting('request.jwt.claims', true)::json -> 'held_verbs')::jsonb)";
+    let carried = "(current_setting('request.jwt.claims', true)::json -> 'held_verbs')::jsonb";
     let body = |implies: &str| compiled(&spec(HELD, implies)).1.into_iter().find(|d| d.name == "staff_holds_by_claim").expect("the check").body;
     assert_eq!(
         body(""),
         format!(
-            "CASE WHEN jsonb_typeof({carried}) = 'array' THEN EXISTS (SELECT 1 FROM jsonb_array_elements_text({carried}) v WHERE v = p_perm) ELSE false END"
+            "#variable_conflict use_column\nDECLARE\n  held jsonb := {carried};\nBEGIN\n  RETURN CASE WHEN jsonb_typeof(held) = 'array' THEN held ? p_perm ELSE false END;\nEND"
         )
     );
-    assert!(body(" implies docs:read").contains("WHERE v = ANY(auth.staff_perm_implied_by(p_perm))"), "{}", body(" implies docs:read"));
+    assert!(body(" implies docs:read").contains("THEN held ?| auth.staff_perm_implied_by(p_perm) ELSE false END"), "{}", body(" implies docs:read"));
 }
 
 #[test]
@@ -162,4 +162,39 @@ fn a_verb_held_at_a_virtual_plane_counts_only_for_a_session_whose_first_level_cl
     }
     let without = rooted_policies("");
     assert!(without.iter().all(|(_, using)| !using.contains("holds_by_claim")), "{without:?}");
+}
+
+fn asked_in(ids: &str, name: &str) -> String {
+    let src = format!("{ids}{}", spec(HELD, " permission docs:audit")).replace(
+        "  scoped estate > space wildcard\n",
+        "  scoped estate > space wildcard\n  projection docs_shown(id text) = (@holds(docs:read) + @holds(docs:write)) + @holds(docs:audit)\n",
+    );
+    compiled(&src).1.into_iter().find(|d| d.name == name).expect("the projection").body
+}
+
+#[test]
+fn every_right_is_asked_by_its_claim_before_any_by_the_rows_place() {
+    let body = asked_in("", "docs_shown");
+    let last_claim = body.rfind("staff_holds_by_claim(").expect("a right asked by its claim");
+    let first_place = body.find("staff_has_perm(").expect("a right asked by the row's place");
+    assert_eq!((body.matches("staff_holds_by_claim(").count(), body.matches("staff_has_perm(").count()), (3, 3), "{body}");
+    assert!(last_claim < first_place, "{body}");
+}
+
+#[test]
+fn a_claim_that_would_be_cast_is_not_asked_sooner_than_it_was() {
+    let body = asked_in("identifiers uuid\n", "docs_shown");
+    assert!(body.find("staff_has_perm(") < body.find("staff_holds_by_claim("), "{body}");
+}
+
+#[test]
+fn a_rule_borrowed_beside_a_query_asks_the_roles_once_where_it_holds_the_row_to_the_callers_place() {
+    let src = format!(
+        "{}object note {{\n  table notes\n  scoped estate\n  relation placed: staff via object doc->here on doc_id\n  permission view = placed @rls maps select\n  projection notes_beside(id text) = @within(estate) and placed\n}}\n",
+        spec(HELD, "").replacen("  permission view = @holds(docs:read) @rls maps select\n", "  permission view = @holds(docs:read) @rls maps select\n  permission here = @within(estate) and @within(space) and @holds(docs:read) @rls predicate\n", 1)
+    );
+    let defs = compiled(&src).1;
+    let body = &defs.iter().find(|d| d.name == "notes_beside").expect("the projection").body;
+    assert!(body.contains("demesne_rule_0 AS NOT MATERIALIZED") && body.contains("(SELECT auth.staff_has_perm("), "{body}");
+    assert!(body.find("staff_holds_by_claim(") < body.find("staff_has_perm("), "{body}");
 }

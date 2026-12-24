@@ -18,8 +18,11 @@ mod far_end;
 mod files;
 mod genfn;
 mod hoist;
+mod kept;
+mod keys;
 mod manifest;
 mod outline;
+mod own_key;
 mod proofs;
 mod remembered;
 mod rls;
@@ -38,8 +41,11 @@ pub use closure::{ClosureTrigger, DeclaredMaintenance, GroupTrigger, Materialize
 pub use error::{Error, ManifestError};
 pub use explain::{BranchProbe, ExplanationPlan, RelationshipProbe};
 pub use files::{file_migration, file_sql, validate_files, validate_files_warnings, validate_files_warnings_carrying};
-pub use genfn::{Before, Bound, DefinerArm, Execute, GenFn, KeptClaim, Language, POLICY_ROLE, Param, ParamKind, Security, Volatility, definers_sql, render};
-pub use manifest::{ExecuteLists, Head, Manifest, Object, granted_to_public, object_key, objects, revoked_from_public};
+pub use genfn::{
+    Before, Bound, DefinerArm, Execute, GenFn, KeptClaim, Language, POLICY_ROLE, Param, ParamKind, Security, Volatility, definers_sql, render,
+    warming_calls_sql,
+};
+pub use manifest::{ExecuteLists, Head, Manifest, Object, granted_to_policies, granted_to_public, object_key, objects, revoked_from_public};
 pub use rls::{Policy, RlsResult, scan_definers};
 
 use demesne_gocompat::quote;
@@ -66,6 +72,7 @@ pub struct Sql<'a> {
     hoist: Option<&'a hoist::Hoist>,
     tail: Option<&'a tail::Tail>,
     required_row: Option<&'a str>,
+    named: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,7 +134,16 @@ impl<'a> Sql<'a> {
             hoist: None,
             tail: None,
             required_row: None,
+            named: None,
         }
+    }
+
+    /// Asks the rule of all the rows of `object` that a setting names, and not of one.
+    pub(crate) fn of_the_named<'n>(&self, object: &'n str) -> Sql<'n>
+    where
+        'a: 'n,
+    {
+        Sql { named: Some(object), ..*self }
     }
 
     pub(crate) fn per_call(&self) -> Self {
@@ -219,8 +235,10 @@ pub fn validate_warnings(s: &Spec) -> Vec<Finding> {
 /// carrying no such claim leaves undecided: where an undecided term counts as holding, which refuses the request, and
 /// under a `not` that widens the rule, which reads it as false and admits the request. A term whose claim is in
 /// `carried` is never undecided, so neither is named for it. A term the object's own scope keeps from ever holding. An `outline` function whose
-/// name Postgres would cut short. A borrow `asked once at claim` or `asked together in setting` that no
-/// policy asks by its column.
+/// name Postgres would cut short, and each large rule `outline whole` leaves in its policy, with why. A borrow `asked once at claim` or `asked together in setting` that no
+/// policy asks by its column. An object whose key is several columns, where the SQL finds its row by a column `id`. An object that
+/// asks a level's own table for the level's column. Each borrow `with the marked`, so that every place where a relation
+/// marked `never passed on` is passed on can be read in one list.
 #[must_use]
 pub fn validate_warnings_carrying(s: &Spec, carried: &BTreeSet<String>) -> Vec<Finding> {
     let sql = Sql::new(s);
@@ -228,9 +246,13 @@ pub fn validate_warnings_carrying(s: &Spec, carried: &BTreeSet<String>) -> Vec<F
     out.extend(sql.undecided(carried));
     out.extend(demesne_model::unshown_written_requires(s));
     out.extend(demesne_model::never_open(s));
+    out.extend(demesne_model::passed_on(s));
+    out.extend(demesne_model::unsaid_levels(s));
     out.extend(sql.unlisted_holders());
+    out.extend(sql.listed_as_if_every_one_counted());
     out.extend(sql.unnamed_outlines());
     out.extend(sql.idle_asked_once());
+    out.extend(sql.keys_taken_as_one());
     out
 }
 

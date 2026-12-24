@@ -1,6 +1,7 @@
 use crate::Sql;
 use crate::write_reach::{split_top, wraps_whole};
 use demesne_model::SpecExt;
+use demesne_model::analysis::as_borrowed;
 use demesne_runtime::quote_literal;
 use demesne_syntax::{Repr, Spec, ViaObject};
 use std::cell::RefCell;
@@ -37,6 +38,13 @@ pub(crate) fn shape(s: &str) -> Shape<'_> {
     }
 }
 
+/// Where a part of a text stands: its first byte and its length.
+pub(crate) type Place = (usize, usize);
+
+pub(crate) fn place(part: &str) -> Place {
+    (part.as_ptr() as usize, part.len())
+}
+
 #[derive(Debug)]
 pub(crate) struct ClaimText {
     before: String,
@@ -51,7 +59,7 @@ impl ClaimText {
         ClaimText { before: before.to_owned(), after: after.to_owned() }
     }
 
-    fn test<'t>(&self, atom: &'t str) -> Option<(&'t str, &'t str)> {
+    pub(crate) fn test<'t>(&self, atom: &'t str) -> Option<(&'t str, &'t str)> {
         let (key, rest) = plain_literal(atom.strip_prefix(self.before.as_str())?)?;
         let (value, rest) = plain_literal(rest.strip_prefix(self.after.as_str())?.strip_prefix(" = ")?)?;
         rest.is_empty().then_some((key, value))
@@ -61,6 +69,22 @@ impl ClaimText {
 impl ClaimText {
     pub(crate) fn in_a_column(table: &str, column: &str) -> Self {
         ClaimText { before: format!("({table}.{column} ->> "), after: ")".to_owned() }
+    }
+
+    pub(crate) fn of_a_variable(operator: &str, variable: &str) -> Self {
+        ClaimText { before: format!("({variable} {operator} "), after: ")".to_owned() }
+    }
+
+    /// The claims read as JSON, as [`Sql::claim_object`] writes them.
+    pub(crate) fn of_objects(sql: &Sql<'_>) -> Self {
+        const KEY: &str = "demesne:key";
+        let text = sql.claim_object(KEY);
+        let (before, after) = text.split_once(&quote_literal(KEY)).unwrap_or((&text, ""));
+        ClaimText { before: before.to_owned(), after: after.to_owned() }
+    }
+
+    pub(crate) fn of_key(&self, key: &str) -> String {
+        format!("{}{}{}", self.before, quote_literal(key), self.after)
     }
 
     pub(crate) fn reads(&self, text: &str) -> usize {
@@ -122,6 +146,11 @@ impl<'a> Stops<'a> {
         Stops { s, borrowed, needed: RefCell::default() }
     }
 
+    /// Whether a condition is one call of the claims alone, or a column within the set one returns.
+    pub(crate) fn asks_the_request_alone(&self, sql: &Sql<'_>, atom: &str) -> bool {
+        self.rewrite(sql).asks_the_request_alone(atom)
+    }
+
     pub(crate) fn before_calls(&self, sql: &Sql<'_>, rule: &str) -> String {
         self.rewrite(sql).rule(rule, &Known::default())
     }
@@ -171,6 +200,22 @@ impl<'a> Stops<'a> {
         asked.into_iter().chain(settled.keys().cloned()).collect::<Vec<_>>().join(" AND ")
     }
 
+    /// As [`Self::needed_by`], keeping what each part of the rule needs, for a caller who goes on to ask it of the parts. What is
+    /// kept is of one rule's text, by where the part stands in it.
+    pub(crate) fn needed_by_each(&self, claims: &ClaimText, rule: &str, kept: &mut HashMap<Place, Needs>) -> Needs {
+        if let Some(known) = kept.get(&place(rule)) {
+            return known.clone();
+        }
+        let needs = match shape(rule) {
+            Shape::Within(inner) => self.needed_by_each(claims, inner, kept),
+            Shape::All(parts) => parts.into_iter().map(|p| self.needed_by_each(claims, p, kept)).fold(Needs::new(), both),
+            Shape::Any(parts) => parts.into_iter().map(|p| self.needed_by_each(claims, p, kept)).reduce(|a, b| either(a, &b)).unwrap_or_default(),
+            Shape::Atom(atom) => self.needed_by(claims, atom),
+        };
+        kept.insert(place(rule), needs.clone());
+        needs
+    }
+
     pub(crate) fn needed_by(&self, claims: &ClaimText, rule: &str) -> Needs {
         self.needs(claims, rule, BORROWS_FOLLOWED)
     }
@@ -203,7 +248,7 @@ impl<'a> Stops<'a> {
     }
 
     fn borrowed_rule(&self, sql: &Sql<'_>, vo: &ViaObject) -> Option<String> {
-        let other = self.s.object_by_name(&vo.object)?;
+        let other = &*as_borrowed(self.s.object_by_name(&vo.object)?, vo);
         let virt = sql.virtual_levels().ok()?;
         match &vo.admits {
             Some(op) => sql.object_admission_for(other, op, &virt).ok(),
@@ -221,6 +266,21 @@ impl<'a> Stops<'a> {
                 None => self.function(atom).map_or_else(Needs::new, |name| self.needs_of_call(name, hops)),
             },
         }
+    }
+}
+
+fn ways_in<'t>(way: &'t str, each: &mut Vec<&'t str>) {
+    let mut inner = way;
+    while let Shape::Within(within) = shape(inner) {
+        inner = within;
+    }
+    match shape(inner) {
+        Shape::Any(ways) => {
+            for way in ways {
+                ways_in(way, each);
+            }
+        }
+        Shape::All(_) | Shape::Within(_) | Shape::Atom(_) => each.push(way),
     }
 }
 
@@ -282,9 +342,21 @@ impl Rewrite<'_> {
                 }
             }
             Shape::Within(inner) => format!("({})", self.rule(inner, known)),
-            Shape::Any(arms) => self.cheapest_first(arms).into_iter().map(|arm| self.rule(arm, known)).collect::<Vec<_>>().join(" OR "),
+            Shape::Any(arms) => self.any(arms, known),
             Shape::All(parts) => self.all(rule, &parts, known),
         }
+    }
+
+    /// The ways in, the cheapest first: across those a way in lists itself, where one asked once a statement would else follow one asked of each row.
+    fn any(&self, arms: Vec<&str>, known: &Known) -> String {
+        let arms = self.cheapest_first(arms);
+        let mut each = Vec::new();
+        for arm in &arms {
+            ways_in(arm, &mut each);
+        }
+        let late = each.iter().skip_while(|way| self.cost(way) != Cost::EachRow).any(|way| self.cost(way) == Cost::OnceAStatement);
+        let asked = if late { self.cheapest_first(each) } else { arms };
+        asked.into_iter().map(|arm| self.rule(arm, known)).collect::<Vec<_>>().join(" OR ")
     }
 
     fn cost(&self, part: &str) -> Cost {
@@ -301,7 +373,7 @@ impl Rewrite<'_> {
             Shape::Within(inner) => return self.cost(inner),
             Shape::Any(parts) | Shape::All(parts) => parts.into_iter().map(|p| self.cost(p)).max().unwrap_or(Cost::EachRow),
             Shape::Atom(atom) if self.is_plain(atom) => Cost::Plain,
-            Shape::Atom(atom) if self.asks_the_request_alone(atom) => Cost::OnceAStatement,
+            Shape::Atom(atom) if self.asks_the_request_alone(atom) && !self.casts_a_claim(atom) => Cost::OnceAStatement,
             Shape::Atom(_) => Cost::EachRow,
         };
         let purpose = || self.stops.needs(&self.claims, part, BORROWS_FOLLOWED).keys().any(|key| self.stops.names_a_purpose(key));
@@ -312,6 +384,12 @@ impl Rewrite<'_> {
     fn is_plain(&self, atom: &str) -> bool {
         let read = self.claims.read_as(&ClaimText::in_a_column("c", "c"), atom);
         !["SELECT ", "::", self.schema.as_str()].iter().any(|s| read.contains(s))
+    }
+
+    /// Whether the test turns a claim into another type than text, which raises an error for a claim that isn't one.
+    fn casts_a_claim(&self, atom: &str) -> bool {
+        let read = self.claims.read_as(&ClaimText::in_a_column("c", "c"), atom);
+        read.split("::").skip(1).any(|cast| !cast.starts_with("text"))
     }
 
     fn asks_the_request_alone(&self, atom: &str) -> bool {

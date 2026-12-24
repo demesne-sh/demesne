@@ -1,6 +1,6 @@
 use crate::ConditionalExt;
 use crate::SpecExt;
-use crate::analysis::{grant_relation, object_grant_edge, object_select_policy_perm};
+use crate::analysis::{grant_relation, object_grant_edge, object_select_policy_perm, reads_except_beneath};
 use crate::conditional::{admission_names, in_some_brackets};
 use crate::error::Error;
 use crate::vocab::to_runtime;
@@ -158,9 +158,11 @@ pub trait SurfaceExt: SpecExt {
             ..Default::default()
         };
         let cond = self.conditional_accessors(obj);
-        if !cond.is_empty() {
+        let above = reads_except_beneath(obj).then(|| "@excluded except beneath".to_string());
+        if !cond.is_empty() || above.is_some() {
+            let by = (!cond.is_empty()).then(|| admission_names(&cond));
             r.conditional = true;
-            r.conditional_by = o(admission_names(&cond));
+            r.conditional_by = o(by.into_iter().chain(above).collect::<Vec<_>>().join(", "));
             r.accessor_fn = o(format!("{schema}.{}_accessors_conditional", obj.table));
         }
         let scope_cols: Vec<String> = obj.scoped.iter().map(|lvl| self.scope_col(obj, lvl)).collect();

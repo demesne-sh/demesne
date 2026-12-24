@@ -132,6 +132,13 @@ fn or(o: Option<&str>) -> &str {
     o.unwrap_or("")
 }
 
+/// Returns the columns an object's `@kept` terms find the stored row by, `None` where it has no such term.
+#[must_use]
+pub fn kept_key(o: &Object) -> Option<Vec<&str>> {
+    let keeps = o.written_require().is_some_and(|rq| rq.tree.leaves().iter().any(|t| t.builtin() == "kept"));
+    keeps.then(|| if o.pk_cols.is_empty() { vec![o.pk()] } else { o.pk_cols.iter().map(String::as_str).collect() })
+}
+
 pub(crate) fn check_object_refs(s: &Spec, b: &mut Binder, o: &Object) {
     let oc = format!("object {}", o.name);
     if !b.req_table(&o.table, &oc) {
@@ -140,10 +147,10 @@ pub(crate) fn check_object_refs(s: &Spec, b: &mut Binder, o: &Object) {
     if s.emission_references_pk(o) {
         b.req_col(&o.table, o.pk(), &format!("{oc} pk"));
     }
-    for lvl in &o.scoped {
-        if s.level_is_virtual(lvl) {
-            continue;
-        }
+    for col in kept_key(o).into_iter().flatten() {
+        b.req_col(&o.table, col, &format!("{oc} key, by which `@kept` finds the stored row"));
+    }
+    for lvl in o.scoped.iter().filter(|lvl| !s.level_is_virtual(lvl)) {
         b.req_col(&o.table, &s.scope_col(o, lvl), &format!("{oc} scope"));
     }
     for u in &o.reach_uses {
@@ -202,7 +209,7 @@ pub(crate) fn check_object_refs(s: &Spec, b: &mut Binder, o: &Object) {
             if let Some((_, col)) = t.listed() {
                 b.req_col(&o.table, col, &format!("{oc} @listed term"));
             }
-            for col in t.kept_cols() {
+            for col in t.kept_cols().iter().chain(t.kept_except()) {
                 b.req_col(&o.table, col, &format!("{oc} @kept term"));
             }
             if t.builtin() == "within" && !t.within_level().is_empty() {
@@ -452,7 +459,13 @@ fn check_exclusion_refs(s: &Spec, b: &mut Binder<'_>, x: &Exclusion) {
     let ctx = format!("exclusion {}", x.name);
     let scope: Vec<String> = x.scoped.iter().filter_map(|lvl| s.level_by_name(lvl)).map(Level::scope_column).collect();
     let pairs = [&x.scope_cols, &x.principal_cols];
-    let named = pairs.into_iter().flat_map(|(kind, id)| [kind, id]).chain(&x.until).chain(&x.narrowed).chain(x.access.iter().map(|(_, col)| col));
+    let named = pairs
+        .into_iter()
+        .flat_map(|(kind, id)| [kind, id])
+        .chain(&x.until)
+        .chain(&x.narrowed)
+        .chain(x.kept.as_ref().map(|k| &k.col))
+        .chain(x.access.iter().map(|(_, col)| col));
     for col in scope.iter().chain(named) {
         b.req_col(&x.table, col, &ctx);
     }
@@ -600,7 +613,7 @@ fn requirement_columns(s: &Spec, row: &Object, t: &Term) -> Vec<String> {
     }
     cols.extend(t.row_contains().map(|(col, _)| col.to_owned()));
     cols.extend(t.listed().map(|(_, col)| col.to_owned()));
-    cols.extend(t.kept_cols().iter().cloned());
+    cols.extend(t.kept_cols().iter().chain(t.kept_except()).cloned());
     cols.extend(t.external_args().iter().map(ExternalArg::col).filter(|c| !c.is_empty()).map(str::to_string));
     cols
 }

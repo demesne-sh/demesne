@@ -57,6 +57,76 @@ fn read_traps(client: &mut Client, governed: &[String], scope_columns: &[(String
     Ok(traps)
 }
 
+/// Finds each generated column a write to a `free` column changes, though it isn't named free itself.
+///
+/// `free` holds a table and the columns a `@kept(all except …)` term leaves free there. A generated column made from
+/// one of them changes with it, so the term refuses the write.
+///
+/// # Errors
+///
+/// A catalog query fails.
+pub fn generated_from_free_columns(client: &mut Client, free: &[(String, Vec<String>)]) -> Result<Vec<Trap>, Error> {
+    let mut traps = Vec::new();
+    for (table, columns) in free {
+        let rows = client.query(GENERATED_FROM, &[table, columns]).map_err(|e| Error::query(query_error(&e)))?;
+        traps.extend(rows.iter().map(|r| {
+            let (made, from): (String, String) = (r.get(0), r.get(1));
+            Trap {
+                severity: Severity::Warning,
+                message: format!(
+                    "{table}.{made} is generated from {from}, which `@kept(all except {})` leaves free, so a write that changes {from} changes {made} too and is refused: name {made} beside it",
+                    columns.join(", ")
+                ),
+            }
+        }));
+    }
+    Ok(traps)
+}
+
+/// Finds each key that no unique index says names one row alone.
+///
+/// `keys` holds a table and the columns a `@kept` term finds the stored row by. Where two rows have the same key, a
+/// write to the one is held to the values of either.
+///
+/// # Errors
+///
+/// A catalog query fails.
+pub fn keys_of_several_rows(client: &mut Client, keys: &[(String, Vec<String>)]) -> Result<Vec<Trap>, Error> {
+    let failed = |e: &postgres::Error| Error::query(query_error(e));
+    let version: i32 = client.query_one("SELECT current_setting('server_version_num')::int", &[]).map_err(|e| failed(&e))?.get(0);
+    let nulls_not_distinct = if version >= 150_000 { "i.indnullsnotdistinct" } else { "false" };
+    let unique = format!(
+        "SELECT to_regclass($1) IS NULL OR EXISTS (
+           SELECT 1 FROM pg_catalog.pg_index i
+            WHERE i.indrelid = to_regclass($1) AND i.indisunique AND i.indisvalid AND i.indpred IS NULL AND i.indexprs IS NULL
+              AND NOT EXISTS (SELECT 1 FROM unnest(i.indkey::int2[]) WITH ORDINALITY k(attnum, at) JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+                               WHERE k.at <= i.indnkeyatts AND (a.attname <> ALL($2::text[]) OR NOT (a.attnotnull OR {nulls_not_distinct}))))"
+    );
+    let mut traps = Vec::new();
+    for (table, columns) in keys {
+        if !client.query_one(&unique, &[table, columns]).map_err(|e| failed(&e))?.get::<_, bool>(0) {
+            traps.push(Trap {
+                severity: Severity::Warning,
+                message: format!(
+                    "`@kept` finds the stored row of {table} by {}, and no unique index says that names one row alone: where two rows share it, a write to one passes with the values of the other. Name the table's own key with `pk`, or make this one unique, NULLS NOT DISTINCT where a column may be NULL",
+                    columns.join(", ")
+                ),
+            });
+        }
+    }
+    Ok(traps)
+}
+
+const GENERATED_FROM: &str = "SELECT DISTINCT made.attname::text, base.attname::text
+   FROM pg_catalog.pg_attribute made
+   JOIN pg_catalog.pg_attrdef def ON def.adrelid = made.attrelid AND def.adnum = made.attnum
+   JOIN pg_catalog.pg_depend dep ON dep.refclassid = 'pg_catalog.pg_class'::regclass AND dep.refobjid = made.attrelid AND dep.refobjsubid <> made.attnum
+    AND ((dep.classid = 'pg_catalog.pg_attrdef'::regclass AND dep.objid = def.oid)
+      OR (dep.classid = 'pg_catalog.pg_class'::regclass AND dep.objid = made.attrelid AND dep.objsubid = made.attnum))
+   JOIN pg_catalog.pg_attribute base ON base.attrelid = made.attrelid AND base.attnum = dep.refobjsubid
+  WHERE made.attrelid = to_regclass($1) AND made.attgenerated <> '' AND base.attname = ANY($2::text[]) AND made.attname <> ALL($2::text[])
+  ORDER BY 1, 2";
+
 fn owner_views(tx: &mut Transaction<'_>, governed: &[u32]) -> Result<Vec<Trap>, String> {
     let rows = tx
         .query(

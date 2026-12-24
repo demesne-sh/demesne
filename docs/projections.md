@@ -169,6 +169,46 @@ The rows are taken before the chain is asked, so the work is bounded by `p_most`
 by how many the caller is shown. An index that begins with the columns its rule compares
 and goes on in the window's order lets Postgres read no more rows than those.
 
+Where the chain `asks <permission> for select`, the generator writes that permission twice
+from one rule: `<object>_passes_<permission>_for_select(id)` for a row, and the same name
+with `_among(ids)` for a set, which the window asks once. The set's gives back those of the
+ids it lets in, 5,000 at a time in one snapshot. It is for generated functions alone: no role
+may run it, and a spec that gives a function of its own that name is refused.
+
+### A window through a borrow
+
+A table that keeps a row for each value of another object's row, so as to list those
+in a value's order, is asked the other object's rule. A policy asks it before the
+`LIMIT` counts, so a caller who may read few walks them all. `through` a borrow, a
+window takes the next rows by the order alone and then judges what they stand for
+together:
+
+```demesne context=estate-spaces
+object doc {
+  table docs
+  scoped estate
+  relation owner: member via owner_id
+  permission view = @scoped and owner @rls maps select
+}
+object doc_key {
+  table doc_keys
+  pk (doc_id, field_id)
+  scoped estate
+  relation doc: member via object doc->view on doc_id
+  permission view = @scoped and doc @rls maps select
+  projection docs_by_key(doc_id text) given (field text) where field_id = field through doc window by key bytea, doc_id text = @kind("member") and @within(estate)
+}
+```
+
+It answers `ids`, those of the documents looked at that the borrowed permission lets the
+caller see, in the window's order, then `ended` and the place it stopped at, as above.
+`docs_by_key_back` looks the other way. The projection returns the column the borrow is
+`on`, the window ends by it, and `where` holds every other column of the key to a value,
+so that no document stands twice. The projection's rule says which rows may be looked at
+and is all that guards the place it stopped at: that may be a value of a document the
+caller isn't shown, so seal it. Nothing says whether the caller may order by the field:
+ask that in the rule.
+
 `sample <rows>` answers one word of the first rows by the key, to choose a query by:
 `few` where there are fewer than that, `all` where every one reaches a row the caller is
 shown, and `some` otherwise.
@@ -200,8 +240,9 @@ A read of one row works out the whole list for it, so borrow the rule with
 `via object` there. Inside a function that `outline claim` makes, the list is worked out
 for each row.
 
-The projection must return its object's key and take no values, and its rule, or a rule
-it borrows, may not ask a listing. `@listed` is refused under a `not`, since a row may be
+The projection must return its object's key and take no values, its rule may not ask a
+relation marked `never passed on`, and neither its rule nor a rule it borrows may ask a
+listing. `@listed` is refused under a `not`, since a row may be
 missing from a list for more than one reason, and so is a relation that borrows from an
 object whose rules ask a listing, there or in the brackets of a `none`.
 

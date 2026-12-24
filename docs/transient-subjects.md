@@ -74,7 +74,7 @@ Three cases are worth knowing:
   claim that is absent, or `null`, can't say, so the relation counts as holding
   and the request is refused. So does a list with a `null` in it, which names
   one the caller can't: `["ann", null]` is refused on every row, not on `ann`'s
-  alone. Mint `[]` for a request with none. Where an
+  alone, a row whose column is NULL among them. Mint `[]` for a request with none. Where an
   absent claim does mean none, the rule says so: `not (curated and
   not @claim("curates", null))`.
 - **A claim that is not an array is an error.** One bare value, or an object,
@@ -129,6 +129,17 @@ warning: docs.demesne: line 9: permission doc.view: acting_for is undecided for 
 
 The first is an exception by a composition, the second `view = owner and not
 acting_for`.
+
+It names a term only where the claim's absence decides something: a rule that
+asks for the claim in each of its ways in refuses the request whatever the term
+reads, so nothing is named there. A borrow that narrows (`not page_shelved`) is
+read the same way: where the lender's rule asks for a claim in each of its ways
+in, the borrow is false without it, and the `not` admits. Where only some of the
+lender's ways in ask for it, nothing is named, and the borrow is still false for
+a request that would have come in by those alone.
+
+A hold on one purpose, `not @claim("act", "stamp") + @kept(shelf)`, is not named: a
+request with no `act` claim is of no purpose, and the clause holds one alone.
 
 The warning changes nothing that is emitted. To decide the term, give every
 request the claim, with a value no row holds when the request acts for nobody,

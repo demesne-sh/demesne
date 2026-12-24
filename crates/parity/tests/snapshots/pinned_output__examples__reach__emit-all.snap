@@ -38,7 +38,7 @@ SET plan_cache_mode = force_generic_plan
 AS $$
 #variable_conflict use_column
 BEGIN
-  RETURN user_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'sub') AND (EXISTS (SELECT 1 FROM approvals WHERE holder_id = user_id AND estate_id = check_estate_id AND ended_at IS NULL AND expires_at > now() AND (space_id IS NULL OR check_space_id = '' OR space_id = check_space_id)));
+  RETURN user_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'sub') AND (EXISTS (SELECT 1 FROM approvals WHERE holder_id = user_id AND estate_id = check_estate_id AND ended_at IS NULL AND expires_at > now() AND check_space_id <> '' AND (space_id IS NULL OR space_id = check_space_id)));
 END
 $$;
 GRANT EXECUTE ON FUNCTION auth.approvals_reach_in_space(text, text, text) TO PUBLIC;
@@ -53,7 +53,7 @@ SET plan_cache_mode = force_generic_plan
 AS $$
 #variable_conflict use_column
 BEGIN
-  RETURN user_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'sub') AND (EXISTS (SELECT 1 FROM approvals WHERE holder_id = user_id AND estate_id = check_estate_id AND ended_at IS NULL AND expires_at > now() AND (space_id IS NULL OR check_space_id = '' OR space_id = check_space_id) AND (folder_id IS NULL OR check_folder_id = '' OR folder_id = check_folder_id)));
+  RETURN user_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'sub') AND (EXISTS (SELECT 1 FROM approvals WHERE holder_id = user_id AND estate_id = check_estate_id AND ended_at IS NULL AND expires_at > now() AND check_space_id <> '' AND (space_id IS NULL OR space_id = check_space_id) AND check_folder_id <> '' AND (folder_id IS NULL OR folder_id = check_folder_id)));
 END
 $$;
 GRANT EXECUTE ON FUNCTION auth.approvals_reach_in_folder(text, text, text, text) TO PUBLIC;
@@ -140,7 +140,7 @@ SET plan_cache_mode = force_generic_plan
 AS $$
 #variable_conflict use_column
 BEGIN
-  RETURN (((estate_id = (demesne_call.claims ->> 'estate_id') OR estate_id IN (SELECT auth.approvals_reach_set((demesne_call.claims ->> 'sub')))) AND space_id = (demesne_call.claims ->> 'space_id') AND (((demesne_call.claims ->> 'kind') = 'staff')))) OR ((estate_id = (demesne_call.claims ->> 'estate_id') OR estate_id IN (SELECT auth.approvals_reach_set((demesne_call.claims ->> 'sub')))) AND space_id = (demesne_call.claims ->> 'space_id') AND (((demesne_call.claims ->> 'kind') = 'robot') AND (estate_id = (demesne_call.claims ->> 'estate_id')) AND (space_id = (demesne_call.claims ->> 'space_id')) AND (((demesne_call.claims ->> 'folder_id') IS NULL OR auth.paths_reachable((demesne_call.claims ->> 'folder_id'), id))))) FROM (SELECT check_folder_id AS id, row_estate_id AS estate_id, row_space_id AS space_id) AS folders, (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::jsonb AS claims OFFSET 0) AS demesne_call;
+  RETURN (((((demesne_call.claims ->> 'kind') = 'staff')) IS TRUE AND space_id = (demesne_call.claims ->> 'space_id') AND (estate_id = (demesne_call.claims ->> 'estate_id') OR estate_id IN (SELECT auth.approvals_reach_set((demesne_call.claims ->> 'sub')))))) OR (space_id = (demesne_call.claims ->> 'space_id') AND (estate_id = (demesne_call.claims ->> 'estate_id') OR estate_id IN (SELECT auth.approvals_reach_set((demesne_call.claims ->> 'sub')))) AND (((demesne_call.claims ->> 'kind') = 'robot') IS TRUE AND (estate_id = (demesne_call.claims ->> 'estate_id')) AND (space_id = (demesne_call.claims ->> 'space_id')) AND (((demesne_call.claims ->> 'folder_id') IS NULL OR auth.paths_reachable((demesne_call.claims ->> 'folder_id'), id))))) FROM (SELECT check_folder_id AS id, row_estate_id AS estate_id, row_space_id AS space_id) AS folders, (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::jsonb AS claims OFFSET 0) AS demesne_call;
 END
 $$;
 GRANT EXECUTE ON FUNCTION auth.folder_write_allowed(text, text, text) TO PUBLIC;
@@ -175,8 +175,7 @@ CREATE POLICY allowances_select ON public.allowances FOR SELECT TO authenticated
 
 DROP POLICY IF EXISTS allowances_update ON public.allowances;
 CREATE POLICY allowances_update ON public.allowances FOR UPDATE TO authenticated
-    USING ((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id')) OR estate_id IN (SELECT auth.approvals_reach_unscoped_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'))))
-    WITH CHECK ((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id')) OR estate_id IN (SELECT auth.approvals_reach_unscoped_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'))));
+    USING ((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id')) OR estate_id IN (SELECT auth.approvals_reach_unscoped_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'))));
 
 DROP POLICY IF EXISTS assets_insert ON public.assets;
 CREATE POLICY assets_insert ON public.assets FOR INSERT TO authenticated
@@ -188,8 +187,7 @@ CREATE POLICY assets_select ON public.assets FOR SELECT TO authenticated
 
 DROP POLICY IF EXISTS assets_update ON public.assets;
 CREATE POLICY assets_update ON public.assets FOR UPDATE TO authenticated
-    USING ((space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id') AND folder_id IS NOT DISTINCT FROM (SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id') AND (estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') OR estate_id IN (SELECT auth.approvals_reach_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'))))))
-    WITH CHECK ((space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id') AND folder_id IS NOT DISTINCT FROM (SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id') AND (estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') OR estate_id IN (SELECT auth.approvals_reach_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'))))));
+    USING ((space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id') AND folder_id IS NOT DISTINCT FROM (SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id') AND (estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') OR estate_id IN (SELECT auth.approvals_reach_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'))))));
 
 DROP POLICY IF EXISTS blueprints_select ON public.blueprints;
 CREATE POLICY blueprints_select ON public.blueprints FOR SELECT TO authenticated
@@ -197,8 +195,7 @@ CREATE POLICY blueprints_select ON public.blueprints FOR SELECT TO authenticated
 
 DROP POLICY IF EXISTS blueprints_update ON public.blueprints;
 CREATE POLICY blueprints_update ON public.blueprints FOR UPDATE TO authenticated
-    USING ((space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id') AND folder_id IS NOT DISTINCT FROM (SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id') AND (estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') OR estate_id IN (SELECT auth.approvals_reach_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'))))))
-    WITH CHECK ((space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id') AND folder_id IS NOT DISTINCT FROM (SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id') AND (estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') OR estate_id IN (SELECT auth.approvals_reach_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'))))));
+    USING ((space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id') AND folder_id IS NOT DISTINCT FROM (SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id') AND (estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') OR estate_id IN (SELECT auth.approvals_reach_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'))))));
 
 DROP POLICY IF EXISTS entries_select ON public.entries;
 CREATE POLICY entries_select ON public.entries FOR SELECT TO authenticated
@@ -206,8 +203,7 @@ CREATE POLICY entries_select ON public.entries FOR SELECT TO authenticated
 
 DROP POLICY IF EXISTS entries_update ON public.entries;
 CREATE POLICY entries_update ON public.entries FOR UPDATE TO authenticated
-    USING ((space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id') AND (estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') OR estate_id IN (SELECT auth.approvals_reach_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub')))) AND (((((SELECT current_setting('request.jwt.claims', true)::json ->> 'kind') = 'staff') IS TRUE AND auth.catalog_can_bound(catalog_id))))))
-    WITH CHECK ((space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id') AND (estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') OR estate_id IN (SELECT auth.approvals_reach_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub')))) AND (((((SELECT current_setting('request.jwt.claims', true)::json ->> 'kind') = 'staff') IS TRUE AND auth.catalog_can_bound(catalog_id))))));
+    USING ((space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id') AND (estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') OR estate_id IN (SELECT auth.approvals_reach_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub')))) AND (((((SELECT current_setting('request.jwt.claims', true)::json ->> 'kind') = 'staff') IS TRUE AND auth.catalog_can_bound(catalog_id))))));
 
 DROP POLICY IF EXISTS folders_delete ON public.folders;
 CREATE POLICY folders_delete ON public.folders FOR DELETE TO authenticated
@@ -223,8 +219,7 @@ CREATE POLICY folders_select ON public.folders FOR SELECT TO authenticated
 
 DROP POLICY IF EXISTS folders_update ON public.folders;
 CREATE POLICY folders_update ON public.folders FOR UPDATE TO authenticated
-    USING ((((((SELECT current_setting('request.jwt.claims', true)::json ->> 'kind') = 'staff')) IS TRUE AND space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id') AND (estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') OR estate_id IN (SELECT auth.approvals_reach_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub')))))) OR (space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id') AND (estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') OR estate_id IN (SELECT auth.approvals_reach_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub')))) AND (((SELECT current_setting('request.jwt.claims', true)::json ->> 'kind') = 'robot') IS TRUE AND (estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id')) AND (space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id')) AND (((SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id') IS NULL OR auth.paths_reachable((SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id'), id))))))
-    WITH CHECK ((((((SELECT current_setting('request.jwt.claims', true)::json ->> 'kind') = 'staff')) IS TRUE AND space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id') AND (estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') OR estate_id IN (SELECT auth.approvals_reach_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub')))))) OR (space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id') AND (estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') OR estate_id IN (SELECT auth.approvals_reach_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub')))) AND (((SELECT current_setting('request.jwt.claims', true)::json ->> 'kind') = 'robot') IS TRUE AND (estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id')) AND (space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id')) AND (((SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id') IS NULL OR auth.paths_reachable((SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id'), id))))));
+    USING ((((((SELECT current_setting('request.jwt.claims', true)::json ->> 'kind') = 'staff')) IS TRUE AND space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id') AND (estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') OR estate_id IN (SELECT auth.approvals_reach_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub')))))) OR (space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id') AND (estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') OR estate_id IN (SELECT auth.approvals_reach_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub')))) AND (((SELECT current_setting('request.jwt.claims', true)::json ->> 'kind') = 'robot') IS TRUE AND (estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id')) AND (space_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'space_id')) AND (((SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id') IS NULL OR auth.paths_reachable((SELECT current_setting('request.jwt.claims', true)::json ->> 'folder_id'), id))))));
 
 DROP POLICY IF EXISTS ledgers_select ON public.ledgers;
 CREATE POLICY ledgers_select ON public.ledgers FOR SELECT TO authenticated
@@ -236,8 +231,7 @@ CREATE POLICY spaces_select ON public.spaces FOR SELECT TO authenticated
 
 DROP POLICY IF EXISTS spaces_update ON public.spaces;
 CREATE POLICY spaces_update ON public.spaces FOR UPDATE TO authenticated
-    USING ((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id')) OR estate_id IN (SELECT auth.approvals_reach_unscoped_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'))))
-    WITH CHECK ((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id')) OR estate_id IN (SELECT auth.approvals_reach_unscoped_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'))));
+    USING ((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id')) OR estate_id IN (SELECT auth.approvals_reach_unscoped_set((SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'))));
 
 
 --- stderr ---

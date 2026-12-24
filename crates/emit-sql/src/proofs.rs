@@ -1,6 +1,6 @@
 use crate::Proof;
 use crate::rls::scan_definers;
-use crate::{GenFn, Sql};
+use crate::{Execute, GenFn, Sql};
 use demesne_gocompat::quote;
 use demesne_model::SpecExt;
 use demesne_runtime::quote_literal;
@@ -537,8 +537,11 @@ impl Sql<'_> {
         }
     }
 
+    /// The rules and the functions they call. A rule that is kept whole is read as the policy would say it, before it is taken apart.
     fn texts(&self) -> Result<Texts, crate::Error> {
-        let (rls, fns) = (self.emit_rls()?, self.emit_definers()?);
+        let whole = self.s.outline.as_ref().is_some_and(|line| line.whole);
+        let rls = if whole { self.whole_policies().map_err(crate::Error::unplaced)? } else { self.emit_rls()? };
+        let fns: Vec<GenFn> = self.definers_as_said().map_err(crate::Error::unplaced)?.into_iter().filter(|f| f.execute != Execute::Policies).collect();
         let mut texts = Texts { policies: Vec::new(), functions: BTreeMap::new() };
         for p in rls.policies {
             let name = format!("policy {} on {}", quote(&p.name), quote(&p.table));

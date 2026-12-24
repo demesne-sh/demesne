@@ -36,6 +36,7 @@ fn install_spec(db: &mut Client, at: &str, src: &str) {
          CREATE TABLE doc_routes (below_id text REFERENCES docs ON DELETE CASCADE, above_id text REFERENCES docs ON DELETE CASCADE, chain text, field text, trail text);
          CREATE TABLE trail_hops (trail text, doc_id text, rule text, kind text, field text);
          CREATE TABLE doc_names (doc_id text REFERENCES docs ON DELETE CASCADE, field text, named text, named_id text REFERENCES docs ON DELETE SET NULL);
+         CREATE TABLE pages (id text PRIMARY KEY, estate_id text, doc_id text);
          CREATE TABLE doc_acl (doc_id text, principal_kind text, principal_id text, access text);
          RESET search_path;"
     ))
@@ -44,7 +45,7 @@ fn install_spec(db: &mut Client, at: &str, src: &str) {
         db.batch_execute(&stmt).unwrap_or_else(|e| panic!("apply: {:?}", e.as_db_error().map(|d| (d.message(), d.where_()))));
     }
     db.batch_execute(&format!(
-        "GRANT USAGE ON SCHEMA {at}_rows, {at}_auth TO {at}_caller; GRANT SELECT, UPDATE, DELETE ON {at}_rows.docs TO {at}_caller; SET search_path = {at}_rows;
+        "GRANT USAGE ON SCHEMA {at}_rows, {at}_auth TO {at}_caller; GRANT SELECT, UPDATE, DELETE ON {at}_rows.docs TO {at}_caller; GRANT SELECT ON {at}_rows.pages TO {at}_caller; SET search_path = {at}_rows;
          INSERT INTO rule_slots VALUES
            ('read.edge', 'require', 'edge', ''), ('read.lend', 'require', 'lend', 'team'),
            ('read.unless', 'require', 'edge', ''), ('read.unless', 'except', 'lend', 'team'),
@@ -76,7 +77,7 @@ fn tried(db: &mut Client, at: &str, before: &str, who: &str, sql: &str) -> BTree
     let mut tx = db.transaction().expect("a transaction");
     tx.batch_execute(before).expect("the change before");
     tx.batch_execute(&format!("SET LOCAL ROLE {at}_caller")).expect("the caller role");
-    let held = ["read.edge", "read.lend", "read.unless", "write.edge", "org.edge", "org.lend", "org.unless"].map(|r| format!("\"{r}\"")).join(",");
+    let held = ["read.edge", "read.lend", "read.unless", "read.desk", "write.edge", "org.edge", "org.lend", "org.unless"].map(|r| format!("\"{r}\"")).join(",");
     tx.execute("SELECT set_config('request.jwt.claims', $1, true)", &[&format!("{{\"sub\":\"{who}\",\"estate_id\":\"e1\",\"rules_held\":[{held}]}}")])
         .expect("the claims");
     let got = tx.query(sql, &[]).unwrap_or_else(|e| panic!("{e}")).iter().map(|r| r.get(0)).collect();
@@ -108,6 +109,12 @@ fn dropped(db: &mut Client, at: &str) {
 }
 
 const SOURCE_BORROWS: &str = "UPDATE docs SET rules_live = '{read.edge,org.lend}' WHERE id = 'source'; INSERT INTO doc_routes VALUES ('source', 'deeper', 'lent', 'team', 't'), ('source', 'deeper', 'next', 'team', 't')";
+
+const TWO_SLOTS: &str = "INSERT INTO rule_slots VALUES ('read.desk', 'require', 'lend', 'desk');
+  INSERT INTO docs VALUES ('by_team', 'e1', '{read.lend,org.edge}'), ('by_desk', 'e1', '{read.desk,org.edge}');
+  INSERT INTO doc_routes SELECT d, above, 'lent', field, 't' FROM unnest(ARRAY['by_team', 'by_desk']) d, (VALUES ('source', 'team'), ('deeper', 'desk')) l(above, field);
+  INSERT INTO doc_shares SELECT m, d, 'org.edge' FROM unnest(ARRAY['ann', 'bob', 'cat']) m, unnest(ARRAY['by_team', 'by_desk']) d;
+  INSERT INTO pages VALUES ('p_by_team', 'e1', 'by_team'), ('p_by_desk', 'e1', 'by_desk')";
 
 #[test]
 #[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
@@ -374,6 +381,114 @@ fn a_window_names_the_rows_the_chain_lets_the_caller_reach_whatever_its_size_and
 
 #[test]
 #[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_far_row_is_named_where_the_walk_and_its_own_permission_both_let_the_caller_in() {
+    let (mut db, at) = (connect(), "demesne_through_both");
+    install_through(&mut db, at);
+    let written: String = db.query_one(&format!("SELECT pg_get_functiondef('{at}_auth.lent_ids'::regproc)"), &[]).expect("the function").get(0);
+    let set = "(ARRAY(SELECT w.demesne_ancestor FROM demesne_walked w)) AS demesne_ancestor";
+    let asked = format!("demesne_far AS MATERIALIZED (SELECT {at}_auth.doc_passes_may_pass_for_select_among{set}");
+    assert_eq!(written.matches(&asked).count(), 1, "asked once, of the whole set the walk lets in: {written}");
+    assert!(!written.contains("doc_passes_may_pass_for_select("), "and of no row by itself: {written}");
+    let walk = written.replace(&asked, &format!("demesne_far AS MATERIALIZED (SELECT unnest{set}")).replace("lent_ids", "lent_walk");
+    db.batch_execute(&format!("{walk}; GRANT EXECUTE ON FUNCTION {at}_auth.lent_walk TO {at}_caller")).expect("the walk alone");
+    let without = |rule: &str| format!("DELETE FROM doc_shares WHERE member_id = 'ann' AND doc_id = 'source' AND rule = '{rule}'");
+    let (unread, barred) = (without("read.edge"), without("org.edge"));
+    let mut seen = BTreeSet::new();
+    for (before, who) in ["", SOURCE_BORROWS, HOPS, &unread, &barred].into_iter().flat_map(|before| ["ann", "bob", "cat", "dan"].map(|who| (before, who))) {
+        let mut named = |name: &str| -> BTreeSet<String> { window(&mut db, at, before, who, (name, 50), &None).0.into_iter().collect() };
+        let (both, walked) = (named("lent_ids"), named("lent_walk"));
+        let passed = tried(&mut db, at, before, who, &format!("SELECT id FROM {at}_auth.every_doc() WHERE {at}_auth.doc_passes_may_pass_for_select(id)"));
+        let far = |pair: &str| pair.split('<').nth(1).expect("a far row").to_owned();
+        assert_eq!(both, walked.iter().filter(|pair| passed.contains(&far(pair))).cloned().collect(), "{who}, after {before:?}");
+        seen.extend(walked.iter().map(|pair| (true, passed.contains(&far(pair)))));
+        let walked_to: BTreeSet<String> = walked.iter().map(|pair| far(pair)).collect();
+        seen.extend(["source", "deeper"].into_iter().filter(|id| passed.contains(*id) && !walked_to.contains(*id)).map(|_| (false, true)));
+    }
+    assert_eq!(seen, BTreeSet::from([(false, true), (true, false), (true, true)]), "the walk's no, the permission's no, and both saying yes");
+    dropped(&mut db, at);
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn every_function_written_for_the_listing_is_read_whole() {
+    let (mut db, at) = (connect(), "demesne_through_called");
+    install_through(&mut db, at);
+    let every = format!("SELECT array_agg(oid::regprocedure::text) FROM pg_proc WHERE pronamespace = '{at}_auth'::regnamespace");
+    let functions: Vec<String> = db.query_one(&every, &[]).expect("the functions").get(0);
+    let called = demesne_postgres::call_functions(&mut db, &functions, "request.jwt.claims").expect("called");
+    assert!(called.wrong.is_empty() && called.unread.is_empty(), "{called:#?}");
+    assert_eq!(called.whole, functions.len());
+    dropped(&mut db, at);
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn a_set_lets_in_the_rows_the_one_by_one_function_lets_in() {
+    let (mut db, at) = (connect(), "demesne_among");
+    install_through(&mut db, at);
+    let one = format!("{at}_auth.doc_passes_may_pass_for_select");
+    let written: String = db.query_one(&format!("SELECT prosrc FROM pg_proc WHERE oid = '{one}_among'::regproc"), &[]).expect("the function").get(0);
+    assert!(
+        written.contains("RETURN QUERY SELECT unnest(ARRAY(SELECT docs.id::text FROM docs WHERE docs.id = ANY(p_doc_ids["),
+        "the rows stand beneath the claims, never joined to them: {written}"
+    );
+    let who_may = |name: &str| format!("SELECT coalesce(proacl::text, 'nobody named') FROM pg_proc WHERE oid = '{name}'::regproc");
+    let [of_one, of_a_set]: [String; 2] = [one.clone(), format!("{one}_among")].map(|name| {
+        db.batch_execute(&format!("REVOKE ALL ON FUNCTION {name} FROM {at}_caller")).expect("the test's own grant taken back");
+        db.query_one(&who_may(&name), &[]).expect("who may").get(0)
+    });
+    assert_eq!(of_one, of_a_set, "whoever may ask of a set may ask of a row, and nobody else");
+    db.batch_execute(&format!("GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA {at}_auth TO {at}_caller")).expect("the leave to call");
+    let every = "ARRAY(SELECT id FROM {at}_auth.every_doc())".replace("{at}", at);
+    let wide = format!(
+        "(SELECT array_agg(CASE WHEN n IN (1, 5000, 5001, 10000, 10001) THEN d.id ELSE 'none' || n END ORDER BY n) FROM generate_series(1, 10001) n CROSS JOIN (SELECT id FROM {at}_auth.every_doc() ORDER BY id) d)"
+    );
+    let sets = [
+        ("every row", every.clone()),
+        ("none", "'{}'::text[]".into()),
+        ("no set", "NULL::text[]".into()),
+        ("one unknown, one null, each twice", format!("ARRAY['nowhere', NULL, 'nowhere', NULL]::text[] || {every} || {every}")),
+        ("more than are asked at once", wide),
+    ];
+    let source = |name: &str| format!("SELECT prosrc, provolatile::text FROM pg_proc WHERE oid = '{name}'::regproc");
+    let row = db.query_one(&source(&one), &[]).expect("the twin");
+    let of_one: String = row.get(0);
+    let rule = of_one.split_once("docs.id = p_doc_id AND ").and_then(|(_, rest)| rest.split_once(") FROM (SELECT NULLIF(")).expect("the rule alone").0;
+    assert!(rule.len() > 200 && written.contains(rule), "both ask one rule, letter for letter: {rule}");
+    let kind: String = db.query_one(&source(&format!("{one}_among")), &[]).expect("the function").get(1);
+    assert_eq!(kind, "s", "every part of a set is asked in the snapshot of the statement that asks");
+    let alone = format!(
+        "SELECT count(*) FROM pg_proc f WHERE pronamespace = '{at}_auth'::regnamespace AND right(proname, 6) = '_among' AND NOT EXISTS (SELECT 1 FROM pg_proc t WHERE t.pronamespace = f.pronamespace AND t.proname = left(f.proname, -6))"
+    );
+    assert_eq!(db.query_one(&alone, &[]).expect("the twins").get::<_, i64>(0), 0, "no function asks a set without its twin that asks a row");
+    let calls = {
+        let mut tx = db.transaction().expect("a transaction");
+        tx.batch_execute(&format!(
+            "SET LOCAL track_functions = 'all'; SELECT set_config('request.jwt.claims', '{{\"sub\":\"ann\",\"estate_id\":\"e1\",\"rules_held\":[\"read.edge\",\"read.lend\",\"org.edge\",\"org.lend\"]}}', true); SELECT * FROM {at}_auth.lent_ids(NULL, NULL, 50)"
+        ))
+        .expect("one listing of several far rows");
+        let counted = "SELECT coalesce(sum(calls) FILTER (WHERE funcname = 'doc_passes_may_pass_for_select_among'), 0)::int, coalesce(sum(calls) FILTER (WHERE funcname = 'doc_passes_may_pass_for_select'), 0)::int FROM pg_stat_xact_user_functions";
+        let row = tx.query_one(counted, &[]).expect("the calls counted");
+        let calls: (i32, i32) = (row.get(0), row.get(1));
+        tx.rollback().expect("rollback");
+        calls
+    };
+    assert_eq!(calls, (1, 0), "a listing asks its set once, whatever the plan, and no far row by itself");
+    let mut let_in = 0;
+    for (before, who) in ["", SOURCE_BORROWS, HOPS].into_iter().flat_map(|before| ["ann", "bob", "cat", "dan"].map(|who| (before, who))) {
+        for (what, set) in &sets {
+            let by_one = tried(&mut db, at, before, who, &format!("SELECT DISTINCT i FROM unnest({set}) i WHERE {one}(i)"));
+            let by_set = tried(&mut db, at, before, who, &format!("SELECT DISTINCT i FROM {one}_among({set}) i"));
+            assert_eq!(by_set, by_one, "{who}, {what}, after {before:?}");
+            let_in += by_one.len();
+        }
+    }
+    assert!(let_in > 0, "somebody is let in");
+    dropped(&mut db, at);
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
 fn a_window_names_each_far_row_shown_and_stops_at_the_last_row_it_looked_at() {
     let (mut db, at) = (connect(), "demesne_through_stop");
     install_through(&mut db, at);
@@ -472,4 +587,112 @@ fn a_generated_column_is_worked_out_by_the_elements_a_row_holds() {
         .expect("whoever writes a row may run what its columns call");
     tx.rollback().expect("rollback");
     dropped(&mut db, at);
+}
+
+const NAMES_DOCS: &str = "object page {
+  table pages
+  scoped estate
+  relation doc: member via object doc->view on doc_id asked together in setting docs_named
+  permission view = @within(estate) and doc @rls maps select
+}
+";
+
+fn install_with_pages(db: &mut Client, at: &str, src: &str) {
+    install_spec(db, at, &format!("{src}\n{NAMES_DOCS}"));
+    db.batch_execute(&format!("INSERT INTO {at}_rows.pages SELECT 'p_' || id, estate_id, id FROM {at}_rows.docs; UPDATE {at}_rows.docs SET alone = CASE id WHEN 'source' THEN 'ann' WHEN 'deeper' THEN 'dan' END WHERE id IN ('source', 'deeper'); UPDATE {at}_rows.docs SET root_id = CASE id WHEN 'barring' THEN 'deeper' ELSE 'source' END WHERE id IN ('barring', 'unless_none', 'borrower')")).expect("a page for each row, and the rows with a root");
+}
+
+fn asked_once_of_the_rows_named(db: &mut Client, at: &str) {
+    let mut tx = db.transaction().expect("a transaction");
+    tx.batch_execute(&format!(
+        "SET LOCAL track_functions = 'all'; SELECT set_config('request.jwt.claims', '{{\"sub\":\"ann\",\"estate_id\":\"e1\",\"rules_held\":[\"read.edge\",\"read.lend\",\"org.edge\",\"org.lend\"]}}', true), set_config('request.docs_named', '[\"lender\",\"borrower\",\"source\"]', true); SELECT {at}_auth.doc_can_view_named_in_docs_named()"
+    ))
+    .expect("three rows named");
+    let mut calls = |function: &str| -> i64 {
+        let counted = "SELECT coalesce(sum(calls), 0)::bigint FROM pg_stat_xact_user_functions WHERE funcname = $1";
+        tx.query_one(counted, &[&function]).expect("the calls counted").get(0)
+    };
+    assert_eq!(
+        (calls("doc_composition_lent_among"), calls("doc_composition_lent")),
+        (1, 0),
+        "{at}: the chain is asked once of the rows named, and of none by itself"
+    );
+    let rooted = i64::from(at == "demesne_named_part");
+    assert_eq!((calls("root_doc_can_seen_among"), calls("root_doc_can_seen")), (rooted, 0), "{at}: a row that rows named borrow of is asked once");
+    tx.rollback().expect("rollback");
+}
+
+fn lent_to(who: &str) -> &'static [&'static str] {
+    match who {
+        "ann" => &["by_team", "by_desk"],
+        "bob" => &["by_desk"],
+        "cat" => &["by_team"],
+        _ => &[],
+    }
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn the_rows_a_request_names_have_their_chains_asked_together_and_answer_as_one_by_one() {
+    let mut db = connect();
+    let rooted = "object root_doc {
+  table docs
+  scoped estate
+  relation keeper: member via alone
+  permission seen = @within(estate) and keeper @rls predicate
+}
+";
+    let part = spec("demesne_named_part", "")
+        .lines()
+        .filter(|l| !["may_pass", "require view", "relation next_lent", "relation named"].iter().any(|gone| l.contains(gone)))
+        .map(|l| match l.trim_start() {
+            l if l.starts_with("relation lent:") => "  relation lent: member via composition doc_routes(below_id, above_id) where chain = \"lent\"\n  relation rooted: member via object root_doc->seen on root_id".to_string(),
+            l if l.starts_with("permission view") => "  permission view = some r in rules_live prefix \"read.\" held rules_held (every s in rule_slots(rule) where role = \"require\" nonempty (@slot(kind, \"edge\") and shared)) or lent or rooted @rls maps select".to_string(),
+            _ => l.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let namings: [(&str, String); 4] = [
+        ("all of them and one that isn't there", "(SELECT jsonb_agg(id)::text FROM (SELECT id FROM docs UNION ALL SELECT 'nobodys') d)".into()),
+        ("some, twice", "'[\"borrower\",\"borrower\",\"unless_two\",\"source\"]'".into()),
+        ("none", "'[]'".into()),
+        (
+            "more than one part",
+            "(SELECT jsonb_agg(id)::text FROM (SELECT 'none' || n AS id FROM generate_series(1, 5200) n UNION ALL SELECT id FROM docs) d)".into(),
+        ),
+    ];
+    for (at, src) in [
+        ("demesne_named", spec("demesne_named", "asks may_pass for select")),
+        ("demesne_named_require", String::new()),
+        ("demesne_named_part", format!("{part}\n{rooted}")),
+    ] {
+        let src = if src.is_empty() { spec(at, "").lines().filter(|l| !l.contains("may_pass")).collect::<Vec<_>>().join("\n") } else { src };
+        install_with_pages(&mut db, at, &src);
+        let mut answers = BTreeSet::new();
+        for (before, who) in ["", SOURCE_BORROWS, "DELETE FROM docs WHERE id = 'source'", TWO_SLOTS]
+            .into_iter()
+            .flat_map(|before| ["ann", "bob", "cat", "dan"].map(|who| (before, who)))
+        {
+            let pages = tried(&mut db, at, before, who, &format!("SELECT id FROM {at}_rows.pages"));
+            for (what, named) in namings.iter().take(if who == "ann" && before == SOURCE_BORROWS { 4 } else { 3 }) {
+                let set = format!("SELECT i.id FROM (SELECT DISTINCT jsonb_array_elements_text({named}::jsonb) AS id) i");
+                let one = tried(&mut db, at, before, who, &format!("SELECT n.id FROM ({set}) n WHERE {at}_auth.doc_can_view(n.id)"));
+                let name = format!("{before}; SELECT set_config('request.docs_named', {named}, true)");
+                let together = tried(&mut db, at, &name, who, &format!("SELECT {at}_auth.doc_can_view_named_in_docs_named()"));
+                assert_eq!(together, one, "{at}, {who}, {what}, after {before:?}");
+                assert_eq!(
+                    tried(&mut db, at, &name, who, &format!("SELECT id FROM {at}_rows.pages")),
+                    pages,
+                    "{at}, {who}, {what}, by the policy, after {before:?}"
+                );
+                let two_slots = before == TWO_SLOTS && at != "demesne_named_part" && named == &namings[0].1;
+                let lent: Vec<&str> = ["by_team", "by_desk"].into_iter().filter(|id| together.contains(*id)).collect();
+                assert!(!two_slots || lent == lent_to(who), "{at}, {who}: each of the two lenders lends in its own slot alone: {lent:?}");
+                answers.insert(together);
+            }
+        }
+        assert!(answers.len() > 3, "{at}: the callers are told apart: {answers:?}");
+        asked_once_of_the_rows_named(&mut db, at);
+        dropped(&mut db, at);
+    }
 }

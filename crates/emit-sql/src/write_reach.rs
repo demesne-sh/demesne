@@ -3,7 +3,7 @@ use crate::chains::{asked_by, statement_call, statement_call_prefix};
 use crate::rls::{Virtual, leaf};
 use crate::shown::{Asked, Shown, TooLarge};
 use demesne_model::SpecExt;
-use demesne_model::analysis::grant_role_or_anyone_definer_name;
+use demesne_model::analysis::{as_a_hop_asks_it, grant_role_or_anyone_definer_name, never_passed_on};
 use demesne_runtime::quote_literal;
 use demesne_syntax::{Admit, Finding, Object, Perm, PermNode, Relation, Repr, Spec, Term, ViaGrant, ViaObject};
 use std::collections::BTreeSet;
@@ -508,7 +508,9 @@ impl Sql<'_> {
         let mut out = WriteReach { errors: self.blind_misuse(), warnings: Vec::new() };
         let Ok(virt) = self.virtual_levels() else { return out };
         let imp = self.implications_of_far_ends(&virt);
-        for o in &self.s.objects {
+        let marked = |o: &&Object| !never_passed_on(o).is_empty();
+        let at_hops: Vec<Object> = self.s.objects.iter().filter(marked).map(as_a_hop_asks_it).collect();
+        for o in self.s.objects.iter().chain(&at_hops) {
             if let Some(r) = self.object_reach(&imp, o, &virt) {
                 self.check_structural_reach(&r, &virt, &mut out);
                 self.check_write_terms(&r, &virt, &mut out);

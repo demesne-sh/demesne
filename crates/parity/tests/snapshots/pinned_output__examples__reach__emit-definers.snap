@@ -38,7 +38,7 @@ SET plan_cache_mode = force_generic_plan
 AS $$
 #variable_conflict use_column
 BEGIN
-  RETURN user_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'sub') AND (EXISTS (SELECT 1 FROM approvals WHERE holder_id = user_id AND estate_id = check_estate_id AND ended_at IS NULL AND expires_at > now() AND (space_id IS NULL OR check_space_id = '' OR space_id = check_space_id)));
+  RETURN user_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'sub') AND (EXISTS (SELECT 1 FROM approvals WHERE holder_id = user_id AND estate_id = check_estate_id AND ended_at IS NULL AND expires_at > now() AND check_space_id <> '' AND (space_id IS NULL OR space_id = check_space_id)));
 END
 $$;
 GRANT EXECUTE ON FUNCTION auth.approvals_reach_in_space(text, text, text) TO PUBLIC;
@@ -53,7 +53,7 @@ SET plan_cache_mode = force_generic_plan
 AS $$
 #variable_conflict use_column
 BEGIN
-  RETURN user_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'sub') AND (EXISTS (SELECT 1 FROM approvals WHERE holder_id = user_id AND estate_id = check_estate_id AND ended_at IS NULL AND expires_at > now() AND (space_id IS NULL OR check_space_id = '' OR space_id = check_space_id) AND (folder_id IS NULL OR check_folder_id = '' OR folder_id = check_folder_id)));
+  RETURN user_id = (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::json ->> 'sub') AND (EXISTS (SELECT 1 FROM approvals WHERE holder_id = user_id AND estate_id = check_estate_id AND ended_at IS NULL AND expires_at > now() AND check_space_id <> '' AND (space_id IS NULL OR space_id = check_space_id) AND check_folder_id <> '' AND (folder_id IS NULL OR folder_id = check_folder_id)));
 END
 $$;
 GRANT EXECUTE ON FUNCTION auth.approvals_reach_in_folder(text, text, text, text) TO PUBLIC;
@@ -140,7 +140,7 @@ SET plan_cache_mode = force_generic_plan
 AS $$
 #variable_conflict use_column
 BEGIN
-  RETURN (((estate_id = (demesne_call.claims ->> 'estate_id') OR estate_id IN (SELECT auth.approvals_reach_set((demesne_call.claims ->> 'sub')))) AND space_id = (demesne_call.claims ->> 'space_id') AND (((demesne_call.claims ->> 'kind') = 'staff')))) OR ((estate_id = (demesne_call.claims ->> 'estate_id') OR estate_id IN (SELECT auth.approvals_reach_set((demesne_call.claims ->> 'sub')))) AND space_id = (demesne_call.claims ->> 'space_id') AND (((demesne_call.claims ->> 'kind') = 'robot') AND (estate_id = (demesne_call.claims ->> 'estate_id')) AND (space_id = (demesne_call.claims ->> 'space_id')) AND (((demesne_call.claims ->> 'folder_id') IS NULL OR auth.paths_reachable((demesne_call.claims ->> 'folder_id'), id))))) FROM (SELECT check_folder_id AS id, row_estate_id AS estate_id, row_space_id AS space_id) AS folders, (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::jsonb AS claims OFFSET 0) AS demesne_call;
+  RETURN (((((demesne_call.claims ->> 'kind') = 'staff')) IS TRUE AND space_id = (demesne_call.claims ->> 'space_id') AND (estate_id = (demesne_call.claims ->> 'estate_id') OR estate_id IN (SELECT auth.approvals_reach_set((demesne_call.claims ->> 'sub')))))) OR (space_id = (demesne_call.claims ->> 'space_id') AND (estate_id = (demesne_call.claims ->> 'estate_id') OR estate_id IN (SELECT auth.approvals_reach_set((demesne_call.claims ->> 'sub')))) AND (((demesne_call.claims ->> 'kind') = 'robot') IS TRUE AND (estate_id = (demesne_call.claims ->> 'estate_id')) AND (space_id = (demesne_call.claims ->> 'space_id')) AND (((demesne_call.claims ->> 'folder_id') IS NULL OR auth.paths_reachable((demesne_call.claims ->> 'folder_id'), id))))) FROM (SELECT check_folder_id AS id, row_estate_id AS estate_id, row_space_id AS space_id) AS folders, (SELECT NULLIF(current_setting('request.jwt.claims', true), '')::jsonb AS claims OFFSET 0) AS demesne_call;
 END
 $$;
 GRANT EXECUTE ON FUNCTION auth.folder_write_allowed(text, text, text) TO PUBLIC;

@@ -253,7 +253,7 @@ exit: 0
     },
     {
       "object": "policy docs_update on public.docs",
-      "digest": "4493d3bb18c1ec3e196b15e6c7b9c34ab73c0412e362a17e8566cf9822ad80c2"
+      "digest": "01f1d85874742f18f9809b019c9da77c975293efbe281429ec0853141c40d9f1"
     },
     {
       "object": "policy workspaces_select on public.workspaces",
@@ -261,7 +261,7 @@ exit: 0
     },
     {
       "object": "policy workspaces_update on public.workspaces",
-      "digest": "89541bf9f252aac3c508d14835e3ff5752e79547600e6c6214d8939a0ec3207a"
+      "digest": "a8a6393d3c49d017c49304766b71540ed7322807e241d4c454652121f9762088"
     },
     {
       "object": "rls public.docs",

@@ -104,16 +104,29 @@ pub(crate) struct Shown<'a> {
     literals: BTreeMap<Literal, usize>,
     wanted: Wanted,
     given: RefCell<BTreeMap<Literal, Given>>,
+    apart: RefCell<Vec<String>>,
+}
+
+fn tests_for_null(e: &Expr, neg: bool, held: &mut BTreeSet<Literal>) {
+    match e {
+        Expr::Atom(a) if a.ends_with(" IS NULL") => {
+            held.insert((neg, a.clone()));
+        }
+        Expr::Atom(_) => {}
+        Expr::Not(k) => tests_for_null(k, !neg, held),
+        Expr::Or(kids) | Expr::And(kids) => kids.iter().for_each(|k| tests_for_null(k, neg, held)),
+    }
 }
 
 impl<'a> Shown<'a> {
     pub(crate) fn by(imp: &'a Implications<'a>, rule: &Expr) -> Self {
         let mut literals = BTreeMap::new();
         let wanted = Wanted::read(rule, false, &mut literals);
-        Self { imp, literals, wanted, given: RefCell::default() }
+        Self { imp, literals, wanted, given: RefCell::default(), apart: RefCell::default() }
     }
 
     pub(crate) fn every_way(&self, all: &[&Expr]) -> Result<Asked, TooLarge> {
+        self.tell_apart(all);
         let held = Held::all(all.iter().map(|e| self.held(e, false)));
         match self.each_choice(&held.given, held.choices.iter().collect(), &mut { DNF_LIMIT }) {
             Ok(shown) => Ok(if shown { Asked::Shown } else { Asked::NotShown }),
@@ -122,13 +135,39 @@ impl<'a> Shown<'a> {
         }
     }
 
+    /// Marks each `x IS NULL` that is held one way in one place and the other way in another. No row and no caller makes both
+    /// so, and only such a test is never unknown: of any other condition `IS NOT TRUE` may hold with what negates it.
+    fn tell_apart(&self, all: &[&Expr]) {
+        let mut held = BTreeSet::new();
+        for e in all {
+            tests_for_null(e, false, &mut held);
+        }
+        let both = held.iter().filter(|(neg, atom)| !neg && held.contains(&(true, atom.clone()))).map(|(_, atom)| atom.clone()).collect::<Vec<_>>();
+        let mut apart = self.apart.borrow_mut();
+        if !both.iter().eq(apart.iter()) {
+            *apart = both;
+            self.given.borrow_mut().clear();
+        }
+    }
+
+    fn mark(&self, neg: bool, atom: &str) -> Option<usize> {
+        let at = self.apart.borrow().iter().position(|a| a == atom)?;
+        Some(self.literals.len() + 2 * at + usize::from(neg))
+    }
+
+    /// Whether what is held can't be: something is NULL there and isn't.
+    fn never_holds(&self, given: &Given) -> bool {
+        let first = self.literals.len();
+        (0..self.apart.borrow().len()).any(|at| given.contains(&(first + 2 * at)) && given.contains(&(first + 2 * at + 1)))
+    }
+
     fn gives(&self, neg: bool, atom: &str) -> Given {
         let key = (neg, atom.to_string());
         if let Some(known) = self.given.borrow().get(&key) {
             return known.clone();
         }
         let implied = |(wanted_neg, wanted): &Literal| *wanted_neg == neg && if neg { atom == wanted } else { self.imp.atom(atom, wanted) };
-        let given: Given = self.literals.iter().filter(|(l, _)| implied(l)).map(|(_, i)| *i).collect();
+        let given: Given = self.literals.iter().filter(|(l, _)| implied(l)).map(|(_, i)| *i).chain(self.mark(neg, atom)).collect();
         self.given.borrow_mut().insert(key, given.clone());
         given
     }
@@ -143,7 +182,7 @@ impl<'a> Shown<'a> {
     }
 
     fn each_choice(&self, given: &Given, mut choices: Vec<&Vec<Held>>, left: &mut usize) -> Result<bool, TooLarge> {
-        if self.wanted.met(given) {
+        if self.wanted.met(given) || self.never_holds(given) {
             *left = left.checked_sub(1).ok_or(TooLarge)?;
             return Ok(true);
         }
@@ -165,7 +204,7 @@ mod tests {
     use crate::write_reach::{Expr, Implications, implications};
     use std::collections::BTreeSet;
 
-    const ATOMS: [&str; 6] = ["a", "b", "c", "true", "holds('note:write')", "holds('note:read')"];
+    const ATOMS: [&str; 8] = ["a", "b", "c", "true", "holds('note:write')", "holds('note:read')", "d IS NULL", "e IS NULL"];
 
     type Conj = BTreeSet<(bool, String)>;
 
@@ -180,7 +219,7 @@ mod tests {
         fn expr(&mut self, depth: u32) -> Expr {
             let kind = if depth == 0 { 0 } else { self.below(6) };
             if kind < 2 {
-                return Expr::Atom(ATOMS[usize::try_from(self.below(6)).expect("below six")].to_string());
+                return Expr::Atom(ATOMS[usize::try_from(self.below(8)).expect("below eight")].to_string());
             }
             if kind == 2 {
                 return Expr::Not(Box::new(self.expr(depth - 1)));
@@ -207,6 +246,25 @@ mod tests {
         wanted.iter().all(|(neg, a)| if *neg { held.contains(&(true, a.clone())) } else { implied(a) })
     }
 
+    fn can_be(held: &Conj) -> bool {
+        !held.iter().any(|(neg, atom)| !neg && atom.ends_with(" IS NULL") && held.contains(&(true, atom.clone())))
+    }
+
+    #[test]
+    fn only_a_test_for_null_rules_out_what_negates_it() {
+        let spec = demesne_syntax::parse("topology { level space }").expect("the spec parses");
+        let imp = implications(&spec);
+        let atom = |a: &str| Expr::Atom(a.to_string());
+        for (tested, asked) in [("a IS NULL", Asked::Shown), ("a = 'x'", Asked::NotShown)] {
+            let (write, requirement) = (Expr::Not(Box::new(atom(tested))), Expr::Or(vec![atom("mine"), atom(tested)]));
+            assert_eq!(Shown::by(&imp, &atom("mine")).every_way(&[&write, &requirement]), Ok(asked), "{tested}");
+        }
+        let alone = Shown::by(&imp, &atom("mine"));
+        let (write, requirement) = (Expr::Not(Box::new(atom("a IS NULL"))), Expr::Or(vec![atom("mine"), atom("a IS NULL")]));
+        assert_eq!(alone.every_way(&[&write, &requirement]), Ok(Asked::Shown));
+        assert_eq!(alone.every_way(&[&requirement]), Ok(Asked::NotShown), "each question is asked by itself");
+    }
+
     #[test]
     fn every_way_agrees_with_every_conjunction_written_out() {
         let spec = demesne_syntax::parse("topology { level space }\nvocabulary app { permission note:read  permission note:write implies note:read }")
@@ -221,7 +279,7 @@ mod tests {
             if held.len() > 200 {
                 continue;
             }
-            let by_hand = held.iter().all(|h| wanted.iter().any(|w| gives(&imp, h, w)));
+            let by_hand = held.iter().filter(|h| can_be(h)).all(|h| wanted.iter().any(|w| gives(&imp, h, w)));
             let asked = Shown::by(&imp, &rule).every_way(&[&write, &requirement]);
             assert_eq!(asked, Ok(if by_hand { Asked::Shown } else { Asked::NotShown }), "{write:?} with {requirement:?} against {rule:?}");
             let shown = Shown::by(&imp, &rule);

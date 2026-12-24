@@ -45,7 +45,7 @@ pub struct Head {
     pub policies: BTreeSet<(String, String)>,
 }
 
-/// Every function a manifest records, in exactly one of four lists by who may run it.
+/// Every function a manifest records, in exactly one of five lists by who may run it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ExecuteLists {
@@ -59,24 +59,29 @@ pub struct ExecuteLists {
     pub internal: BTreeSet<String>,
     /// Functions the SQL revokes `EXECUTE` on from PUBLIC that only the generated functions call.
     pub revoked: BTreeSet<String>,
+    /// Functions the SQL revokes `EXECUTE` on from PUBLIC and grants to [`crate::POLICY_ROLE`]: a policy calls each as the
+    /// caller, and refuses every row's statement where the grant is taken away.
+    pub for_policies: BTreeSet<String>,
 }
 
 const EXECUTE_KEYS: [&str; 4] = ["callable", "grantable", "internal", "revoked"];
+/// The key of [`ExecuteLists::for_policies`], written only where the list has a function.
+const FOR_POLICIES: &str = "for_policies";
 
 impl ExecuteLists {
     fn covers(&self, functions: &BTreeSet<String>) -> Result<(), String> {
-        let listed = EXECUTE_KEYS.iter().zip([&self.callable, &self.grantable, &self.internal, &self.revoked]);
+        let listed = EXECUTE_KEYS.iter().chain([&FOR_POLICIES]).zip([&self.callable, &self.grantable, &self.internal, &self.revoked, &self.for_policies]);
         let mut seen = BTreeSet::new();
         for (key, f) in listed.flat_map(|(key, list)| list.iter().map(move |f| (key, f))) {
             if !functions.contains(f) {
                 return Err(format!("manifest: {} lists {}, which functions does not", quote(key), quote(f)));
             }
             if !seen.insert(f) {
-                return Err(format!("manifest: {} is in more than one of callable, grantable, internal and revoked", quote(f)));
+                return Err(format!("manifest: {} is in more than one of callable, grantable, internal, revoked and for_policies", quote(f)));
             }
         }
         match functions.iter().find(|f| !seen.contains(f)) {
-            Some(f) => Err(format!("manifest: {} is in none of callable, grantable, internal and revoked", quote(f))),
+            Some(f) => Err(format!("manifest: {} is in none of callable, grantable, internal, revoked and for_policies", quote(f))),
             None => Ok(()),
         }
     }
@@ -160,10 +165,16 @@ impl Manifest {
         };
         let functions = names("functions")?;
         let execute = match EXECUTE_KEYS.map(|key| v.get(key).is_some()) {
-            [false, false, false, false] => None,
+            [false, false, false, false] if v.get(FOR_POLICIES).is_none() => None,
             [true, true, true, true] => {
-                let lists =
-                    ExecuteLists { callable: names("callable")?, grantable: names("grantable")?, internal: names("internal")?, revoked: names("revoked")? };
+                let for_policies = if v.get(FOR_POLICIES).is_some() { names(FOR_POLICIES)? } else { BTreeSet::new() };
+                let lists = ExecuteLists {
+                    callable: names("callable")?,
+                    grantable: names("grantable")?,
+                    internal: names("internal")?,
+                    revoked: names("revoked")?,
+                    for_policies,
+                };
                 lists.covers(&functions)?;
                 Some(lists)
             }
@@ -205,6 +216,9 @@ impl Manifest {
                 ("internal".into(), names(&lists.internal)),
                 ("revoked".into(), names(&lists.revoked)),
             ]);
+            if !lists.for_policies.is_empty() {
+                fields.push((FOR_POLICIES.into(), names(&lists.for_policies)));
+            }
         }
         fields.extend([
             ("policies".into(), pairs(&self.policies)),
@@ -423,6 +437,13 @@ pub fn revoked_from_public(sql: &str) -> Vec<String> {
         .collect()
 }
 
+/// Returns the signature of each function `sql` revokes from PUBLIC and grants to [`crate::POLICY_ROLE`], since only policies call it.
+#[must_use]
+pub fn granted_to_policies(sql: &str) -> Vec<String> {
+    let to = format!(" TO {}", crate::POLICY_ROLE);
+    statements(sql).iter().filter_map(|stmt| stmt.strip_prefix("GRANT EXECUTE ON FUNCTION ")?.strip_suffix(to.as_str()).map(str::to_string)).collect()
+}
+
 /// Returns the signature of each function `sql` grants `EXECUTE` on to PUBLIC, such as `auth.notes_can_view(text)`, in script order.
 #[must_use]
 pub fn granted_to_public(sql: &str) -> Vec<String> {
@@ -582,6 +603,7 @@ impl Sql<'_> {
             b.push('\n');
         }
         b.push_str(&definers_sql(&self.emit_definers()?));
+        b.push_str(&self.stable_externals_check());
         b.push('\n');
         let res = self.emit_rls()?;
         b.push_str(&res.enablement_sql());
@@ -623,8 +645,10 @@ impl Sql<'_> {
         let yours = self.adopter_callable();
         let (callable, internal) = granted.into_iter().partition(|f| yours.contains(&function_name(f).1));
         let roles = self.grantable()?;
+        let held: BTreeSet<String> = granted_to_policies(&b).into_iter().collect();
+        let (for_policies, revoked): (BTreeSet<String>, BTreeSet<String>) = revoked.into_iter().partition(|f| held.contains(f));
         let (grantable, revoked) = revoked.into_iter().partition(|f| roles.contains(f.split('(').next().unwrap_or_default()));
-        m.execute = Some(ExecuteLists { callable, grantable, internal, revoked });
+        m.execute = Some(ExecuteLists { callable, grantable, internal, revoked, for_policies });
         Ok(m)
     }
 
@@ -640,7 +664,21 @@ impl Sql<'_> {
         let mut out = current.renamed_since(previous);
         out.push_str(&current.changed_since(&b, previous).map_err(Error::unplaced)?);
         out.push_str(&current.drops_since(previous));
+        out.push_str(&self.stable_externals_check());
         Ok(out)
+    }
+
+    /// The statement that stops the SQL where a function the spec calls `stable` isn't there or is `VOLATILE`.
+    fn stable_externals_check(&self) -> String {
+        let schema = self.s.definer_schema();
+        let named = self.s.externals.iter().filter(|e| e.stable).map(|e| format!("({})", literal(&format!("{schema}.{}({})", e.name, e.arg_types.join(", ")))));
+        let named = named.collect::<Vec<_>>().join(", ");
+        if named.is_empty() {
+            return String::new();
+        }
+        format!(
+            "DO $demesne$\nDECLARE\n  wrong text;\nBEGIN\n  SELECT string_agg(f.named, ', ' ORDER BY f.named) INTO wrong\n  FROM (VALUES {named}) AS f(named)\n  WHERE NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = to_regprocedure(f.named) AND p.provolatile IN ('s', 'i'));\n  IF wrong IS NOT NULL THEN\n    RAISE EXCEPTION 'demesne: the spec calls these stable, and the database has them missing or VOLATILE: %', wrong;\n  END IF;\nEND\n$demesne$;\n"
+        )
     }
 }
 

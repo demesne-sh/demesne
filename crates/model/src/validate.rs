@@ -1,7 +1,7 @@
 use crate::SpecExt;
 use crate::analysis::{
-    GRANT_TO_ROLE_OR_ANYONE, ORDERED_TABLE_OPS, Rels, contains, go_type_name, grant_relation, grant_selector, is_perm_key_lit, mapped_perm, object_grant_edge,
-    object_uses_store_manage, op_to_cmd, rels_of,
+    GRANT_TO_ROLE_OR_ANYONE, ORDERED_TABLE_OPS, Rels, as_a_hop_asks_it, contains, go_type_name, grant_relation, grant_selector, is_perm_key_lit, mapped_perm,
+    never_passed_on, object_grant_edge, object_uses_store_manage, op_to_cmd, rels_of,
 };
 use crate::closure;
 use crate::conditional::{declared_columns, is_row_leaf};
@@ -12,8 +12,9 @@ use crate::vocab::to_runtime;
 use demesne_gocompat::{fmt_slice, quote};
 use demesne_syntax::{
     Admit, ArgSrc, Changelog, DeclaredScope, DeclaredSource, ExcludedBy, ExcludedScopes, Exclusion, Finding, Grant, GrantUse, Level, Marker, MarkerClosure,
-    Matching, Object, Perm, PermNode, PermissionExport, PointCheck, ProbeAnswer, Projection, Quantifier, Relation, Repr, Require, RequiredOf, SomeScope, Spec,
-    Subject, Taken, Term, TextLanguage, Through, TrackOwner, ViaClosure, ViaComposition, ViaGrant, ViaMemberIn, ViaObject, Vocabulary, WindowColumn,
+    Matching, Object, PassedOn, Perm, PermNode, PermissionExport, PointCheck, ProbeAnswer, Projection, Quantifier, Relation, Repr, Require, RequiredOf,
+    SomeScope, Spec, Subject, Taken, Term, TextLanguage, Through, TrackOwner, ViaClosure, ViaComposition, ViaGrant, ViaMemberIn, ViaObject, Vocabulary,
+    WindowColumn,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -105,6 +106,9 @@ pub fn validate_structure(s: &Spec) -> Structure {
     errs.extend(validate_proofs(s));
     errs.extend(validate_outline(s));
     errs.extend(validate_reads_of_excluded_tables(s));
+    errs.extend(validate_never_passed_on(s));
+    errs.extend(validate_borrows_of_the_marked(s));
+    errs.extend(validate_what_the_marks_empty(s));
     errs.extend(validate_beneath(s));
     errs.extend(validate_chains(s));
     errs.extend(validate_role_forms(s));
@@ -583,6 +587,18 @@ fn check_level_entity(s: &Spec, o: &Object, chain: &[&Level]) -> Vec<Finding> {
                 quote(&o.name),
                 quote(level),
                 quote(level)
+            ),
+        ));
+    }
+    if let Some(other) = s.levels().iter().find(|l| !l.is_virtual && l.name != *level && l.scope_column() == o.pk()) {
+        errs.push(Finding::at(
+            o.pos.line,
+            format!(
+                "object {} is level {level}'s own table, and its pk {} is the column of level {}: each {level} would be compared with the {} it is in, and never be the same: name the column that holds the {level}'s own id",
+                quote(&o.name),
+                quote(o.pk()),
+                quote(&other.name),
+                other.name
             ),
         ));
     }
@@ -1841,11 +1857,17 @@ pub fn written_policy(o: &Object) -> String {
     format!("{}_update_written", o.table)
 }
 
-/// Warns of each `require written update` on an object whose rows no policy shows, since an update or a lock then finds none.
+/// Warns of each `require written update` on a table whose rows no policy shows, since an update or a lock then finds none.
+///
+/// A policy shows them that any object of the table says, by a permission or an `admit` arm.
 #[must_use]
 pub fn unshown_written_requires(s: &Spec) -> Vec<Finding> {
-    let shown = |o: &Object| o.perms.iter().any(|pm| pm.has_layer("rls") && !pm.predicate_only && pm.maps() == "select");
-    let unshown = s.objects.iter().filter(|o| !shown(o)).filter_map(|o| o.written_require().map(|rq| (o, rq)));
+    let shows = |o: &Object| {
+        o.perms.iter().any(|pm| pm.has_layer("rls") && !pm.predicate_only && pm.maps() == "select")
+            || o.admits.iter().any(|a| a.ops.iter().any(|op| op == "select"))
+    };
+    let table_shows = |o: &Object| s.objects.iter().any(|other| other.table == o.table && shows(other));
+    let unshown = s.objects.iter().filter(|o| !table_shows(o)).filter_map(|o| o.written_require().map(|rq| (o, rq)));
     unshown
         .map(|(o, rq)| {
             let why = "no @rls permission maps select, so an update or a row lock finds no row and this clause is never asked";
@@ -1924,6 +1946,32 @@ fn never_open_on(s: &Spec, o: &Object) -> Vec<Finding> {
     out
 }
 
+/// The objects that ask a level's own table for its scope column without saying the table is the level's.
+///
+/// Another object says so. The table's key is what tells the level apart there, so the SQL most likely names a column it lacks.
+#[must_use]
+pub fn unsaid_levels(s: &Spec) -> Vec<Finding> {
+    let of_a_level = |e: &&Object| e.is_level_entity();
+    let pairs = s.objects.iter().filter(|o| !o.is_level_entity()).flat_map(|o| s.objects.iter().filter(of_a_level).map(move |e| (o, e)));
+    pairs.filter(|(o, e)| o.table == e.table).filter_map(|(o, e)| unsaid_level(s, o, e)).collect()
+}
+
+fn unsaid_level(s: &Spec, o: &Object, entity: &Object) -> Option<Finding> {
+    let (level, column) = (entity.level(), s.scope_col(o, entity.level()));
+    if s.level_is_virtual(level) || column == entity.pk() || !contains(&o.scoped, level) {
+        return None;
+    }
+    let why = format!(
+        "object {} asks table {} for a column {} at level {level}, and object {} says that table is the level's own, told apart by {}: write `level {level}` here too, unless the table has both columns",
+        quote(&o.name),
+        quote(&o.table),
+        quote(&column),
+        quote(&entity.name),
+        quote(entity.pk())
+    );
+    Some(Finding::at(o.pos.line, why))
+}
+
 fn names_nobody(n: &PermNode) -> bool {
     n.leaves_deep().into_iter().all(|t| matches!(t.builtin(), "kind" | "claim" | "kept") || is_row_leaf(&PermNode::Leaf(t.clone())))
 }
@@ -1940,11 +1988,12 @@ fn check_kept(o: &Object, rq: &Require) -> Vec<String> {
         if !outside.contains(t) {
             refuse("inside the brackets of a `some`, an `every` or a `none`, which are about an element or a declared row: write it outside them");
         }
-        let cols = t.kept_cols();
+        let free = t.kept_except();
+        let cols = if free.is_empty() { t.kept_cols() } else { free };
         if (1..cols.len()).any(|i| cols[..i].contains(&cols[i])) {
             refuse("which names a column twice");
         }
-        if cols.iter().any(|c| c == o.pk()) {
+        if free.iter().any(|c| o.pk_cols.contains(c)) || (o.pk_cols.is_empty() && cols.iter().any(|c| c == o.pk())) {
             refuse("which names the object's key: the stored row is found by its key, so a changed key is refused already");
         }
     }
@@ -2438,45 +2487,50 @@ fn validate_store_manage(s: &Spec) -> Vec<Finding> {
     errs
 }
 
-fn dfs<'a>(n: &'a str, edges: &HashMap<&'a str, Vec<&'a str>>, color: &mut HashMap<&'a str, u8>) -> bool {
-    color.insert(n, 1);
-    for &m in edges.get(n).map_or(&[][..], Vec::as_slice) {
-        match color.get(m).copied().unwrap_or(0) {
-            1 => return true,
-            0 if dfs(m, edges, color) => return true,
-            _ => {}
-        }
-    }
-    color.insert(n, 2);
-    false
-}
-
 fn validate_cross_object_acyclic(s: &Spec) -> Vec<Finding> {
-    let mut edges: HashMap<&str, Vec<&str>> = HashMap::new();
-    for o in &s.objects {
-        for r in &o.relations {
-            let Repr::Object(vo) = &r.repr else { continue };
-            if s.object_by_name(&vo.object).is_none() {
-                return vec![Finding::unplaced(format!(
-                    "object {} relation {} references unknown object {} (via object)",
-                    quote(&o.name),
-                    quote(&r.name),
-                    quote(&vo.object)
-                ))];
-            }
-            edges.entry(&o.name).or_default().push(&vo.object);
+    let mut settled = HashSet::new();
+    for (o, r) in s.relations() {
+        let Repr::Object(vo) = &r.repr else { continue };
+        if s.object_by_name(&vo.object).is_none() {
+            return vec![Finding::unplaced(format!(
+                "object {} relation {} references unknown object {} (via object)",
+                quote(&o.name),
+                quote(&r.name),
+                quote(&vo.object)
+            ))];
         }
     }
-    let mut color: HashMap<&str, u8> = HashMap::new();
-    for o in &s.objects {
-        if color.get(o.name.as_str()).copied().unwrap_or(0) == 0 && dfs(&o.name, &edges, &mut color) {
+    for (_, r) in s.relations() {
+        let Repr::Object(vo) = &r.repr else { continue };
+        if let Some(way) = way_round(s, vo, &mut Vec::new(), &mut settled) {
             return vec![Finding::unplaced(format!(
-                "cross-object `via object` references form a cycle through {} — this would generate mutually-recursive definers",
-                quote(&o.name)
+                "cross-object `via object` references form a cycle through {}: {} — this would generate mutually-recursive definers",
+                quote(&vo.object),
+                way.join(", which asks ")
             ))];
         }
     }
     Vec::new()
+}
+
+/// The way from a borrowed permission back to itself, through what each asks, if there is one.
+///
+/// Two permissions of one object are asked by two functions, so a borrow of one that comes back to the other is no circle.
+fn way_round(s: &Spec, vo: &ViaObject, way: &mut Vec<String>, settled: &mut HashSet<String>) -> Option<Vec<String>> {
+    let step = vo.function_name();
+    if let Some(from) = way.iter().position(|passed| *passed == step) {
+        return Some(way[from..].iter().cloned().chain([step]).collect());
+    }
+    let of = s.object_by_name(&vo.object).filter(|_| !settled.contains(&step))?;
+    way.push(step.clone());
+    let asked = trees_of_a_borrow(of, vo).into_iter().flat_map(PermNode::leaves_deep);
+    let round = asked.filter_map(|t| of.relations.iter().find(|r| r.name == t.ident())).find_map(|r| match &r.repr {
+        Repr::Object(next) => way_round(s, next, way, settled),
+        _ => None,
+    });
+    way.pop();
+    settled.insert(step);
+    round
 }
 
 fn validate_proofs(s: &Spec) -> Vec<Finding> {
@@ -2739,7 +2793,7 @@ fn validate_asked_once(o: &Object, r: &Relation, vo: &ViaObject) -> Option<Findi
     Some(Finding::at(
         r.pos.line,
         format!(
-            "relation {} is `{asked}`, and relation {} asks the same borrow on the same column `{other}`: a borrow on a column is asked in one way, so write the same words on both",
+            "relation {} is `{asked}`, and relation {} asks the same borrow on the same column `{other}`: a borrow on a column is asked in one way, so write the same words on both, which may name a claim and a setting: `asked once at claim <key> and together in setting <name>`",
             quote(&r.name),
             quote(&earlier.name)
         ),
@@ -2897,17 +2951,38 @@ fn validate_elements(s: &Spec) -> Vec<Finding> {
     errs
 }
 
+/// Faults of a projection through a borrow, whose rows must each stand for one row of the object borrowed.
+fn borrowed_window_faults(obj: &Object, p: &Projection, through: &Through, on: &str) -> Vec<String> {
+    let mut faults = Vec::new();
+    if !matches!(through.taken, Taken::Window { .. }) {
+        faults.push(format!("goes through {}, a borrow, which only a window is taken through", quote(&through.relation)));
+    }
+    let key: Vec<&str> = if obj.pk_cols.is_empty() { vec![obj.pk()] } else { obj.pk_cols.iter().map(String::as_str).collect() };
+    if !key.contains(&on) {
+        faults.push(format!("goes through {}, and {} is no column of the object's key: two rows could stand for one", quote(&through.relation), quote(on)));
+    }
+    let one_value = |c: &str| p.matching.iter().any(|m| matches!(m, Matching::Equals { col, .. } if col == c));
+    for open in key.into_iter().filter(|c| *c != on && !one_value(c)) {
+        faults.push(format!("goes through {} with the key's {} open: hold it to a value, `where {open} = <value>`", quote(&through.relation), quote(open)));
+    }
+    faults
+}
+
 fn through_faults(obj: &Object, p: &Projection, through: &Through) -> Vec<String> {
-    let (mut faults, pk) = (Vec::new(), obj.pk());
+    let (mut faults, mut pk) = (Vec::new(), obj.pk());
     match obj.relations.iter().find(|r| r.name == through.relation).map(|r| &r.repr) {
         Some(Repr::Composition(_)) => {}
-        Some(_) => faults.push(format!("goes through {}, which is no `via composition` of the object", quote(&through.relation))),
+        Some(Repr::Object(borrowed)) => {
+            pk = &borrowed.col;
+            faults.extend(borrowed_window_faults(obj, p, through, pk));
+        }
+        Some(_) => faults.push(format!("goes through {}, which is no `via composition` or `via object` of the object", quote(&through.relation))),
         None => faults.push(format!("goes through {}, which the object doesn't declare", quote(&through.relation))),
     }
     let key = match p.columns.as_slice() {
         [key] if key.column == pk && key.name.is_none() => Some(key),
         _ => {
-            faults.push(format!("goes through a chain, so it returns {} and nothing else", quote(pk)));
+            faults.push(format!("goes through {}, so it returns {} and nothing else", quote(&through.relation), quote(pk)));
             None
         }
     };
@@ -2921,7 +2996,7 @@ fn through_faults(obj: &Object, p: &Projection, through: &Through) -> Vec<String
                 if !ordered.insert(&c.column) {
                     faults.push(format!("takes its window by {} twice", quote(&c.column)));
                 }
-                if !EXPORT_PARAMETER_TYPES.contains(&c.ty.as_str()) {
+                if !EXPORT_PARAMETER_TYPES.contains(&c.ty.as_str()) && c.ty != "bytea" {
                     faults.push(format!("takes its window by {} of unsupported type {}", quote(&c.column), quote(&c.ty)));
                 }
             }
@@ -3392,6 +3467,174 @@ fn trees_of_a_borrow<'a>(o: &'a Object, vo: &ViaObject) -> Vec<&'a PermNode> {
     trees_of_a_permission(o, &vo.verb).into_iter().chain(trees_the_markers_are_lent_to(o, op)).collect()
 }
 
+/// Refuses a relation marked `never passed on` where dropping it would let somebody in, or where a hop would ask it all the same.
+fn validate_never_passed_on(s: &Spec) -> Vec<Finding> {
+    let mut errs = Vec::new();
+    for o in &s.objects {
+        for r in o.relations.iter().filter(|r| r.passed_on == PassedOn::Never) {
+            let fault = |why: &str| Finding::at(r.pos.line, format!("object {}: relation {} is `never passed on`, but {why}", quote(&o.name), quote(&r.name)));
+            if matches!(r.repr, Repr::Composition(_)) {
+                errs.push(fault("it is a composition, which no hop follows on but by its closure"));
+            }
+            if compositions(o).next().is_none() && !s.relations().any(|(_, r)| matches!(&r.repr, Repr::Object(vo) if vo.object == o.name)) {
+                errs.push(fault("no hop reaches the object: it has no `via composition`, and nothing borrows it `via object`"));
+            }
+            if every_tree(o).flat_map(PermNode::leaves_deep).any(|t| t.session_rel() == r.name) {
+                errs.push(fault("a rule names it in `@session`, which a hop would ask all the same: ask it beside `@session`, or in its place"));
+            }
+            let rules = o.perms.iter().map(|pm| &pm.tree).chain(o.requires.iter().map(|rq| &rq.tree)).chain(o.admits.iter().map(|a| &a.tree));
+            for why in rules.filter_map(|tree| misplaced(tree, &r.name)).collect::<BTreeSet<_>>() {
+                errs.push(fault(why));
+            }
+            if let Some(verb) = asked_by_name_at_a_hop(o).into_iter().find(|verb| {
+                let trees = trees_of_a_permission(o, verb);
+                trees.into_iter().flat_map(PermNode::leaves_deep).any(|t| t.ident() == r.name)
+            }) {
+                errs.push(fault(&format!("{verb} asks it, and a hop asks {verb} by name: leave it out of {verb}")));
+            }
+        }
+    }
+    errs
+}
+
+/// The first permission `asked` picks that nobody gets, by its rule or its `require`, once the marked relations are left out.
+fn emptied_by_the_marks(o: &Object, asked: impl Fn(&Perm) -> bool) -> Option<&str> {
+    let at_a_hop = as_a_hop_asks_it(o);
+    let emptied = o.perms.iter().zip(&at_a_hop.perms).find(|(own, cut)| asked(own) && !own.tree.is_nil() && cut.tree.is_nil());
+    emptied.map(|(own, _)| own.verb.as_str())
+}
+
+/// Refuses a borrow, or a grant table's question of who may edit the row, of a permission that only a marked relation gives: left
+/// out, it would leave no rule to ask.
+fn validate_what_the_marks_empty(s: &Spec) -> Vec<Finding> {
+    let mut errs = Vec::new();
+    for (o, r) in s.relations() {
+        let Repr::Object(vo) = &r.repr else { continue };
+        let Some(lender) = s.object_by_name(&vo.object).filter(|_| !vo.with_the_marked) else { continue };
+        let op = vo.admits.as_deref().or(vo.op.as_deref()).or_else(|| lender.perms.iter().find(|pm| pm.verb == vo.verb).map(Perm::maps)).unwrap_or_default();
+        let lent = |verb: &str| lender.marker_lends_for(op).any(|lend| lend.verb == verb);
+        let asked = |pm: &Perm| lent(&pm.verb) || if vo.admits.is_some() { pm.maps() == op } else { pm.verb == vo.verb };
+        if let Some(verb) = emptied_by_the_marks(lender, asked) {
+            errs.push(Finding::at(
+                r.pos.line,
+                format!(
+                    "object {}: relation {} borrows {}, and nobody gets {} of {} but by what is marked `never passed on`: say `with the marked`, or give it another way in",
+                    quote(&o.name),
+                    quote(&r.name),
+                    vo.borrowed(),
+                    quote(verb),
+                    quote(&lender.name)
+                ),
+            ));
+        }
+    }
+    for o in s.objects.iter().filter(|o| object_uses_store_manage(o)) {
+        for lender in s.store_descriptors(&o.table) {
+            if emptied_by_the_marks(lender, |pm| pm.verb == "edit").is_some() {
+                errs.push(Finding::at(
+                    lender.pos.line,
+                    format!(
+                        "object {}: nobody gets \"edit\" but by what is marked `never passed on`, and @store_manage on {} asks who may edit the row: give it another way in",
+                        quote(&lender.name),
+                        quote(&o.name)
+                    ),
+                ));
+            }
+        }
+    }
+    errs
+}
+
+/// Refuses `with the marked` where nothing is marked, and a borrow under a `not` that leaves the marked out without saying so.
+fn validate_borrows_of_the_marked(s: &Spec) -> Vec<Finding> {
+    let mut errs = Vec::new();
+    for o in &s.objects {
+        let mut barred = BTreeSet::new();
+        for tree in every_tree(o) {
+            barred_relations(tree, false, &mut barred);
+        }
+        for r in &o.relations {
+            let Repr::Object(vo) = &r.repr else { continue };
+            let Some(lender) = s.object_by_name(&vo.object) else { continue };
+            let marked = never_passed_on(lender);
+            let mut refuse = |why: String| {
+                errs.push(Finding::at(r.pos.line, format!("object {}: relation {} borrows {}, {why}", quote(&o.name), quote(&r.name), vo.borrowed())));
+            };
+            if vo.with_the_marked && marked.is_empty() {
+                refuse(format!("and {} marks no relation `never passed on`", quote(&lender.name)));
+            }
+            let asked = || trees_of_a_borrow(lender, vo).into_iter().flat_map(PermNode::leaves_deep).any(|t| marked.contains(&t.ident()));
+            if !vo.with_the_marked && barred.contains(r.name.as_str()) && asked() {
+                refuse("which leaves out what is marked `never passed on`, and a rule asks it under a `not`: whom only a marked relation lets in would not be kept out. Say `with the marked`".into());
+            }
+        }
+    }
+    errs
+}
+
+/// Returns a warning for each borrow `with the marked`: together, every object that passes a marked relation on.
+#[must_use]
+pub fn passed_on(s: &Spec) -> Vec<Finding> {
+    let borrows = s.relations().filter_map(|(o, r)| if let Repr::Object(vo) = &r.repr { Some((o, r, vo)) } else { None });
+    borrows
+        .filter(|(_, _, vo)| vo.with_the_marked)
+        .filter_map(|(o, r, vo)| {
+            let marked = never_passed_on(s.object_by_name(&vo.object)?).join(", ");
+            let told = format!(
+                "object {}: relation {} borrows {}, so it passes on what {} marks `never passed on`: {marked}",
+                quote(&o.name),
+                quote(&r.name),
+                vo.borrowed(),
+                quote(&vo.object)
+            );
+            Some(Finding::at(r.pos.line, told))
+        })
+        .collect()
+}
+
+fn every_tree(o: &Object) -> impl Iterator<Item = &PermNode> {
+    let rules = o.perms.iter().map(|pm| &pm.tree).chain(o.requires.iter().map(|rq| &rq.tree));
+    rules.chain(o.admits.iter().map(|a| &a.tree)).chain(o.projections.iter().map(|p| &p.tree))
+}
+
+fn barred_relations<'a>(n: &'a PermNode, barred: bool, out: &mut BTreeSet<&'a str>) {
+    match n {
+        PermNode::Leaf(t) => {
+            if barred {
+                out.insert(t.ident());
+            }
+            if let Some(scope) = t.some_scope() {
+                barred_relations(&scope.body, barred, out);
+            }
+            if let Some(scope) = t.declared_scope() {
+                barred_relations(&scope.body, barred != (scope.quantifier == Quantifier::None), out);
+            }
+        }
+        PermNode::Not(k) => barred_relations(k, !barred, out),
+        PermNode::And(kids) | PermNode::Or(kids) => kids.iter().for_each(|k| barred_relations(k, barred, out)),
+    }
+}
+
+fn misplaced(n: &PermNode, relation: &str) -> Option<&'static str> {
+    let names_it = |n: &PermNode| n.leaves_deep().into_iter().any(|t| t.ident() == relation);
+    match n {
+        PermNode::Leaf(t) if t.ident() == relation => None,
+        PermNode::Leaf(_) => names_it(n).then_some("a rule asks it inside brackets, where a hop judges each element by itself: ask it beside them"),
+        PermNode::Not(k) => names_it(k).then_some("a rule asks it under a `not`, where leaving it out at a hop would let in whom it keeps out"),
+        PermNode::And(kids) | PermNode::Or(kids) => kids.iter().find_map(|k| misplaced(k, relation)),
+    }
+}
+
+/// The permissions of the object that a hop asks by name, or by the operation whose `require` it asks.
+fn asked_by_name_at_a_hop(o: &Object) -> BTreeSet<&str> {
+    let far = compositions(o).flat_map(|(_, vc)| &vc.asks).map(|ask| ask.permission.as_str());
+    let hops = required_at_hops(o).flat_map(|(_, asked)| match asked {
+        RequiredOf::Permission(verb) => vec![verb.as_str()],
+        RequiredOf::Operation(op) => o.perms.iter().filter(|pm| pm.has_layer("rls") && pm.maps() == op).map(|pm| pm.verb.as_str()).collect(),
+    });
+    far.chain(hops).collect()
+}
+
 /// Whether the tree asks a composition that has a `path`, itself or through a borrow or a listed projection, and the way there.
 fn way_to_a_chain<'a>(s: &'a Spec, o: &'a Object, tree: &'a PermNode, way: &mut Vec<String>, seen: &mut HashSet<(&'a str, String)>) -> bool {
     for t in tree.leaves_deep() {
@@ -3533,6 +3776,7 @@ fn validate_reads_of_excluded_tables(s: &Spec) -> Vec<Finding> {
     let mut errs = Vec::new();
     for o in &s.objects {
         errs.extend(accesses_forgotten(s, o));
+        errs.extend(writes_the_read_would_hide(o));
         let asked = exclusions_of_the_tables_read(s, &o.table);
         let reads: Vec<&Perm> = o.perms.iter().filter(|pm| pm.has_layer("rls") && (pm.predicate_only || pm.maps() == "select")).collect();
         for (name, access) in &asked {
@@ -3636,6 +3880,36 @@ fn accesses_forgotten(s: &Spec, o: &Object) -> Vec<Finding> {
     errs
 }
 
+/// Each write that leaves out the exclusions kept beneath the caller while the read never does: Postgres changes only rows
+/// the read shows, so it would change nothing and report success.
+fn writes_the_read_would_hide(o: &Object) -> Vec<Finding> {
+    let shows = |asked: (&str, &str)| {
+        let read = crate::analysis::object_select_policy_perm(o).and_then(|pm| o.require_for(&pm.verb));
+        read.is_none_or(|rq| {
+            let leaves = rq.tree.leaves_deep();
+            let of_it = |t: &&Term| t.excluded() == Some(asked);
+            !leaves.iter().any(of_it)
+                || leaves.iter().any(|t| of_it(t) && t.excluded_except_beneath() || t.unexcluded().is_some_and(|(spared, _)| spared == asked.0))
+        })
+    };
+    let writes = o.perms.iter().filter(|pm| pm.has_layer("rls") && !pm.predicate_only && matches!(pm.maps(), "update" | "delete"));
+    let rules = writes.filter_map(|pm| o.require_for(&pm.verb));
+    rules
+        .filter_map(|rq| {
+            let hidden = rq.tree.leaves_deep().into_iter().find(|t| t.excluded_except_beneath() && t.excluded().is_some_and(|asked| !shows(asked)))?;
+            Some(Finding::at(
+                rq.pos.line,
+                format!(
+                    "{}.{} uses {}, but the object's read counts every exclusion: Postgres changes only rows the read shows, so a write of a row excluded beneath the caller would change nothing and report success. Write `except beneath` in the read too, or let the read show the row and say why with `@unexcluded`",
+                    o.name,
+                    rq.verb,
+                    hidden.display()
+                ),
+            ))
+        })
+        .collect()
+}
+
 fn speaks_for(o: &Object, exclusion: &str, name: &str) -> bool {
     o.unexcluded.iter().any(|u| u.exclusion == exclusion && (u.verbs.is_empty() || u.verbs.iter().any(|v| v == name)))
 }
@@ -3693,6 +3967,12 @@ fn exclusion_faults(s: &Spec, x: &Exclusion) -> Vec<String> {
             .filter(|lvl| s.level_by_name(lvl).is_none_or(|l| l.is_virtual))
             .map(|lvl| format!("is scoped at {}, which is no level with a column", quote(lvl))),
     );
+    faults.extend(
+        x.kept
+            .iter()
+            .filter(|kept| s.closure_by_table(&kept.closure).is_none())
+            .map(|kept| format!("is kept through closure {}, which the spec does not declare", quote(&kept.closure))),
+    );
     let mut accesses: HashSet<&str> = HashSet::new();
     faults.extend(x.access.iter().filter(|(name, _)| !accesses.insert(name)).map(|(name, _)| format!("names access {} twice", quote(name))));
     if x.kinds.is_empty() {
@@ -3746,6 +4026,9 @@ fn excluded_faults(s: &Spec, o: &Object, n: &PermNode, negated: bool, projected:
             }
             if s.exclusions.iter().find(|x| x.name == name).is_some_and(|x| !x.access.iter().any(|(a, _)| a == access)) {
                 faults.push(format!("uses {}, but exclusion {} takes away no {}", t.display(), quote(name), quote(access)));
+            }
+            if t.excluded_except_beneath() && s.exclusions.iter().any(|x| x.name == name && x.kept.is_none()) {
+                faults.push(format!("uses {}, but exclusion {} does not say where it is kept: write `kept at` in it", t.display(), quote(name)));
             }
             faults
         }

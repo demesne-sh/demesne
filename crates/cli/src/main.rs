@@ -22,6 +22,7 @@ fn main() -> ExitCode {
             "scaffold" => cmd_scaffold(&mut out, rest),
             "check" => cmd_check(&mut out, rest),
             "diff" => cmd_diff(&mut out, rest),
+            "call" => cmd_call(&mut out, rest),
             _ => cmd_coverage(&mut out, rest),
         };
         finish(out, res)
@@ -143,8 +144,46 @@ fn cmd_check(out: &mut Out, args: &[String]) -> R {
     for warning in demesne_model::exclusion_scope_warnings(s, &sc).into_iter().chain(demesne_model::window_order_warnings(s, &sc)) {
         out.print(&format!("warning: {warning}\n"));
     }
+    report_free_columns(out, s, &mut client);
+    report_shared_keys(out, s, &mut client);
     report_global_assignments(out, s, &mut client);
     report_schema_traps(out, s, &mut client)
+}
+
+fn report_free_columns(out: &mut Out, s: &Spec, client: &mut postgres::Client) {
+    let schema = s.table_schema();
+    let terms = s.objects.iter().flat_map(|o| o.written_require().into_iter().flat_map(move |rq| rq.tree.leaves().into_iter().map(move |t| (o, t))));
+    let mut free: Vec<(String, Vec<String>)> =
+        terms.filter(|(_, t)| !t.kept_except().is_empty()).map(|(o, t)| (format!("{schema}.{}", o.table), t.kept_except().to_vec())).collect();
+    free.sort();
+    free.dedup();
+    match demesne_postgres::generated_from_free_columns(client, &free) {
+        Ok(traps) => {
+            for t in &traps {
+                out.print(&format!("{}: {}\n", t.severity, t.message));
+            }
+        }
+        Err(e) => out.print(&format!("warning: could not look for generated columns: {e}\n")),
+    }
+}
+
+fn report_shared_keys(out: &mut Out, s: &Spec, client: &mut postgres::Client) {
+    let schema = s.table_schema();
+    let named = |o: &demesne_syntax::Object| {
+        let key = demesne_model::kept_key(o)?;
+        Some((format!("{schema}.{}", o.table), key.into_iter().map(ToString::to_string).collect()))
+    };
+    let mut keys: Vec<(String, Vec<String>)> = s.objects.iter().filter_map(named).collect();
+    keys.sort();
+    keys.dedup();
+    match demesne_postgres::keys_of_several_rows(client, &keys) {
+        Ok(traps) => {
+            for t in &traps {
+                out.print(&format!("{}: {}\n", t.severity, t.message));
+            }
+        }
+        Err(e) => out.print(&format!("warning: could not look for keys that several rows share: {e}\n")),
+    }
 }
 
 fn report_schema_traps(out: &mut Out, s: &Spec, client: &mut postgres::Client) -> R {
@@ -300,4 +339,34 @@ fn cmd_diff(out: &mut Out, args: &[String]) -> R {
         return Err(format!("drift: {} — the live database is not the spec's; the spec must be the only source of policy", summary.join(", ")));
     }
     Ok(())
+}
+
+fn cmd_call(out: &mut Out, args: &[String]) -> R {
+    let (carried, args) = strip_carries(args)?;
+    need(&args, 1, "<spec.demesne>")?;
+    let (paths, rest) = spec_args(&args);
+    let loaded = load_specs(&OsFiles, &paths)?;
+    out.warn_loaded_carrying(&paths, &loaded, &carried);
+    let s = loaded.spec();
+    let dsn = dsn_arg(&rest, 0)?;
+    let mut sql = String::new();
+    Sql::new(s).write_all_sql(&mut sql).map_err(|e| e.to_string())?;
+    let written = demesne_emit_sql::objects(&sql).map_err(|e| e.to_string())?;
+    let functions: Vec<String> = written.into_iter().filter_map(|(o, _)| if let demesne_emit_sql::Object::Function(f) = o { Some(f) } else { None }).collect();
+    let mut client = demesne_postgres::connect(&dsn).map_err(|e| e.to_string())?;
+    let called = demesne_postgres::call_functions(&mut client, &functions, &s.session().setting).map_err(|e| e.to_string())?;
+    for f in &called.wrong {
+        out.print(&format!("WRONG     {} — {}\n", f.function, f.detail));
+    }
+    for f in &called.unread {
+        out.print(&format!("NOT READ  {} — {}\n", f.function, f.detail));
+    }
+    if !called.triggers.is_empty() {
+        out.print(&format!("not called, as only a write calls a trigger's function: {}\n", called.triggers.join(", ")));
+    }
+    out.print(&format!("{} of {} functions name nothing the database lacks, on any branch\n", called.whole, functions.len() - called.triggers.len()));
+    if called.wrong.is_empty() && called.unread.is_empty() {
+        return Ok(());
+    }
+    Err(format!("{} function(s) name something the database lacks, and {} were not read to their end", called.wrong.len(), called.unread.len()))
 }

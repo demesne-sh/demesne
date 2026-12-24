@@ -1,5 +1,5 @@
 use crate::{Error, query_error};
-use demesne_emit_sql::{Execute, Manifest, Object, POLICY_ROLE, granted_to_public, objects, revoked_from_public};
+use demesne_emit_sql::{Execute, Manifest, Object, POLICY_ROLE, granted_to_policies, granted_to_public, objects, revoked_from_public};
 use demesne_runtime::quote_literal;
 use postgres::{Client, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
@@ -103,8 +103,15 @@ pub struct Drift {
 /// The SQL creates an object the manifest does not record, or a catalog query fails.
 pub fn drift(client: &mut Client, sql: &str, allow: &[String], grantees: &Grantees) -> Result<Drift, Error> {
     let objs = objects(sql).map_err(|e| Error::sql(e.to_string()))?;
+    let for_policies: BTreeSet<String> = granted_to_policies(sql).into_iter().collect();
     let revoked = revoked_from_public(sql).into_iter().map(|f| {
-        let said = if grantees.grantable.contains(&f) { Execute::Grantable } else { Execute::Revoked };
+        let said = if grantees.grantable.contains(&f) {
+            Execute::Grantable
+        } else if for_policies.contains(&f) {
+            Execute::Policies
+        } else {
+            Execute::Revoked
+        };
         (f, said)
     });
     let execute = revoked.chain(granted_to_public(sql).into_iter().map(|f| (f, Execute::Public))).collect();
@@ -249,8 +256,11 @@ impl Comparison<'_> {
         let mut generated = BTreeMap::new();
         for row in rows {
             let Some((table, is_shadow)) = by_oid.get(&row.get::<_, u32>(0)) else { continue };
-            let def =
+            let mut def =
                 PolicyDef { cmd: command(&row.get::<_, String>(2)).into(), permissive: row.get(3), roles: row.get(4), using: row.get(5), check: row.get(6) };
+            if def.cmd == "UPDATE" && def.check == def.using {
+                def.check.clear();
+            }
             let side = if *is_shadow { &mut generated } else { &mut live };
             side.insert((table.clone(), row.get::<_, String>(1)), def);
         }
@@ -309,13 +319,13 @@ impl Comparison<'_> {
                 _ => None,
             };
             if let Some(said) = off {
-                let detail = match said {
-                    Execute::Public => "PUBLIC may not execute it, and the generated SQL grants that (re-apply it)".to_string(),
-                    Execute::Revoked | Execute::Grantable => "PUBLIC may execute it, and the generated SQL revokes that (re-apply it)".to_string(),
-                };
-                self.found(DriftKind::Changed, object.clone(), detail);
+                self.found(DriftKind::Changed, object.clone(), off_for_public(said));
             }
-            if let Some(said @ (Execute::Revoked | Execute::Grantable)) = said
+            if said == Some(Execute::Policies) && !policies_right(tx, live_oid)? {
+                off = off.or(said);
+                self.found(DriftKind::Changed, object.clone(), format!("{POLICY_ROLE} may not execute it, and the generated SQL grants that (re-apply it)"));
+            }
+            if let Some(said @ (Execute::Revoked | Execute::Grantable | Execute::Policies)) = said
                 && self.grants_of_a_revoked_function(tx, sig, &object, live_oid, said)?
             {
                 off = off.or(Some(said));
@@ -351,11 +361,17 @@ impl Comparison<'_> {
     }
 
     fn grants_of_a_revoked_function(&mut self, tx: &mut Transaction<'_>, sig: &str, object: &str, oid: u32, said: Execute) -> Result<bool, String> {
-        let accepted = if said == Execute::Grantable { self.grantees } else { &[] };
+        let policies = [POLICY_ROLE.to_owned()];
+        let accepted: &[String] = match said {
+            Execute::Grantable => self.grantees,
+            Execute::Policies => &policies,
+            Execute::Revoked | Execute::Public => &[],
+        };
         let roles = granted_to(tx, oid, accepted)?;
         for role in &roles {
             let why = match said {
                 Execute::Grantable => "the manifest lists it as grantable, and no grantee is that role",
+                Execute::Policies => "the generated SQL grants it to the policies' role alone",
                 Execute::Revoked | Execute::Public => "the generated SQL revokes it from PUBLIC",
             };
             let detail = format!("{role} may execute it, and {why}: REVOKE EXECUTE ON FUNCTION {sig} FROM {role};");
@@ -365,7 +381,7 @@ impl Comparison<'_> {
     }
 
     fn default_privileges(&mut self, tx: &mut Transaction<'_>) -> Result<(), String> {
-        if !self.execute.values().any(|e| matches!(e, Execute::Revoked | Execute::Grantable)) {
+        if !self.execute.values().any(|e| matches!(e, Execute::Revoked | Execute::Grantable | Execute::Policies)) {
             return Ok(());
         }
         let rows = tx
@@ -524,9 +540,15 @@ fn no_grantee(role: &str) -> Option<String> {
     None
 }
 
+/// What is told of a function whose right for PUBLIC isn't what the generated SQL says.
+fn off_for_public(said: Execute) -> String {
+    let (may, does) = if for_public(said) == Execute::Public { ("may not", "grants") } else { ("may", "revokes") };
+    format!("PUBLIC {may} execute it, and the generated SQL {does} that (re-apply it)")
+}
+
 fn for_public(said: Execute) -> Execute {
     match said {
-        Execute::Grantable => Execute::Revoked,
+        Execute::Grantable | Execute::Policies => Execute::Revoked,
         Execute::Revoked | Execute::Public => said,
     }
 }
@@ -534,6 +556,11 @@ fn for_public(said: Execute) -> Execute {
 fn public_right(tx: &mut Transaction<'_>, oid: u32) -> Result<Execute, String> {
     let public = tx.query_one("SELECT has_function_privilege('public', $1::oid, 'EXECUTE')", &[&oid]).map_err(|e| query_error(&e))?.get::<_, bool>(0);
     Ok(if public { Execute::Public } else { Execute::Revoked })
+}
+
+fn policies_right(tx: &mut Transaction<'_>, oid: u32) -> Result<bool, String> {
+    let asked = "SELECT COALESCE(bool_or(has_function_privilege(r.oid, $1::oid, 'EXECUTE')), true) FROM pg_roles r WHERE r.rolname = $2";
+    tx.query_one(asked, &[&oid, &POLICY_ROLE]).map(|row| row.get(0)).map_err(|e| query_error(&e))
 }
 
 fn schema_of(sig: &str) -> String {

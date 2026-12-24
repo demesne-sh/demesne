@@ -91,7 +91,8 @@ object remark {
   table remarks
   scoped estate
   relation on_doc: staff via object doc_line->line on doc_id
-  permission view = @scoped and on_doc @rls maps select
+  relation on_page: staff via object doc->view on doc_id asked together in setting docs_named
+  permission view = @scoped and on_doc and on_page @rls maps select
 }
 "#;
 
@@ -180,9 +181,24 @@ fn under<T>(db: &mut Client, bars: &[Bar], claims: &str, ask: impl FnOnce(&mut T
         tx.batch_execute(&b.insert()).expect("the exclusion");
     }
     as_caller(&mut tx, claims);
+    the_named_answer_as_each_does(&mut tx);
     let answer = ask(&mut tx);
     tx.rollback().expect("rollback");
     answer
+}
+
+fn the_named_answer_as_each_does(tx: &mut Transaction<'_>) {
+    let named = format!("{AUTH}.doc_can_view_named_in_docs_named");
+    let there = tx.query_one("SELECT to_regproc($1) IS NOT NULL", &[&named]).expect("the catalogue");
+    if !there.get::<_, bool>(0) {
+        return;
+    }
+    let ids = "ARRAY['d1', 'open', 'nobodys']";
+    let set = format!("SELECT set_config('request.docs_named', to_jsonb({ids})::text, true)");
+    tx.query_one(&set, &[]).expect("the rows named");
+    let mut asked = |sql: &str| -> Vec<String> { tx.query(sql, &[]).unwrap_or_else(|e| panic!("{sql}: {e}")).iter().map(|r| r.get(0)).collect() };
+    let each = asked(&format!("SELECT i FROM unnest({ids}) i WHERE {AUTH}.doc_can_view(i) ORDER BY 1"));
+    assert_eq!(asked(&format!("SELECT i FROM {named}() i ORDER BY 1")), each, "the named are judged together as each is alone");
 }
 
 fn wrote(done: Result<u64, postgres::Error>, what: &str) -> bool {
@@ -361,6 +377,8 @@ fn the_scopes_leave_out_a_kind_the_object_does_not_cover() {
     assert_eq!(kinds(("shelf", "d1")), [], "an exclusion from a shelf says nothing of documents");
     assert_eq!(kinds(THE_DOC), [pair("doc", "d1")]);
     assert_eq!(kinds(("space", "s1")), [pair("space", "s1"), pair("space", "s2")], "with what is beneath it");
+    let public = format!("SELECT has_function_privilege('public', '{AUTH}.barred_scopes(text)', 'EXECUTE')");
+    assert!(db.query_one(&public, &[]).expect("the privilege").get::<_, bool>(0), "a query runs it as the caller, with no grant of its own");
 }
 
 #[test]

@@ -141,7 +141,7 @@ and each admits at every class. They are arms of the same definer. The object's 
 is asked beside a grant as ever, so a word opens no row that the scope keeps shut.
 
 The place is read from the stored row, not from the row as it is being written. An
-`UPDATE` that moves a record to another place is therefore judged, in its `WITH CHECK`
+`UPDATE` that moves a record to another place is therefore judged, for the row it writes
 too, by the place it leaves. Keep the column from being changed by whoever a word lets
 in, with a trigger or a rule of its own.
 

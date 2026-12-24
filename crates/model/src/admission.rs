@@ -1,10 +1,11 @@
 use crate::SpecExt;
 use crate::analysis::{Rels, grant_selector, object_select_perm, rels_of};
 use crate::conditional::{
-    accessor_tree_op, is_row_leaf, mode_row_sql, narrowing_accessor_leaf, not_kid, row_condition, row_term_sql, some_row_sql, without_slot_tests,
+    accessor_tree_op, is_row_leaf, mode_row_sql, narrowing_accessor_leaf, not_kid, on_the_request, row_condition, row_term_sql, some_row_sql,
+    without_slot_tests,
 };
 use demesne_runtime::quote_literal;
-use demesne_syntax::{Builtin, Object, PermNode, Quantifier, Relation, Repr, SomeScope, Term, TermKind, ViaColumn, ViaObject};
+use demesne_syntax::{Builtin, Object, PassedOn, PermNode, Quantifier, Relation, Repr, SomeScope, Term, TermKind, ViaColumn, ViaObject};
 
 /// The value a claim must have for a conditional row to admit a caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,10 +232,15 @@ pub trait ConditionalExt: SpecExt {
     /// the conjunction is claims alone. A conjunct no row can state exactly, such as a negation,
     /// `@scoped`, a nullable `@within` or `@holds`, is left out, so the row may admit more callers
     /// than the policy does, never fewer. A conjunct naming principals makes the conjunction
-    /// relational, and it has no conditional row.
+    /// relational, and it has no conditional row, unless it is reached through a borrow marked
+    /// `never passed on`, which has no listing to read: beside a claim the row carries the claims
+    /// and leaves out what it can't state.
     fn conditional_conjunction(&self, obj: &Object, n: &PermNode, rels: &Rels) -> Option<ConditionalAdmission> {
         let PermNode::And(kids) = n else { return None };
-        fold_conjunction(self, obj, kids, rels, Unstated::Refuse)
+        fold_conjunction(self, obj, kids, rels, Unstated::Refuse).or_else(|| {
+            let marked = kids.iter().any(|k| hangs_on_a_marked_borrow(k, rels));
+            marked.then(|| fold_conjunction(self, obj, kids, rels, Unstated::Drop)).flatten().filter(|row| !row.claims.is_empty())
+        })
     }
 
     /// Returns one conditional row for each select `admit` arm, or for each branch of an arm that is a union.
@@ -307,10 +313,14 @@ pub trait ConditionalExt: SpecExt {
         match n {
             PermNode::Leaf(t) => self.union_admissions(obj, t, rels),
             PermNode::Not(_) => Vec::new(),
-            PermNode::And(kids) => match self.conditional_conjunction(obj, n, rels) {
-                Some(a) => vec![a],
-                None => kids.iter().filter(|k| !narrowing_accessor_leaf(k)).flat_map(|k| self.adding_conditional_terms(obj, k, rels)).collect(),
-            },
+            PermNode::And(kids) => {
+                if let Some(a) = self.conditional_conjunction(obj, n, rels) {
+                    return vec![a];
+                }
+                let named = kids.iter().any(|k| self.listed_relation(k, rels));
+                let says_who = kids.iter().filter(|k| !(narrowing_accessor_leaf(k) || named && on_the_request(k)));
+                says_who.flat_map(|k| self.adding_conditional_terms(obj, k, rels)).collect()
+            }
             PermNode::Or(kids) => kids.iter().flat_map(|k| self.adding_conditional_terms(obj, k, rels)).collect(),
         }
     }
@@ -412,7 +422,9 @@ fn names_listed<S: ConditionalExt + ?Sized>(s: &S, n: &PermNode, rels: &Rels) ->
 }
 
 /// Returns the part of a conjunction a reader listing names through: every conjunct a relation, a condition, an
-/// `every` it names through or a `none`, which bars only, and at least one that admits someone.
+/// `every` or a bracket it names through or a `none`, which bars only, and at least one that admits someone.
+///
+/// What only the request can answer, such as a `not @claim`, is set aside: a reader is listed whatever the request says.
 fn listed_conjunction<S: ConditionalExt + ?Sized>(s: &S, kids: &[PermNode], rels: &Rels) -> Listed {
     let mut kept = Vec::new();
     let mut rest = false;
@@ -425,11 +437,20 @@ fn listed_conjunction<S: ConditionalExt + ?Sized>(s: &S, kids: &[PermNode], rels
                 rest |= part.rest;
                 kept.push(body);
             }
-            _ if s.listed_relation(k, rels) || listed_condition(k) => kept.push(k.clone()),
+            _ if s.listed_relation(k, rels) || listed_condition(k) || not_kid(k).is_some_and(|inner| inner.term().is_some_and(|t| t.builtin() == "row")) => {
+                kept.push(k.clone());
+            }
+            _ if on_the_request(k) => {}
+            PermNode::And(_) | PermNode::Or(_) => {
+                let part = listed_part(s, k, rels);
+                let Some(body) = part.body else { return Listed { body: None, rest: true } };
+                rest |= part.rest;
+                kept.push(body);
+            }
             _ => return Listed { body: None, rest: true },
         }
     }
-    if kept.iter().all(is_row_leaf) {
+    if kept.iter().all(|k| is_row_leaf(k) || not_kid(k).is_some()) {
         return Listed { body: None, rest: true };
     }
     Listed { body: joined(kept, PermNode::And), rest }
@@ -497,6 +518,16 @@ fn arm_admissions<S: ConditionalExt + ?Sized>(s: &S, obj: &Object, n: &PermNode,
         other => fold_conjunction(s, obj, std::slice::from_ref(other), rels, Unstated::Drop),
     };
     row.into_iter().map(|a| ConditionalAdmission { source: "admit".into(), ..a }).collect()
+}
+
+/// Whether a conjunct lets nobody in but through a borrow marked `never passed on`.
+fn hangs_on_a_marked_borrow(n: &PermNode, rels: &Rels) -> bool {
+    match n {
+        PermNode::Leaf(t) => rels.get(t.ident()).is_some_and(|r| r.passed_on == PassedOn::Never && matches!(r.repr, Repr::Object(_))),
+        PermNode::Not(_) => false,
+        PermNode::And(kids) => kids.iter().any(|k| hangs_on_a_marked_borrow(k, rels)),
+        PermNode::Or(kids) => !kids.is_empty() && kids.iter().all(|k| hangs_on_a_marked_borrow(k, rels)),
+    }
 }
 
 fn fold_conjunction<S: ConditionalExt + ?Sized>(s: &S, obj: &Object, kids: &[PermNode], rels: &Rels, unstated: Unstated) -> Option<ConditionalAdmission> {

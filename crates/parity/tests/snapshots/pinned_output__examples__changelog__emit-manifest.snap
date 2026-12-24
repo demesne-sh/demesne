@@ -156,7 +156,7 @@ exit: 0
     },
     {
       "object": "policy notes_update on public.notes",
-      "digest": "4f65947a6efc5bdaa1779f673490714d63256c290c826969e92c2f58c0d18fe6"
+      "digest": "4cc4eee34bd025ba43e7a5bcb1bbac9ae3f495a02cdd6a3b9b156b43a0d1db8d"
     },
     {
       "object": "rls public.notes",

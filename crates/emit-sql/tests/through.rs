@@ -82,7 +82,7 @@ fn what_a_projection_through_a_chain_can_t_be_is_refused() {
         (
             "a relation that is no chain",
             projection("ids(id text) through owner sample 5"),
-            "goes through \"owner\", which is no `via composition` of the object",
+            "goes through \"owner\", which is no `via composition` or `via object` of the object",
         ),
         ("a column beside the key", projection("ids(id text, label text) through lent sample 5"), "so it returns \"id\" and nothing else"),
         ("the key by another name", projection("ids(id text as doc) through lent sample 5"), "so it returns \"id\" and nothing else"),
@@ -128,4 +128,49 @@ fn a_function_whose_name_postgres_would_cut_is_refused_in_either_order() {
     named(64, "through lent sample 20").expect_err("a sample whose name is cut");
     named(63, "").unwrap_or_else(|e| panic!("a plain projection's name is kept whole: {e}"));
     named(64, "").expect_err("a plain projection whose name is cut");
+}
+
+const KEYED: &str = "ids_by_key(doc_id text) given (field text) where field_id = field through doc window by key bytea, doc_id text";
+
+fn keyed(projection: &str) -> String {
+    let docs = spec("");
+    format!(
+        "{docs}object doc_key {{\n  table doc_keys\n  pk (doc_id, field_id)\n  scoped estate\n  relation doc: member via object doc->view on doc_id\n  permission view = @scoped and doc @rls maps select\n  projection {projection} = @kind(\"member\") and @within(estate)\n}}\n"
+    )
+}
+
+#[test]
+fn a_window_through_a_borrow_looks_first_and_judges_what_it_looked_at_together() {
+    let src = keyed(KEYED);
+    let defs = compiled(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    for (name, order, answered, past) in [
+        ("ids_by_key", "ORDER BY doc_keys.key, doc_keys.doc_id LIMIT p_most", "ORDER BY l.demesne_by_0, l.demesne_by_1)", ">"),
+        ("ids_by_key_back", "ORDER BY doc_keys.key DESC, doc_keys.doc_id DESC LIMIT p_most", "ORDER BY l.demesne_by_0 DESC, l.demesne_by_1 DESC)", "<"),
+    ] {
+        let f = made(&defs, name);
+        assert_eq!(f.sig(), "p_field text, p_from_key bytea, p_from_doc_id text, p_most integer");
+        assert_eq!(f.returns, "TABLE(ids text[], ended boolean, stopped_key bytea, stopped_doc_id text)");
+        let (looked, rest) = f.body.split_once("demesne_shown(demesne_row) AS").expect("the rows looked at, then those shown");
+        assert_eq!(looked.matches("LIMIT p_most").count(), 2, "{looked}");
+        assert!(looked.contains(order) && looked.contains(&format!("(doc_keys.key, doc_keys.doc_id) {past} (p_from_key, p_from_doc_id)")), "{looked}");
+        assert!(!looked.contains("FROM docs") && !looked.contains("doc_can_view"), "no document is judged before the keys are taken:\n{looked}");
+        assert!(rest.contains("docs.id = ANY(ARRAY(SELECT l.demesne_row FROM demesne_looked l))") && rest.contains("owner_id"), "{rest}");
+        assert!(rest.contains("doc_composition_lent_among") && rest.contains(answered), "{rest}");
+    }
+}
+
+#[test]
+fn what_a_window_through_a_borrow_can_t_be_is_refused() {
+    for (what, projection, want) in [
+        ("a part of the key left open", KEYED.replace(" given (field text) where field_id = field", ""), "with the key's \"field_id\" open"),
+        ("a sample", "ids(doc_id text) given (field text) where field_id = field through doc sample 5".into(), "which only a window is taken through"),
+        ("another column", KEYED.replace("(doc_id text)", "(field_id text)"), "so it returns \"doc_id\" and nothing else"),
+        ("the borrowed key not last", KEYED.replace("key bytea, doc_id text", "doc_id text, key bytea"), "doesn't end by \"doc_id\""),
+    ] {
+        let err = compiled(&keyed(&projection)).map(|_| ()).expect_err(what);
+        assert!(err.contains(want), "{what}: {err}");
+    }
+    let loose = keyed(KEYED).replace("  pk (doc_id, field_id)\n", "");
+    let err = compiled(&loose).map(|_| ()).expect_err("a borrow on a column that is no part of the key");
+    assert!(err.contains("\"doc_id\" is no column of the object's key"), "{err}");
 }
