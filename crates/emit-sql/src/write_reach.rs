@@ -24,21 +24,6 @@ fn within_limit<C>(out: Vec<C>) -> Result<Vec<C>, TooLarge> {
     if out.len() <= DNF_LIMIT { Ok(out) } else { Err(TooLarge) }
 }
 
-fn depths(s: &[u8]) -> Vec<Option<i32>> {
-    let (mut depth, mut quoted) = (0i32, false);
-    s.iter()
-        .map(|&c| {
-            if quoted || c == b'\'' {
-                quoted ^= c == b'\'';
-                return None;
-            }
-            let here = depth;
-            depth += i32::from(c == b'(') - i32::from(c == b')');
-            Some(here)
-        })
-        .collect()
-}
-
 pub(crate) fn wraps_whole(s: &str) -> bool {
     let b = s.as_bytes();
     if b.first() != Some(&b'(') {
@@ -60,17 +45,18 @@ pub(crate) fn split_top<'a>(s: &'a str, kw: &str) -> Vec<&'a str> {
         return vec![s];
     }
     let b = s.as_bytes();
-    let d = depths(b);
     let mut parts = Vec::new();
-    let (mut start, mut i) = (0usize, 0usize);
-    while i < b.len() {
-        if d[i] == Some(0) && b[i..].starts_with(kw.as_bytes()) {
-            parts.push(&s[start..i]);
-            i += kw.len();
-            start = i;
-        } else {
-            i += 1;
+    let (mut depth, mut quoted, mut start) = (0i32, false, 0usize);
+    for (i, &c) in b.iter().enumerate() {
+        if quoted || c == b'\'' {
+            quoted ^= c == b'\'';
+            continue;
         }
+        if depth == 0 && i >= start && b[i..].starts_with(kw.as_bytes()) {
+            parts.push(&s[start..i]);
+            start = i + kw.len();
+        }
+        depth += i32::from(c == b'(') - i32::from(c == b')');
     }
     parts.push(&s[start..]);
     parts

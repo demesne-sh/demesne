@@ -1,7 +1,7 @@
 use crate::analysis::{never_passed_on, rels_of};
 use demesne_gocompat::quote;
 use demesne_syntax::{Finding, Object, PermNode, Projection, Quantifier, Repr, Spec, Term};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Returns the projection of a name, and the object it reads.
 #[must_use]
@@ -16,12 +16,16 @@ pub fn key_returned<'a>(o: &Object, p: &'a Projection) -> Option<&'a str> {
 }
 
 pub(crate) fn validate_listed(s: &Spec) -> Vec<Finding> {
-    s.objects.iter().flat_map(|o| rules_of(o).into_iter().chain(projections_of(o)).flat_map(|rule| faults_of_rule(s, o, &rule))).collect()
+    let asking = asking_a_listing(s);
+    s.objects
+        .iter()
+        .flat_map(|o| rules_of(o).into_iter().chain(projections_of(o)).flat_map(|rule| faults_of_rule(s, o, &rule, &asking)).collect::<Vec<_>>())
+        .collect()
 }
 
-fn faults_of_rule(s: &Spec, o: &Object, (whose, line, tree): &(String, usize, &PermNode)) -> Vec<Finding> {
+fn faults_of_rule(s: &Spec, o: &Object, (whose, line, tree): &(String, usize, &PermNode), asking: &HashSet<&str>) -> Vec<Finding> {
     let (outside, negated) = (tree.leaves(), under_a_not(tree, false));
-    let borrowed = negated.iter().filter(|t| borrows_a_listing(s, o, t, &mut HashSet::new())).map(|t| {
+    let borrowed = negated.iter().filter(|t| borrows_a_listing(o, t, asking)).map(|t| {
         format!(
             "object {} {whose} asks {} under a `not` or in a `none`, and a rule of the object it borrows asks a listing: a listing says which rows the caller is shown, and not why another is missing from it",
             quote(&o.name),
@@ -34,7 +38,7 @@ fn faults_of_rule(s: &Spec, o: &Object, (whose, line, tree): &(String, usize, &P
                 "inside the brackets of a `some`, an `every` or a `none`, which are about an element or a declared row: write it outside them".to_owned()
             }),
             negated.contains(&t).then(|| "under a `not`: a listing says which rows the caller is shown, and not why another is missing from it".to_owned()),
-            fault_of(s, name),
+            fault_of(s, name, asking),
         ];
         whys.into_iter().flatten().map(|why| format!("object {} {whose} uses {}, {why}", quote(&o.name), t.display())).collect::<Vec<_>>()
     });
@@ -64,7 +68,7 @@ fn under_a_not(n: &PermNode, negated: bool) -> Vec<&Term> {
     }
 }
 
-fn fault_of(s: &Spec, name: &str) -> Option<String> {
+fn fault_of(s: &Spec, name: &str, asking: &HashSet<&str>) -> Option<String> {
     let Some((o, p)) = projection(s, name) else { return Some("which names no projection of the spec".into()) };
     if !p.given.is_empty() {
         return Some("whose projection takes values: only one that takes none answers the same for every row".into());
@@ -83,18 +87,40 @@ fn fault_of(s: &Spec, name: &str) -> Option<String> {
             quote(&o.name)
         ));
     }
-    asks_a_listing(s, o, &p.tree, &mut HashSet::new())
+    asks_a_listing(o, &p.tree, asking)
         .then(|| "whose projection asks a listing itself, by its own rule or by one it borrows: a listing may not ask another".into())
 }
 
-fn asks_a_listing<'a>(s: &'a Spec, o: &'a Object, tree: &'a PermNode, seen: &mut HashSet<(&'a str, &'a str)>) -> bool {
-    tree.leaves_deep().into_iter().any(|t| t.listed().is_some() || borrows_a_listing(s, o, t, seen))
+/// The objects a rule of which asks a listing, by itself or by one it borrows.
+fn asking_a_listing(s: &Spec) -> HashSet<&str> {
+    let mut asking: HashSet<&str> = HashSet::new();
+    let mut borrowers: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut unread = Vec::new();
+    for o in &s.objects {
+        let rels = rels_of(o);
+        for t in rules_of(o).into_iter().flat_map(|(_, _, tree)| tree.leaves_deep()) {
+            if t.listed().is_some() && asking.insert(&o.name) {
+                unread.push(o.name.as_str());
+            }
+            if let Some(Repr::Object(vo)) = rels.get(t.ident()).map(|r| &r.repr) {
+                borrowers.entry(&vo.object).or_default().push(&o.name);
+            }
+        }
+    }
+    while let Some(name) = unread.pop() {
+        for by in borrowers.get(name).into_iter().flatten() {
+            if asking.insert(by) {
+                unread.push(by);
+            }
+        }
+    }
+    asking
 }
 
-fn borrows_a_listing<'a>(s: &'a Spec, o: &'a Object, t: &Term, seen: &mut HashSet<(&'a str, &'a str)>) -> bool {
-    let rels = rels_of(o);
-    let Some(Repr::Object(vo)) = rels.get(t.ident()).map(|r| &r.repr) else { return false };
-    let Some(other) = s.objects.iter().find(|x| x.name == vo.object) else { return false };
-    let asked = vo.admits.as_deref().unwrap_or(&vo.verb);
-    seen.insert((&other.name, asked)) && rules_of(other).into_iter().any(|(_, _, tree)| asks_a_listing(s, other, tree, seen))
+fn asks_a_listing(o: &Object, tree: &PermNode, asking: &HashSet<&str>) -> bool {
+    tree.leaves_deep().into_iter().any(|t| t.listed().is_some() || borrows_a_listing(o, t, asking))
+}
+
+fn borrows_a_listing(o: &Object, t: &Term, asking: &HashSet<&str>) -> bool {
+    o.relations.iter().rev().find(|r| r.name == t.ident()).is_some_and(|r| matches!(&r.repr, Repr::Object(vo) if asking.contains(vo.object.as_str())))
 }

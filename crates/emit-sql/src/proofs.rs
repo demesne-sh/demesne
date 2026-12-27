@@ -75,9 +75,9 @@ fn compares_the_next(before: &str) -> bool {
 }
 
 /// Whether a `NOT` stands ahead of what an `IN` or an `= ANY` looks for in the next bracket: `NOT x IN (…)`.
-fn turned_before_its_operand(before: &str, parts: &[Part]) -> bool {
+fn turned_before_its_operand(before: &str, bare: &str, parts: &[Part]) -> bool {
     let Some(operand) = [" NOT IN", " IN", " = ANY"].iter().find_map(|w| before.strip_suffix(w)) else { return false };
-    let operand = without_literals(operand);
+    let operand = &bare[..operand.len()];
     let (mut at, mut after_an_and) = (operand.len(), false);
     while let Some(start) = operand[..at].rfind([' ', '\n', '(', ')']) {
         match (operand.as_bytes()[start], &operand[start + 1..at]) {
@@ -106,12 +106,12 @@ fn without_literals(sql: &str) -> String {
     sql.chars().map(kept).collect()
 }
 
-fn turn_of(sql: &str, (open, close): (usize, usize), parts: &[Part]) -> Turn {
+fn turn_of(sql: &str, bare: &str, (open, close): (usize, usize), parts: &[Part]) -> Turn {
     let (before, after) = (sql[..open].trim_end(), sql[close + 1..].trim_start());
     if let Some(row) = compared_with(after) {
         return Turn::ByTheRow(row);
     }
-    if COMPARES.iter().any(|w| after.starts_with(w)) || compares_the_next(before) || turned_before_its_operand(before, parts) {
+    if COMPARES.iter().any(|w| after.starts_with(w)) || compares_the_next(before) || turned_before_its_operand(before, bare, parts) {
         return Turn::Untold;
     }
     if let Some(row) = before.strip_suffix(" THEN").and_then(|b| b.rsplit_once("CASE WHEN ")).map(|(_, row)| row).filter(|row| !row.contains(" WHEN ")) {
@@ -202,6 +202,7 @@ fn never_closed(opened: &Open, close: usize) -> Option<Part> {
 
 /// The parts of a statement: its brackets, each `CASE` and each condition in one, the condition of an `IF`, and what an `EXCEPT` takes away.
 fn parts_of(sql: &str) -> Vec<Part> {
+    let bare = without_literals(sql);
     let (mut opened, mut quoted, mut out) = (Vec::new(), false, Vec::new());
     let taken_away = |opened: &mut Vec<Open>, out: &mut Vec<Part>, close: usize| {
         if let Some(&Open::Except { at, alone }) = opened.last() {
@@ -221,7 +222,7 @@ fn parts_of(sql: &str) -> Vec<Part> {
                 let inside = opened.iter().rposition(|o| matches!(o, Open::Bracket(_))).map_or(0, |bracket| bracket + 1);
                 out.extend(opened.drain(inside..).filter_map(|o| never_closed(&o, i)));
                 if let Some(Open::Bracket(open)) = opened.pop() {
-                    out.push(Part { open, close: i, turn: turn_of(sql, (open, i), &out) });
+                    out.push(Part { open, close: i, turn: turn_of(sql, &bare, (open, i), &out) });
                 }
             }
             b';' => taken_away(&mut opened, &mut out, i),
@@ -252,7 +253,7 @@ fn parts_of(sql: &str) -> Vec<Part> {
             b'E' if word("END") && !["END IF", "END LOOP"].iter().any(|w| sql[i..].starts_with(w)) => match opened.last() {
                 Some(&Open::Case { at, .. }) => {
                     opened.pop();
-                    out.push(Part { open: at, close: i + 2, turn: turn_of(sql, (at, i + 2), &out) });
+                    out.push(Part { open: at, close: i + 2, turn: turn_of(sql, &bare, (at, i + 2), &out) });
                 }
                 Some(Open::Block) => {
                     opened.pop();
@@ -360,7 +361,7 @@ impl Proven {
     }
 
     fn places(&self, text: &str, schema: &str) -> Vec<Place> {
-        let parts = parts_of(text);
+        let (parts, bare) = (parts_of(text), without_literals(text));
         let at = |found: &[String], reads: &Reading| -> Vec<Place> {
             found
                 .iter()
@@ -373,7 +374,7 @@ impl Proven {
         for name in scan_definers(text, schema).into_iter().collect::<BTreeSet<_>>() {
             for (at, _) in text.match_indices(&format!("{name}(")) {
                 let arguments = parts.iter().find(|p| p.open == at + name.len()).map(|p| p.close);
-                let side = arguments.and_then(|close| side_at(&parts, at, Some(&turn_of(text, (at, close), &parts))));
+                let side = arguments.and_then(|close| side_at(&parts, at, Some(&turn_of(text, &bare, (at, close), &parts))));
                 out.push(Place { side, reads: Reading::Calls(name.clone()) });
             }
         }
