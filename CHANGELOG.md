@@ -1,5 +1,14 @@
 # Changelog
 
+## v22.0.1
+
+### Large specs compile several times faster
+
+What a spec compiles to is unchanged. Validation worked out again, for every rule, which
+objects ask a listing by the rules they borrow; it now works that out once a spec. A rule's
+text is split in one pass that keeps nothing beside it, and the check of proofs takes the
+literals out of a text once, not once a bracket.
+
 ## v22.0.0
 
 ### A claim can have a second that keeps out
