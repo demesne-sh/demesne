@@ -62,5 +62,32 @@ must refuse, write `nonempty` last: `… key rule on id from claim facts
 nonempty`. The answer over no stored condition is then unknown, so the
 relation admits nobody there, and an exception it narrows still bars.
 
+### Conditions whose rows are gone
+
+The conditions go with the row they are stored for. Something that outlives the
+row, such as a note about it, may still have to be read by the rule the row had.
+Write `kept` last:
+
+```demesne context=estate-docs-stored-conditions
+relation terms: member via conditions doc_terms(doc_id, term, op) values (num, txt, at) key rule on id from claim facts kept
+```
+
+A second function is then written, `<object>_kept_<relation>_hold(p_terms jsonb,
+p_values jsonb)`. It takes the conditions as a JSON array, each as `to_jsonb`
+writes its row of the table, and compares them as the first function does, by
+the same operators and with the same three answers. Keep them as the row goes:
+
+```sql
+SELECT jsonb_agg(to_jsonb(t)) FROM doc_terms t WHERE t.doc_id = 'd1' AND t.rule = 'r1';
+```
+
+It reads no table and runs with its caller's rights, and every role may run it. With `key`, hand it the
+conditions of one element at a time. It answers for whatever values it is
+given, where the first answers only for the claim's own: hand it the claim. For
+no conditions at all, a NULL or anything that isn't an array, it answers
+unknown. An empty array holds, and is unknown with `nonempty`. A column added
+to the table later is NULL in what was kept before, and one that is renamed is
+lost from it.
+
 A conditions relation only narrows. A rule in which it could admit a caller by
 itself is refused.

@@ -392,3 +392,22 @@ fn the_named_row_s_answers_come_before_the_statement_s_others() {
     assert!(at("NULL::text[], NULL::text[], ROW(") < at("_kept_once("), "{using}");
     assert!(at("_kept_once(") < at("_kept_told("), "{using}");
 }
+
+/// A function would ask of every row the setting names again for each row it judges. A policy asks once a statement.
+#[test]
+fn a_rule_that_asks_the_named_rows_together_stays_in_its_policy() {
+    let rule = format!("@scoped and (keeper + room + {})", ways());
+    let words = " asked together in setting rooms_named";
+    for (words, stays) in [("", false), (words, true), (" asked once at claim room_written and together in setting rooms_named", true)] {
+        let src = shelf(LINE, &rule).replace("on room_id\n", &format!("on room_id{words}\n"));
+        let s = parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        let sql = Sql::new(&s);
+        let using = sql.emit_rls().expect("the policies compile").policies.iter().find(|p| p.name == "shelves_select").expect("a policy").using.clone();
+        let made = sql.emit_definers().expect("the functions compile");
+        assert_eq!(made.iter().any(|f| f.name.starts_with("shelves_select_kept")), !stays, "{words:?}: {using}");
+        assert_eq!(using.contains("room_id IN (SELECT auth.room_can_clearing_named_in_rooms_named())"), stays, "{words:?}: {using}");
+        let told: Vec<String> = validate_warnings(&s).iter().map(ToString::to_string).filter(|w| w.contains("stays in its policy")).collect();
+        assert_eq!(told.len(), usize::from(stays), "{words:?}: {told:?}");
+        assert!(told.iter().all(|w| w.contains("`asked together in setting`") && w.contains("shelves_select (")), "{told:?}");
+    }
+}

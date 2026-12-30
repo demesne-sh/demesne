@@ -7,6 +7,7 @@ enum Token<'a> {
     Close,
     Semicolon,
     Dots,
+    Label,
     Other,
 }
 
@@ -53,13 +54,14 @@ fn token(src: &str, at: usize) -> Option<(Token<'_>, usize)> {
         ')' => (Token::Close, at + 1),
         ';' => (Token::Semicolon, at + 1),
         '.' if rest.starts_with("..") => (Token::Dots, at + 2),
+        '<' if rest.starts_with("<<") => (Token::Label, at + 2),
         c => (Token::Other, at + c.len_utf8()),
     })
 }
 
-/// What an `END` followed by `t` is written as, where it closes an `IF` or a `LOOP`: a loop is left after one turn.
+/// What an `END` followed by `t` is written as, where it closes an `IF`, a `CASE` or a `LOOP`: a loop is left after one turn.
 fn inner_end(t: Token<'_>) -> Option<&'static str> {
-    if is(t, "if") { Some("END IF;") } else { is(t, "loop").then_some("EXIT;\nEND LOOP;") }
+    if is(t, "if") || is(t, "case") { Some("END IF;") } else { is(t, "loop").then_some("EXIT;\nEND LOOP;") }
 }
 
 /// Returns where the first token `stops` accepts outside parentheses and `CASE` starts and ends.
@@ -90,6 +92,8 @@ struct Body<'a> {
     src: &'a str,
     at: usize,
     out: String,
+    /// What each `CASE` now open compares, empty where each `WHEN` is a condition of its own.
+    cases: Vec<&'a str>,
 }
 
 impl<'a> Body<'a> {
@@ -104,11 +108,20 @@ impl<'a> Body<'a> {
     }
 
     fn peek(&self) -> Option<Token<'a>> {
-        Body { src: self.src, at: self.at, out: String::new() }.take()
+        Body { src: self.src, at: self.at, out: String::new(), cases: Vec::new() }.take()
     }
 
     fn up_to(&mut self, word: &str) -> Result<&'a str, String> {
         self.up_to_token(word, |t| is(t, word))
+    }
+
+    fn close_inner(&mut self, end: &str) -> Result<(), String> {
+        if self.take().is_some_and(|t| is(t, "case")) {
+            self.cases.pop();
+        }
+        self.rest()?;
+        self.write(end);
+        Ok(())
     }
 
     fn rest(&mut self) -> Result<&'a str, String> {
@@ -167,6 +180,18 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// Works out what a `WHEN` of the `CASE` now open asks.
+    fn when(&mut self) -> Result<(), String> {
+        let asked = self.up_to("then")?;
+        match self.cases.last().copied() {
+            None => return Err("it has a WHEN outside a CASE".into()),
+            Some("") => self.work_out(asked),
+            Some(compared) => self.work_out(&format!("({compared}) IN ({asked})")),
+        }
+        self.write("IF true THEN");
+        Ok(())
+    }
+
     fn statement(&mut self, from: usize, word: &str) -> Result<(), String> {
         match word.to_ascii_uppercase().as_str() {
             "IF" => {
@@ -181,13 +206,29 @@ impl<'a> Body<'a> {
                 self.write("IF true THEN");
             }
             "ELSE" => self.write("END IF;\nIF true THEN"),
+            "CASE" => {
+                let compared = self.up_to("when")?;
+                self.cases.push(compared);
+                self.when()?;
+            }
+            "WHEN" => {
+                self.write("END IF;");
+                self.when()?;
+            }
             "FOR" => self.loop_once()?,
+            "EXIT" | "CONTINUE" => {
+                let left = self.rest()?;
+                match first(left, 0, |t| is(t, "when")) {
+                    Some((_, asked)) => self.work_out(&left[asked..]),
+                    None => self.write("NULL;"),
+                }
+            }
             "RETURN" => self.return_on()?,
             "RAISE" => {
                 self.rest()?;
                 self.write("NULL;");
             }
-            unread @ ("WHILE" | "FOREACH" | "LOOP" | "CASE" | "EXCEPTION" | "EXIT" | "CONTINUE" | "EXECUTE" | "GET" | "OPEN" | "FETCH") => {
+            unread @ ("WHILE" | "FOREACH" | "LOOP" | "EXCEPTION" | "EXECUTE" | "GET" | "OPEN" | "FETCH") => {
                 return Err(format!("it has a statement {unread}, which this command doesn't read"));
             }
             _ => {
@@ -201,19 +242,25 @@ impl<'a> Body<'a> {
 }
 
 /// Returns a PL/pgSQL body in which every branch is entered: each condition is worked out and then taken as true, a return and
-/// an exception go on, and a loop runs once, on its first row or on nulls. `ending` is written before the last `END`.
+/// an exception go on, as does leaving a block or a loop, and a loop runs once, on its first row or on nulls. `ending` is written
+/// before the last `END`.
 ///
 /// # Errors
 ///
 /// The body has a statement of a kind demesne doesn't write.
 pub(crate) fn every_branch(src: &str, ending: &str) -> Result<String, String> {
     let directives = src.lines().take_while(|l| l.starts_with('#') || l.trim().is_empty()).map(|l| l.len() + 1).sum::<usize>().min(src.len());
-    let mut body = Body { src, at: directives, out: src[..directives].to_string() };
+    let mut body = Body { src, at: directives, out: src[..directives].to_string(), cases: Vec::new() };
     let (mut blocks, mut declared) = (0_usize, false);
     loop {
         let from = body.at;
         let word = match body.take() {
             Some(Token::Word(word)) => word,
+            Some(Token::Label) => {
+                body.up_to_token(">>", |t| t == Token::Other)?;
+                body.at += 1;
+                continue;
+            }
             Some(_) => return Err("a statement of it starts with no word".into()),
             None => return Err("it has no END of its own".into()),
         };
@@ -228,8 +275,7 @@ pub(crate) fn every_branch(src: &str, ending: &str) -> Result<String, String> {
             blocks += 1;
         } else if word.eq_ignore_ascii_case("end") {
             if let Some(end) = body.peek().and_then(inner_end) {
-                body.rest()?;
-                body.write(end);
+                body.close_inner(end)?;
                 continue;
             }
             blocks = blocks.checked_sub(1).ok_or("it closes a block it never opened")?;
@@ -273,6 +319,18 @@ mod tests {
             (
                 "BEGIN -- IF this THEN\n  BEGIN PERFORM $q$ ; $q$, E'\\';', \"odd;\"; END; RETURN NULL; END",
                 "DECLARE demesne_reached boolean; BEGIN BEGIN -- IF this THEN PERFORM $q$ ; $q$, E'\\';', \"odd;\"; END; PERFORM NULL; RETURN NULL; END",
+            ),
+            (
+                "DECLARE r record; BEGIN <<a>> BEGIN IF (x) IS NOT TRUE THEN EXIT a; END IF; << b >> BEGIN IF y THEN EXIT b; END IF; EXIT a; END b; RETURN true; END a; RETURN z; END",
+                "DECLARE demesne_reached boolean; r record; BEGIN BEGIN demesne_reached := ((x) IS NOT TRUE) IS NULL; IF true THEN NULL; END IF; BEGIN demesne_reached := (y) IS NULL; IF true THEN NULL; END IF; NULL; END; PERFORM true; END; PERFORM z; RETURN NULL; END",
+            ),
+            (
+                "BEGIN FOR r IN SELECT 1 LOOP EXIT WHEN r.a; CONTINUE one WHEN CASE WHEN b THEN c END; CONTINUE; END LOOP; END",
+                "DECLARE demesne_reached boolean; BEGIN SELECT * INTO r FROM (SELECT 1) demesne_rows LIMIT 1; LOOP demesne_reached := (r.a) IS NULL; demesne_reached := (CASE WHEN b THEN c END) IS NULL; NULL; EXIT; END LOOP; RETURN NULL; END",
+            ),
+            (
+                "BEGIN CASE c.op WHEN 'a', 'b' THEN x := 1; WHEN 'd' THEN CASE WHEN e THEN x := 2; END CASE; ELSE x := CASE WHEN f THEN 3 END; END CASE; END",
+                "DECLARE demesne_reached boolean; BEGIN demesne_reached := ((c.op) IN ('a', 'b')) IS NULL; IF true THEN x := 1; END IF; demesne_reached := ((c.op) IN ('d')) IS NULL; IF true THEN demesne_reached := (e) IS NULL; IF true THEN x := 2; END IF; END IF; IF true THEN x := CASE WHEN f THEN 3 END; END IF; RETURN NULL; END",
             ),
         ] {
             let got = reached(src).replace("-- IF this THEN ", "");

@@ -1,7 +1,7 @@
 use crate::{Files, need, spec_args};
 use demesne_emit_sql::{Policy, Sql};
 use demesne_gocompat::json::{self, Value};
-use demesne_syntax::{Admit, Finding, Object, PermNode, Pos, Repr, SpecFiles};
+use demesne_syntax::{AbsentList, Admit, Finding, Object, PermNode, Pos, Repr, SpecFiles};
 
 const MAX_EXPRESSION_DEPTH: usize = 128;
 
@@ -84,9 +84,11 @@ fn relation_details(repr: &Repr) -> Value {
             ("Slot", r.slot.as_ref().map(|(a, b)| format!("{a} from {b}")).unwrap_or_default()),
             ("Row column", r.on.as_ref().map(|(column, key)| format!("{column} or {key}")).unwrap_or_default()),
             ("Path columns", r.path.as_ref().map(|p| p.cols.iter().map(|(op, col)| format!("{op}: {col}")).collect::<Vec<_>>().join(", ")).unwrap_or_default()),
+            ("Path rows", r.path.as_ref().and_then(|p| p.rows.as_ref()).map(|rows| format!("{} less {}", rows.col, rows.less)).unwrap_or_default()),
             ("Path condition", r.path.as_ref().map(|p| p.along.display()).unwrap_or_default()),
             ("Followed for", r.followed_for.clone().unwrap_or_default()),
             ("Judged by", r.judged_by.clone().unwrap_or_default()),
+            ("Without", r.without.join(", ")),
             ("Asks at the far end", r.asks.iter().map(|ask| format!("{} for {}", ask.permission, ask.op)).collect::<Vec<_>>().join(", ")),
         ],
         Repr::Closure(r) => vec![
@@ -150,20 +152,50 @@ fn inspected_admission(files: &SpecFiles, a: &Admit) -> Result<Value, String> {
     ))
 }
 
+fn inspected_policies(o: &Object, policies: &[Policy]) -> Value {
+    Value::Array(
+        policies
+            .iter()
+            .filter(|p| p.object == o.name)
+            .map(|p| {
+                object([
+                    ("name", Value::str(&p.name)),
+                    ("operation", Value::str(&p.cmd)),
+                    ("restrictive", Value::Bool(p.restrictive)),
+                    ("using", Value::str(&p.using)),
+                    ("check", Value::str(&p.check)),
+                ])
+            })
+            .collect(),
+    )
+}
+
 fn inspected_object(files: &SpecFiles, o: &Object, policies: &[Policy]) -> Result<Value, String> {
     let permissions = o
         .perms
         .iter()
         .map(|p| {
-            Ok(object([
-                ("name", Value::str(&p.verb)),
-                ("maps", Value::str(p.maps())),
-                ("layers", Value::strings(&p.layers)),
-                ("predicateOnly", Value::Bool(p.predicate_only)),
-                ("guard", p.guard.as_ref().map_or(Value::Null, |g| Value::str(format!("{} {} {}", g.col, g.op.as_str(), demesne_gocompat::quote(&g.val))))),
-                ("expression", expression(&p.tree, 0)?),
-                ("source", position(files, p.pos)),
-            ]))
+            let anywhere = p.anywhere.map(|a| {
+                let absent = match a.absent {
+                    None => Value::Null,
+                    Some(AbsentList::Refuses) => Value::str("refuses"),
+                    Some(AbsentList::Counts) => Value::str("counts"),
+                };
+                ("anywhere", object([("absent", absent)]))
+            });
+            Ok(object(
+                [
+                    ("name", Value::str(&p.verb)),
+                    ("maps", Value::str(p.maps())),
+                    ("layers", Value::strings(&p.layers)),
+                    ("predicateOnly", Value::Bool(p.predicate_only)),
+                    ("guard", p.guard.as_ref().map_or(Value::Null, |g| Value::str(format!("{} {} {}", g.col, g.op.as_str(), demesne_gocompat::quote(&g.val))))),
+                    ("expression", expression(&p.tree, 0)?),
+                    ("source", position(files, p.pos)),
+                ]
+                .into_iter()
+                .chain(anywhere),
+            ))
         })
         .collect::<Result<Vec<_>, String>>()?;
     let requires = o
@@ -212,24 +244,7 @@ fn inspected_object(files: &SpecFiles, o: &Object, policies: &[Policy]) -> Resul
         ("permissions", Value::Array(permissions)),
         ("requires", Value::Array(requires)),
         ("admissions", Value::Array(admissions)),
-        (
-            "policies",
-            Value::Array(
-                policies
-                    .iter()
-                    .filter(|p| p.object == o.name)
-                    .map(|p| {
-                        object([
-                            ("name", Value::str(&p.name)),
-                            ("operation", Value::str(&p.cmd)),
-                            ("restrictive", Value::Bool(p.restrictive)),
-                            ("using", Value::str(&p.using)),
-                            ("check", Value::str(&p.check)),
-                        ])
-                    })
-                    .collect(),
-            ),
-        ),
+        ("policies", inspected_policies(o, policies)),
     ]))
 }
 
@@ -366,5 +381,6 @@ fn conditions_details(r: &demesne_syntax::ViaConditions) -> Vec<(&'static str, S
             }
             .into(),
         ),
+        ("Asked of kept conditions", r.kept.to_string()),
     ]
 }

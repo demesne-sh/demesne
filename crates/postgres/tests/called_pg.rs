@@ -29,6 +29,25 @@ BEGIN
     RETURN QUERY SELECT d.id FROM d_called.docs d WHERE d.id = ANY(p_ids[i:i + 1]) /*range*/;
   END LOOP;
 END$f$;
+CREATE FUNCTION d_called.blocks(p_id text) RETURNS boolean LANGUAGE plpgsql STABLE AS $f$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT d.id, d.pages FROM d_called.docs d WHERE d.id = p_id LOOP
+<<one>> BEGIN
+IF (r.id = 'x') IS NOT TRUE THEN EXIT one; END IF;
+<<two>> BEGIN
+IF EXISTS (SELECT 1 FROM d_called.docs d WHERE d.id = r.id /*block*/) THEN EXIT two; END IF;
+EXIT one;
+END two;
+RETURN EXISTS (SELECT 1 FROM d_called.docs d WHERE d.id = r.id /*past*/);
+END one;
+    CASE r.pages
+      WHEN 1 THEN PERFORM 1 FROM d_called.docs d WHERE d.id = r.id /*when*/;
+      ELSE PERFORM 1 FROM d_called.docs d WHERE d.id = r.id /*otherwise*/;
+    END CASE;
+  END LOOP;
+  RETURN false;
+END$f$;
 CREATE FUNCTION d_called.kept(p_new record, p_old record) RETURNS boolean LANGUAGE plpgsql STABLE AS $f$BEGIN RETURN p_new.owner IS NOT DISTINCT FROM p_old.owner /*kept*/; END$f$;
 CREATE FUNCTION d_called.listed() RETURNS SETOF text LANGUAGE sql STABLE AS $f$SELECT d.id FROM d_called.docs d WHERE d.owner = current_setting('d_called.claims')::json ->> 'sub'$f$;
 CREATE FUNCTION d_called.fired() RETURNS trigger LANGUAGE plpgsql AS $f$BEGIN RETURN NEW; END$f$;
@@ -53,7 +72,7 @@ fn a_name_that_is_not_there_is_found_wherever_it_stands() {
     db.batch_execute("SELECT pg_advisory_lock(hashtext('d_called'))").expect("the schema to itself");
     db.batch_execute(RULES).expect("the rules");
     let called = all(&mut db);
-    assert_eq!((called.whole, &called.wrong, &called.unread), (5, &vec![], &vec![]), "right as they stand");
+    assert_eq!((called.whole, &called.wrong, &called.unread), (6, &vec![], &vec![]), "right as they stand");
     assert_eq!(called.triggers, ["d_called.fired()"]);
     for (place, function, planted) in [
         ("/*plain*/", "plain(", "AND d.nowhere"),
@@ -62,6 +81,10 @@ fn a_name_that_is_not_there_is_found_wherever_it_stands() {
         ("/*last*/", "branched(", "AND nowhere"),
         ("/*row*/", "looped(", "AND EXISTS (SELECT 1 FROM d_called.nothing)"),
         ("/*range*/", "looped(", "AND d.nowhere"),
+        ("/*block*/", "blocks(", "AND d.nowhere"),
+        ("/*past*/", "blocks(", "AND d.nowhere"),
+        ("/*when*/", "blocks(", "AND d_called.nothing(d.id)"),
+        ("/*otherwise*/", "blocks(", "AND d.nowhere"),
         ("/*kept*/", "kept(", "AND p_new.nowhere"),
     ] {
         let rules = RULES.replace(place, planted);
@@ -71,7 +94,7 @@ fn a_name_that_is_not_there_is_found_wherever_it_stands() {
         let named: Vec<&str> = called.wrong.iter().map(|f| f.function.as_str()).collect();
         assert!(named.len() == 1 && named[0].contains(function), "{place}: {called:?}");
         assert!(called.wrong[0].detail.contains("no"), "{place}: {called:?}");
-        assert_eq!((called.whole, called.unread.len()), (4, 0), "{place}: the rest stand");
+        assert_eq!((called.whole, called.unread.len()), (5, 0), "{place}: the rest stand");
     }
     db.batch_execute(&format!("{RULES}; ALTER TABLE d_called.docs RENAME COLUMN owner TO holder")).expect("a column renamed under them");
     let called = all(&mut db);

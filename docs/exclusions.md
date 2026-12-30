@@ -158,6 +158,11 @@ Each check first asks, once a statement, whether an exclusion in the request's
 estate names the caller and still stands. For anybody else the rows are not asked
 about one by one, however many exclusions name other people.
 
+A chain asks it again for each row it judges above another. Where the spec has an
+[`outline whole claim`](claims.md#a-large-rule-kept-whole) line it is asked of each kind of
+principal by itself, which an index on the scope columns, the kind and the principal
+answers: here `(estate_id, who, who_id)`.
+
 An access that nothing in the spec asks is refused too: a row that took only
 that would keep nobody from anything. So is an object that maps a write and
 never asks an access that another object asks, unless it says why:

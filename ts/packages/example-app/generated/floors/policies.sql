@@ -21,6 +21,8 @@ DECLARE
   demesne_entry text;
   demesne_found integer;
   demesne_ok boolean;
+  demesne_c record;
+  demesne_told boolean := false;
   demesne_route record;
 BEGIN
   IF p_doc_id IS NULL OR p_access IS NULL THEN
@@ -71,7 +73,11 @@ BEGIN
           demesne_slot := set_config(demesne_slot_name, demesne_slot, true);
         END IF;
       ELSE
-        demesne_ok := EXISTS (SELECT 1 FROM docs WHERE docs.id = demesne_route.demesne_ancestor AND (((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') AND (owner_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'sub') OR shared_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'sub')))) AND (owner_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'))));
+        IF NOT demesne_told THEN
+          SELECT demesne_j.* INTO demesne_c FROM (SELECT current_setting('request.jwt.claims', true)::json AS v OFFSET 0) demesne_v, json_to_record(CASE json_typeof(demesne_v.v) WHEN 'object' THEN demesne_v.v END) AS demesne_j("estate_id" text, "sub" text);
+          demesne_told := true;
+        END IF;
+        demesne_ok := EXISTS (SELECT 1 FROM docs WHERE docs.id = demesne_route.demesne_ancestor AND (((estate_id = demesne_c."estate_id" AND (owner_id = demesne_c."sub" OR shared_id = demesne_c."sub"))) AND (owner_id = demesne_c."sub")));
         IF demesne_on THEN
           IF length(demesne_slot) - length(replace(demesne_slot, chr(4), '')) < 1024 THEN
             demesne_slot := demesne_slot || demesne_entry || CASE WHEN demesne_ok THEN 't' ELSE 'f' END;
@@ -108,7 +114,11 @@ BEGIN
           demesne_slot := set_config(demesne_slot_name, demesne_slot, true);
         END IF;
       ELSE
-        demesne_ok := EXISTS (SELECT 1 FROM docs WHERE docs.id = demesne_route.demesne_ancestor AND (((estate_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'estate_id') AND (owner_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'sub') OR shared_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'sub')))) AND (owner_id = (SELECT current_setting('request.jwt.claims', true)::json ->> 'sub'))));
+        IF NOT demesne_told THEN
+          SELECT demesne_j.* INTO demesne_c FROM (SELECT current_setting('request.jwt.claims', true)::json AS v OFFSET 0) demesne_v, json_to_record(CASE json_typeof(demesne_v.v) WHEN 'object' THEN demesne_v.v END) AS demesne_j("estate_id" text, "sub" text);
+          demesne_told := true;
+        END IF;
+        demesne_ok := EXISTS (SELECT 1 FROM docs WHERE docs.id = demesne_route.demesne_ancestor AND (((estate_id = demesne_c."estate_id" AND (owner_id = demesne_c."sub" OR shared_id = demesne_c."sub"))) AND (owner_id = demesne_c."sub")));
         IF demesne_on THEN
           IF length(demesne_slot) - length(replace(demesne_slot, chr(4), '')) < 1024 THEN
             demesne_slot := demesne_slot || demesne_entry || CASE WHEN demesne_ok THEN 't' ELSE 'f' END;

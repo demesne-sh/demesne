@@ -1,4 +1,4 @@
-use crate::hoisted::{closing, plain};
+use crate::hoisted::{closing, plain, retold};
 use demesne_emit_sql::GenFn;
 
 pub(crate) struct Rest {
@@ -51,5 +51,5 @@ pub(crate) fn rests_of(defs: &[GenFn]) -> Vec<Rest> {
 
 pub(crate) fn whole(defs: &[GenFn], name: &str) -> String {
     let f = defs.iter().find(|f| f.name == name).unwrap_or_else(|| panic!("no {name}"));
-    inlined(&f.body, &rests_of(defs))
+    inlined(&retold(&f.body), &rests_of(defs))
 }

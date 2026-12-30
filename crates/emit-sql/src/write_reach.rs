@@ -222,7 +222,7 @@ pub(crate) fn implications(s: &Spec) -> Implications<'_> {
     let mut imp = Implications { s, pairs: BTreeSet::new(), admitted: BTreeSet::new(), followed: Vec::new() };
     for (obj, r) in s.relations() {
         match &r.repr {
-            Repr::Composition(vc) if vc.asks.is_empty() && vc.judged_by.is_none() => imp.follow_the_read(obj, &r.name, |_| true),
+            Repr::Composition(vc) if vc.asks.is_empty() && vc.judged_by.is_none() && vc.without.is_empty() => imp.follow_the_read(obj, &r.name, |_| true),
             Repr::Object(vo) => imp.pairs.extend(borrow_implications(s, vo)),
             Repr::Grant(vg) => imp.admitted.extend(grant_admissions(s, obj, r, vg)),
             _ => {}
@@ -481,10 +481,10 @@ impl Sql<'_> {
         let mut imp = implications(self.s);
         for (obj, r) in self.s.relations() {
             let Repr::Composition(vc) = &r.repr else { continue };
-            if vc.asks.is_empty() || vc.judged_by.is_some() {
+            if vc.asks.is_empty() || vc.judged_by.is_some() || !vc.without.is_empty() {
                 continue;
             }
-            let reads: BTreeSet<&str> = ["update", "delete"].into_iter().filter(|op| self.far_end_reads(&imp, (obj, vc), op, virt)).collect();
+            let reads: BTreeSet<&str> = ["update", "delete"].into_iter().filter(|op| self.far_end_reads(&imp, (obj, r, vc), op, virt)).collect();
             imp.follow_the_read(obj, &r.name, |op| reads.contains(op));
         }
         imp

@@ -187,6 +187,8 @@ by itself.
 Name the ids where a statement reads many rows of many documents. For one document,
 `asked once at claim` is the shorter way. Like it, these words are written in policies
 alone, and every relation that asks a borrow on the same column says the same words.
+A rule that asks one stays in its policy under [`outline whole`](claims.md#a-large-rule-kept-whole),
+since a function would ask of all the named rows again for each row it judges.
 
 A table that is read by many documents and written for one takes both: `asked once at
 claim written_doc and together in setting docs_named`. A row of the claim's document

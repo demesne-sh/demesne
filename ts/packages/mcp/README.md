@@ -11,12 +11,12 @@ database and no native binary. Every tool takes the spec as files, `[{ "path": "
 
 ## Install
 
-The server speaks MCP over stdio: `npx -y @demesne-sh/mcp`.
+The server speaks MCP over stdio: `npx -y @demesne-sh/mcp@23.0.0`.
 
 **Claude Code**
 
 ```sh
-claude mcp add demesne -- npx -y @demesne-sh/mcp
+claude mcp add demesne -- npx -y @demesne-sh/mcp@23.0.0
 ```
 
 or, in a project's `.mcp.json`:
@@ -26,7 +26,7 @@ or, in a project's `.mcp.json`:
   "mcpServers": {
     "demesne": {
       "command": "npx",
-      "args": ["-y", "@demesne-sh/mcp"]
+      "args": ["-y", "@demesne-sh/mcp@23.0.0"]
     }
   }
 }

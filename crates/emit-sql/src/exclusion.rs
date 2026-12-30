@@ -215,6 +215,42 @@ impl Judged<'_> {
         self.within_the_claims_scope(sql).into_iter().chain(still_stands(self.exclusion)).chain([self.names_the_caller(sql, person)]).collect()
     }
 
+    /// Whether an exclusion stands against the caller, asked of each kind of principal by itself, so that an index on the
+    /// scope, the kind and the principal answers without a look at every exclusion. It answers as [`Self::stands_against`] does.
+    fn stands_by_kind(&self, sql: &Sql<'_>, person: &str) -> String {
+        let (kind, id) = &self.exclusion.principal_cols;
+        let mut stands = self.within_the_claims_scope(sql);
+        stands.extend(still_stands(self.exclusion));
+        let table = &self.exclusion.table;
+        let asked = |k: &str, named: Option<String>| {
+            let conds: Vec<String> = stands.iter().cloned().chain([format!("x.{kind} = {}", quote_literal(k))]).chain(named).collect();
+            format!("EXISTS (SELECT 1 FROM {table} x WHERE {})", conds.join(" AND "))
+        };
+        let arms: Vec<String> = self
+            .exclusion
+            .kinds
+            .iter()
+            .map(|k| match &k.by {
+                ExcludedBy::Named => asked(&k.kind, Some(format!("x.{id} = {person}"))),
+                ExcludedBy::Held { claim, .. } => {
+                    let held = sql.session_claim_object(claim);
+                    let list = format!("CASE WHEN jsonb_typeof({held}) = 'array' THEN {held} ELSE '[]'::jsonb END");
+                    let strings = format!("SELECT e.v #>> '{{}}' FROM jsonb_array_elements({list}) AS e(v) WHERE jsonb_typeof(e.v) = 'string'");
+                    format!(
+                        "CASE WHEN jsonb_typeof({held}) IS DISTINCT FROM 'array' THEN {} ELSE {} END",
+                        asked(&k.kind, None),
+                        asked(&k.kind, Some(format!("x.{id}::text = ANY (ARRAY({strings}))")))
+                    )
+                }
+                ExcludedBy::Member { .. } => {
+                    let groups = groups_of_the_person(sql, &k.by, person).expect("a member kind has its table");
+                    asked(&k.kind, Some(format!("x.{id} = ANY (ARRAY({groups}))")))
+                }
+            })
+            .collect();
+        arms.join("\n    OR ")
+    }
+
     fn holds_everywhere(&self, sql: &Sql<'_>, rs: &RoleStore, person: &str) -> String {
         let id = &self.exclusion.principal_cols.1;
         let of = |col: &Option<String>| col.clone().expect("a role store the exclusion names is checked to have its columns");
@@ -277,6 +313,21 @@ impl Judged<'_> {
         }
         kinds
     }
+}
+
+/// The query of the groups a person is a member of, and of those above them where the kind goes through a closure.
+fn groups_of_the_person(sql: &Sql<'_>, by: &ExcludedBy, person: &str) -> Option<String> {
+    let ExcludedBy::Member { table, person_col, group_col, filter, closure } = by else { return None };
+    let filtered = filter.as_ref().map(|(col, val)| format!(" AND m.{col} = {}", quote_literal(val))).unwrap_or_default();
+    let member = format!("m.{person_col} = {person}{filtered}");
+    let own = format!("SELECT m.{group_col} FROM {table} m WHERE {member}");
+    Some(match closure.as_deref().and_then(|table| sql.s.closure_by_table(table)) {
+        None => own,
+        Some(clo) => format!(
+            "{own} UNION ALL SELECT c.{} FROM {table} m JOIN {} c ON c.{} = m.{group_col} WHERE {member}",
+            clo.ancestor_col, clo.table, clo.descendant_col
+        ),
+    })
 }
 
 fn still_stands(x: &Exclusion) -> Option<String> {
@@ -373,12 +424,13 @@ impl Sql<'_> {
     /// The function that says whether any exclusion stands against the caller, which every rule asks before the row's own.
     ///
     /// Where the spec keeps its rules whole, each test runs by itself: one against somebody the claims don't name, or
-    /// where nothing at all is excluded, answers before the caller's roles and memberships are looked at.
+    /// where nothing at all is excluded, answers before the caller's roles and memberships are looked at. The last asks each kind
+    /// of principal apart: a function that judges a row above another calls this for each such row.
     fn whether_any_stands(&self, judged: &Judged<'_>, person: &str) -> GenFn {
         let (name, table) = (format!("{}_any", judged.exclusion.name), &judged.exclusion.table);
-        let against = judged.stands_against(self, person).join(" AND ");
-        let body = format!("{person} IS NOT NULL AND EXISTS (SELECT 1 FROM {table} x WHERE {against})");
         if !self.s.outline.as_ref().is_some_and(|line| line.whole) {
+            let against = judged.stands_against(self, person).join(" AND ");
+            let body = format!("{person} IS NOT NULL AND EXISTS (SELECT 1 FROM {table} x WHERE {against})");
             return GenFn { name, body, ..Default::default() };
         }
         let here = judged.within_the_claims_scope(self);
@@ -389,7 +441,10 @@ impl Sql<'_> {
         };
         GenFn {
             name,
-            body: format!("#variable_conflict use_column\nBEGIN\n  IF {person} IS NULL THEN\n    RETURN false;\n  END IF;\n{nothing}  RETURN {body};\nEND"),
+            body: format!(
+                "#variable_conflict use_column\nBEGIN\n  IF {person} IS NULL THEN\n    RETURN false;\n  END IF;\n{nothing}  RETURN {};\nEND",
+                judged.stands_by_kind(self, person)
+            ),
             raw_body: true,
             language: Language::Plpgsql,
             ..Default::default()

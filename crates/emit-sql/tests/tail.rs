@@ -17,7 +17,8 @@ fn spec(object: &str, nested: usize, view: &str) -> String {
 fn definers(src: &str) -> Vec<GenFn> {
     let s = demesne_syntax::parse(src).unwrap_or_else(|e| panic!("{e}\n{src}"));
     demesne_emit_sql::validate(&s).unwrap_or_else(|e| panic!("{e}\n{src}"));
-    Sql::new(&s).emit_definers().expect("the definers compile")
+    let defs = Sql::new(&s).emit_definers().expect("the definers compile");
+    defs.into_iter().map(|f| GenFn { body: hoisted::retold(&f.body), ..f }).collect()
 }
 
 fn read_judgment(f: &GenFn) -> String {

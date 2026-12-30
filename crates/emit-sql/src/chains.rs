@@ -8,7 +8,7 @@ use crate::tail::{Tail, rest_fn};
 use crate::{Binds, Sql};
 use demesne_gocompat::quote;
 use demesne_model::SpecExt;
-use demesne_model::analysis::{Bounded, Cut, CutAt, Rels, compositions_asked_for_the_gone, cut_tree_following, reached_through, rels_of};
+use demesne_model::analysis::{Bounded, Cut, CutAt, Rels, asked_without, compositions_asked_for_the_gone, cut_tree_following, reached_through, rels_of};
 use demesne_model::conditional::{ELEMENT, SLOT, row_term_sql};
 
 pub(crate) const HOP: &str = "demesne_hop";
@@ -55,10 +55,13 @@ pub(crate) fn followed_at_ancestors<'o>(obj: &'o Object, r: &Relation) -> Vec<&'
     }
 }
 
-/// The object as `r` judges its rows: where the composition is `judged by` a predicate, that one maps the operation it is followed for.
+/// The object as `r` judges its rows: what it is asked `without` answers no, and where the composition is `judged by` a predicate, that one maps the operation it is followed for.
 pub(crate) fn judged_as<'o>(obj: &'o Object, r: &Relation) -> Cow<'o, Object> {
-    let Repr::Composition(ViaComposition { followed_for: Some(op), judged_by: Some(verb), .. }) = &r.repr else { return Cow::Borrowed(obj) };
-    let mut judged = obj.clone();
+    let Repr::Composition(vc) = &r.repr else { return Cow::Borrowed(obj) };
+    let left_out: Vec<&str> = vc.without.iter().map(String::as_str).collect();
+    let obj = if left_out.is_empty() { Cow::Borrowed(obj) } else { Cow::Owned(asked_without(obj, &left_out)) };
+    let (Some(op), Some(verb)) = (&vc.followed_for, &vc.judged_by) else { return obj };
+    let mut judged = obj.into_owned();
     judged.perms.retain(|pm| pm.verb == *verb || !pm.has_layer("rls") || pm.maps() != op);
     for pm in judged.perms.iter_mut().filter(|pm| pm.verb == *verb) {
         (pm.maps, pm.predicate_only) = (Some(op.clone()), false);
@@ -184,6 +187,8 @@ struct MemoArm {
     routes: String,
     admits: String,
     path: Option<String>,
+    /// What an answer about a path is kept by.
+    path_key: String,
 }
 
 fn found_on(path: Option<&String>) -> String {
@@ -362,7 +367,7 @@ fn memo_arm(setting: &str, arm: &MemoArm, paths: bool) -> String {
     let found = match &arm.path {
         Some(path) => format!(
             "      IF demesne_ok THEN\n{}        IF demesne_ok THEN\n          RETURN true;\n        END IF;\n      END IF;\n",
-            remembered(setting, &access, ("chr(7)", &format!("{ROUTE}.demesne_path")), &format!("({path})"), "        ", &PATHS)
+            remembered(setting, &access, ("chr(7)", &arm.path_key), &format!("({path})"), "        ", &PATHS)
         ),
         None => "      IF demesne_ok THEN\n        RETURN true;\n      END IF;\n".to_string(),
     };
@@ -850,21 +855,34 @@ END",
             };
             let admits = admits_of(&pred, &format!("e.{}", vc.parent_col));
             let path_col = vc.path.as_ref().map(|path| path_col((obj, r), path, op)).transpose()?;
-            let path_of = |judge: Sql<'_>, key: &str| -> R<Option<String>> {
+            let rows_col = vc.path.as_ref().and_then(|path| path.rows.as_ref()).map(|rows| rows.col.as_str());
+            let path_of = |judge: Sql<'_>, key: &str, rows: &str| -> R<Option<String>> {
                 match &vc.path {
-                    Some(path) => judge.path_node((obj, r), &path.along, key, (level, op), virt).map(Some),
+                    Some(path) => judge.path_holds((obj, r), path, (key, rows), (level, op), virt).map(Some),
                     None => Ok(None),
                 }
             };
-            let reached = match path_of(self.judged(None, upper), &format!("e.{}::text", path_col.unwrap_or_default()))? {
-                Some(path) => format!("CASE WHEN {admits} THEN ({path}) ELSE false END"),
-                None => admits,
-            };
+            let said = |col: &str| format!("e.{col}::bigint");
+            let reached =
+                match path_of(self.judged(None, upper), &format!("e.{}::text", path_col.unwrap_or_default()), &rows_col.map(said).unwrap_or_default())? {
+                    Some(path) => format!("CASE WHEN {admits} THEN ({path}) ELSE false END"),
+                    None => admits,
+                };
             arms.push(DefinerArm {
                 value: access.into(),
                 body: format!("EXISTS (SELECT 1 FROM {} e WHERE e.{} = p_{}_id{kind_filter} AND {reached})", vc.table, vc.child_col, obj.name),
             });
-            let selected_path = path_col.map(|col| format!(", e.{col}::text AS demesne_path")).unwrap_or_default();
+            let selected_rows = rows_col.map(|col| format!(", {} AS demesne_said", said(col))).unwrap_or_default();
+            let selected_path = path_col.map(|col| format!(", e.{col}::text AS demesne_path{selected_rows}")).unwrap_or_default();
+            let memo_path = || match &vc.path {
+                Some(_) => {
+                    let judge = self.judged(None, upper).hoisting(hoist);
+                    hoist
+                        .once_a_statement(|| path_of(judge, &format!("{ROUTE}.demesne_path"), &format!("{ROUTE}.demesne_said")).map(Option::unwrap_or_default))
+                        .map(Some)
+                }
+                None => Ok(None),
+            };
             memo_arms.push(MemoArm {
                 access,
                 routes: format!(
@@ -878,12 +896,10 @@ END",
                     let tails = defs.map(|defs| (defs, &mut rests));
                     self.ancestor_admits(judge, (obj, &base, op, virt), (hoist, tails), |pred| admits_of(pred, &ancestor))?
                 },
-                path: match &vc.path {
-                    Some(_) => {
-                        let judge = self.judged(None, upper).hoisting(hoist);
-                        Some(hoist.once_a_statement(|| path_of(judge, &format!("{ROUTE}.demesne_path")).map(Option::unwrap_or_default))?)
-                    }
-                    None => None,
+                path: memo_path()?,
+                path_key: match rows_col {
+                    Some(_) => format!("(coalesce({ROUTE}.demesne_said::text, 'n') || coalesce('=' || {ROUTE}.demesne_path, ''))"),
+                    None => format!("{ROUTE}.demesne_path"),
                 },
             });
         }
@@ -924,7 +940,27 @@ END",
         Ok(admits)
     }
 
-    pub(crate) fn path_node(&self, on: (&'a Object, &'a Relation), n: &PermNode, key: &str, at: (usize, &str), virt: &Virtual) -> R<String> {
+    /// Whether the rows of a path hold. Where the closure row says how many there are and another number is found, or it
+    /// says none, the path is undecided: it lets nobody in, and its upper bound bars.
+    pub(crate) fn path_holds(
+        &self,
+        on: (&'a Object, &'a Relation),
+        path: &CompPath,
+        (key, said): (&str, &str),
+        at: (usize, &str),
+        virt: &Virtual,
+    ) -> R<String> {
+        let holds = self.path_node(on, &path.along, key, at, virt)?;
+        let Some(rows) = &path.rows else { return Ok(holds) };
+        let Some((table, key_col)) = path.along.leaves().into_iter().find_map(|t| t.declared_scope()?.table()) else {
+            return Err(format!("object {}: a `path` counts its rows by {}, and reads none", quote(&on.0.name), quote(&rows.col)));
+        };
+        let counted = format!("(SELECT count(*) FROM {}.{}({key}))", self.s.definer_schema(), along_fn(table, key_col));
+        let all = if rows.less == 0 { format!("({counted} = {said})") } else { format!("({counted} + {} = {said})", rows.less) };
+        Ok(if self.bounds_above() { format!("{all} IS NOT TRUE OR ({holds})") } else { format!("{all} IS TRUE AND ({holds})") })
+    }
+
+    fn path_node(&self, on: (&'a Object, &'a Relation), n: &PermNode, key: &str, at: (usize, &str), virt: &Virtual) -> R<String> {
         let each = |kids: &[PermNode], joint: &str| -> R<String> {
             let parts = kids.iter().map(|k| self.path_node(on, k, key, at, virt).map(|sql| format!("({sql})"))).collect::<R<Vec<_>>>()?;
             Ok(parts.join(joint))

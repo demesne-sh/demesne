@@ -1,4 +1,5 @@
 use demesne_emit_sql::Sql;
+use std::fmt::Write as _;
 
 const HEAD: &str = "topology { level estate level space parent estate }\nsubject member { anchor estate; reach self; identifies sub; roles none }\nclosure paths(anc, des) base spaces(id, parent_id)\n";
 const BARRED: &str = "exclusion barred {\n  table bars\n  scoped estate\n  covers what what_id\n  principal who who_id\n  access read stops_read\n  person member\n  kind \"member\" named\n}\n";
@@ -484,4 +485,31 @@ fn a_listing_that_takes_readers_from_the_row_a_row_is_part_of_cannot_say_where_t
     let made = Sql::new(&demesne_syntax::parse(&src).expect("parses")).emit_definers().expect("the definers compile");
     let listing = &made.iter().find(|f| f.name == "docs_accessors_conditional").expect("the listing").body;
     assert!(listing.contains("s.here") && !made.iter().any(|f| f.name == "docs_direct_accessors"), "{listing}");
+}
+
+/// Asked in one condition, the kinds hide from an index: a caller's lists are held against every exclusion of the scope.
+#[test]
+fn a_spec_that_keeps_its_rules_whole_asks_the_gate_of_each_kind_by_itself() {
+    let kinds = "  kind \"team\" held teams_held\n  kind \"crew\" member via crew_members(person_id, crew_id)\n  kind \"guild\" member via guild_members(person_id, space_id) where status = \"active\" through closure paths\n}\n";
+    let declared = BARRED.replace("  access read", "  until ends_at\n  access read").replace("}\n", kinds);
+
+    let mut ways = String::new();
+    for n in 0..12 {
+        write!(ways, r#" + @claim("way_{n}", "open")"#).expect("writing to a string succeeds");
+    }
+    let src = spec(&declared, &format!("{COVERS}{READS}"))
+        .replace(BARRED.lines().next().expect("a line"), "outline whole claim act except \"plain\"\nexclusion barred {")
+        .replace("permission view = owner @rls", &format!("permission view = owner{ways} @rls"));
+    let s = demesne_syntax::parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    demesne_emit_sql::validate(&s).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    let defs = Sql::new(&s).emit_definers().expect("the definers compile");
+    let gate = &defs.iter().find(|f| f.name == "barred_any").expect("the gate").body;
+    let last = gate.rsplit_once("  RETURN ").expect("the last answer").1;
+    let asked = |kind: &str| last.matches(&format!("AND (x.ends_at IS NULL OR x.ends_at > now()) AND x.who = '{kind}'")).count();
+    assert_eq!(["member", "team", "crew", "guild"].map(asked), [1, 2, 1, 1], "a list that isn't one counts every exclusion of its kind: {gate}");
+    assert!(last.contains("x.who_id::text = ANY (ARRAY(SELECT e.v #>> '{}' FROM jsonb_array_elements(CASE WHEN jsonb_typeof("), "{gate}");
+    assert!(last.contains("WHERE jsonb_typeof(e.v) = 'string'))"), "a number in the list is nobody's id: {gate}");
+    assert!(last.contains("x.who_id = ANY (ARRAY(SELECT m.crew_id FROM crew_members m WHERE m.person_id = "), "{gate}");
+    assert!(last.contains(" UNION ALL SELECT c.anc FROM guild_members m JOIN paths c ON c.des = m.space_id WHERE m.person_id = "), "{gate}");
+    assert_eq!(last.matches("AND m.status = 'active'").count(), 2, "{gate}");
 }

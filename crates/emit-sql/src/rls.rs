@@ -16,8 +16,8 @@ use demesne_model::conditional::{ELEMENT, SLOT, declared_columns, mode_row_sql, 
 use demesne_model::topology;
 use demesne_runtime::quote_literal;
 use demesne_syntax::{
-    Admit, ArgSrc, Counted, DeclaredSource, Grant, Guard, GuardOp, Level, MarkerLend, Membership, Object, Perm, PermNode, Quantifier, Relation, Repr, Require,
-    Subject, Term, ViaClosure, ViaColumn, ViaComposition, ViaEdge, ViaGrant, ViaGroup, ViaObject,
+    AbsentList, Admit, ArgSrc, Counted, DeclaredSource, Grant, Guard, GuardOp, Level, MarkerLend, Membership, Object, Perm, PermNode, Quantifier, Relation,
+    Repr, Require, Subject, Term, ViaClosure, ViaColumn, ViaComposition, ViaEdge, ViaGrant, ViaGroup, ViaObject,
 };
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -657,6 +657,9 @@ impl Sql<'_> {
             }
             None => self.node_frags(obj, pm, &pm.tree, &rels, cust_claim)?,
         };
+        if pm.anywhere.is_some() {
+            return self.asked_anywhere(obj, pm, &block_terms);
+        }
         let containment = self.rls_containment_block(obj, obj_leaf, &branches.inject, pm.maps())?;
         let containment_bearing = scoped_grant || !block_terms.is_empty();
         let block = branches.bound_by_terms(&named, &containment, &block_terms, containment_bearing);
@@ -676,6 +679,21 @@ impl Sql<'_> {
             ));
         }
         Ok(self.self_checked(pm, branches.join(" OR ")))
+    }
+
+    /// The terms of an `anywhere` predicate and nothing beside them: no containment, and no subject or grant that
+    /// reaches the object some other way.
+    fn asked_anywhere(&self, obj: &Object, pm: &Perm, terms: &[String]) -> R<String> {
+        if terms.is_empty() {
+            return Err(format!("object {} permission {}: no emittable grant", quote(&obj.name), quote(&pm.verb)));
+        }
+        let mut asked: Vec<String> = Vec::new();
+        if pm.anywhere.is_some_and(|a| a.absent == Some(AbsentList::Refuses)) {
+            let lists: BTreeSet<&String> = demesne_model::analysis::narrowing_claims(self.s, &pm.tree);
+            asked.extend(lists.into_iter().map(|list| format!("{} IS NOT NULL", self.claim(list))));
+        }
+        asked.push(format!("({})", terms.join(" OR ")));
+        Ok(asked.join(" AND "))
     }
 
     fn self_checked(&self, pm: &Perm, pred: String) -> String {
@@ -1045,6 +1063,9 @@ impl Sql<'_> {
     }
 
     fn leaf_frags(&self, (obj, pm, t): (&Object, &Perm, &Term), rels: &Rels, cust_claim: &str, require: bool) -> R<Vec<String>> {
+        if pm.anywhere.is_some() && t.builtin() == "holds" {
+            return self.rls_leaf_frags(obj, pm, t, rels, cust_claim);
+        }
         self.of_its_claims((obj, t, rels), |sql| {
             if require { sql.require_leaf_frags(obj, pm, t, rels, cust_claim) } else { sql.rls_leaf_frags(obj, pm, t, rels, cust_claim) }
         })
@@ -1168,7 +1189,7 @@ impl Sql<'_> {
                     Ok(vec![format!("{col} = {claim}")])
                 }
             }
-            "holds" => self.rls_emit_holds(obj, t),
+            "holds" => self.rls_emit_holds(obj, pm, t),
             "holds_every" => self.rls_emit_holds_every(obj, t),
             "some" => self.rls_emit_some(obj, pm, t, rels, cust_claim),
             "declared" => self.rls_emit_declared(obj, pm, t, rels, cust_claim),
@@ -1183,7 +1204,7 @@ impl Sql<'_> {
         })
     }
 
-    fn rls_emit_holds(&self, obj: &Object, t: &Term) -> R<Vec<String>> {
+    fn rls_emit_holds(&self, obj: &Object, pm: &Perm, t: &Term) -> R<Vec<String>> {
         let perm = t.holds_perm();
         let rs = self.s.holds_role_store(perm).map_err(|e| format!("@holds({}) on {}: {e}", quote(perm), quote(&obj.name)))?;
         if rs.perms_col.is_none() {
@@ -1204,7 +1225,7 @@ impl Sql<'_> {
         args.push(Arg::Fixed(quote_literal(perm)));
         let schema = self.s.definer_schema();
         let assigned = definer_call(&format!("{schema}.{}", self.s.holds_perm_fn(rs)), &args);
-        let Some(held_claim) = &rs.held_claim else { return Ok(vec![assigned]) };
+        let Some(held_claim) = rs.held_claim.as_ref().filter(|_| pm.anywhere.is_none()) else { return Ok(vec![assigned]) };
         let held = format!("{schema}.{}", self.named_here(&held_fn(&self.s.holds_perm_fn(rs)), held_claim));
         let held = definer_call(&held, &[Arg::Fixed(quote_literal(perm))]);
         if stands.is_empty()
@@ -2371,6 +2392,10 @@ pub(crate) fn gone_fn(obj: &Object, r: &Relation) -> String {
 
 pub(crate) fn conditions_fn(obj: &Object, r: &Relation) -> String {
     format!("{}_{}_hold", obj.name, r.name)
+}
+
+pub(crate) fn kept_conditions_fn(obj: &Object, r: &Relation) -> String {
+    format!("{}_kept_{}_hold", obj.name, r.name)
 }
 
 pub(crate) fn nearest_own_fn(lookup: &str) -> String {

@@ -246,6 +246,8 @@ fn a_conditional_borrow_under_a_not_takes_no_one_off_the_list() {
     let plain = accessor(&lent_conditionally(TEAM_VIEW, "permission view = grantee:read and not in_team @rls maps select"), "docs_accessors");
     assert!(plain.contains("NOT IN (SELECT b.principal_kind, b.principal_id FROM (SELECT a.source"), "{plain}");
     assert!(plain.contains("auth.teams_view_accessors(t.team_id)"), "{plain}");
+    let named = "b(source, principal_kind, principal_id, access) WHERE b.principal_kind IS NOT NULL AND b.principal_id IS NOT NULL)";
+    assert!(plain.contains(named), "a barred row that names nobody takes nobody off the list:\n{plain}");
 }
 
 #[test]
@@ -412,5 +414,62 @@ fn a_union_that_names_people_narrows_the_readers_listed_beside_it() {
         for says in ["(a.principal_kind, a.principal_id) IN (", "doc_acl", "keeper_id", "lender_id"] {
             assert!(listed.contains(says), "{view}: {says}: {listed}");
         }
+    }
+}
+
+const BOTH_SIDES: &str = r#"topology { level estate }
+subject member { anchor estate; reach self; identifies sub; roles none }
+object note {
+  table notes
+  scoped estate
+  relation writer: member via writer_id
+  relation reader: member via grant note_acl(note_id, principal_kind, principal_id, access)
+  relation checker: member via checker_id
+  permission view = @within(estate) and (writer + reader:read + @claim("reads_all", "true")) and (SIDE + checker) @rls maps select
+}
+"#;
+
+#[test]
+fn a_way_in_that_no_name_and_no_claim_stands_for_is_said() {
+    let listing = |side: &str| accessor(&swap(BOTH_SIDES, &[("SIDE", side)]), "notes_accessors_conditional");
+    let hidden = listing(r#"(@scoped and not (@claim("away", "true") + @claim("barred", "true")))"#);
+    assert_eq!(hidden.matches("SELECT 'unsaid'::text, NULL::text, NULL::text, 'read'::text, '{}'::text[], '{}'::text[]").count(), 1, "{hidden}");
+    for whole in [r#"@claim("checks_all", "true")"#, r#"(@within(estate) and @row(kind, "open"))"#] {
+        let text = listing(whole);
+        assert!(!text.contains("'unsaid'"), "{whole} is said by the row of its claim:\n{text}");
+    }
+}
+
+#[test]
+fn a_side_open_by_the_row_lends_the_other_sides_names_and_one_open_by_a_claim_lends_none() {
+    let listing = |side: &str| accessor(&swap(BOTH_SIDES, &[("SIDE", side)]), "notes_accessors_conditional");
+    let lent = "OR EXISTS (SELECT 1 FROM notes WHERE id = p_id AND (";
+    assert_eq!(listing(r#"(@within(estate) and @row(kind, "open"))"#).matches(lent).count(), 1);
+    assert_eq!(listing(r#"@claim("checks_all", "true")"#).matches(lent).count(), 0);
+    assert_eq!(listing(r#"(mode openness = "all" and @claim("checks_all", "true"))"#).matches(lent).count(), 0);
+}
+
+#[test]
+fn a_name_is_vouched_for_only_where_nothing_else_can_keep_them_out() {
+    let vouched = "b.access, NULL::text[] AS via_claim_keys";
+    let asked = "b.access, '{}'::text[] AS via_claim_keys";
+    let view = |tree: &str, more: &str| {
+        let src = format!(
+            "topology {{ level estate }}\nsubject member {{ anchor estate; reach self; identifies sub; roles none }}\nobject note {{\n  table notes\n  scoped estate\n  relation writer: member via writer_id\n  relation reader: member via grant note_acl(note_id, principal_kind, principal_id, access)\n  permission view = {tree} @rls maps select\n{more}}}\n"
+        );
+        accessor(&src, "notes_accessors_conditional")
+    };
+    let all = r#"@claim("reads_all", "true")"#;
+    for (tree, more, sure) in [
+        (format!("writer + reader:read + {all}"), "", true),
+        (format!("@within(estate) and (writer + reader:read) + {all}"), "", true),
+        (format!(r#"(writer + reader:read) and not @row(kind, "draft") + {all}"#), "", true),
+        (format!(r#"(writer + reader:read) and @claim("here", "true") + {all}"#), "", false),
+        (format!(r#"(writer + reader:read) and not @claim("away", "true") + {all}"#), "", false),
+        (format!("(writer + reader:read + {all}) and @within(estate)"), "", false),
+        (format!("writer + reader:read + {all}"), "  require view = @within(estate) and not @claim(\"away\", \"true\")\n", false),
+    ] {
+        let text = view(&tree, more);
+        assert_eq!((text.contains(vouched), text.contains(asked)), (sure, !sure), "{tree} {more}\n{text}");
     }
 }

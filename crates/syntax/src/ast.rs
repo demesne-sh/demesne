@@ -942,6 +942,8 @@ pub struct ViaConditions {
     pub claim: String,
     /// `nonempty`: for a row, or a bound element, that stores no condition the answer is unknown rather than true.
     pub counted: Counted,
+    /// `kept`: a second function compares conditions handed to it, for those whose rows are gone.
+    pub kept: bool,
 }
 
 /// A `some` scope: one element of a row's array column, and the expression that must hold for it.
@@ -987,10 +989,13 @@ pub struct ViaComposition {
     /// followed for the operation of the rule it stands in.
     pub followed_for: Option<String>,
     /// `judged by <permission>`: the predicate that judges the row at the far end and each hop of the path, in place of the permission
-    /// that maps the operation the composition is followed for.
+    /// that maps the operation the composition is followed for. Reading is judged so only where the composition is asked `without` something.
     pub judged_by: Option<String>,
     /// `asks <permission> for <operation>, …`: what the row at the far end is asked for an operation in place of the object's `require`.
     pub asks: Vec<FarEndAsk>,
+    /// `without <name>, …`: the relations and the exclusions of the object that answer no at the row at the far end and at each hop, so
+    /// what is kept from a caller there by one alone still bars them here.
+    pub without: Vec<String>,
 }
 
 impl ViaComposition {
@@ -1022,12 +1027,22 @@ pub struct FarEndAsk {
     pub op: String,
 }
 
-/// `path <column> along ( <expression> )` on `via composition`.
+/// `path <column> rows <column> less <n> along ( <expression> )` on `via composition`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompPath {
     /// The column holding the path key for each operation; one entry with an empty operation serves every operation.
     pub cols: Vec<(String, String)>,
+    /// `rows <column> less <n>`: how many rows the closure row says its path has. With another number the path is undecided.
+    pub rows: Option<PathRows>,
     pub along: PermNode,
+}
+
+/// `rows <column> less <n>` in a composition's `path`: the path has as many rows as the closure row's column says, less `less`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PathRows {
+    pub col: String,
+    pub less: u32,
 }
 
 impl CompPath {
@@ -1259,8 +1274,25 @@ pub struct Perm {
     pub guard: Option<Guard>,
     pub self_check: Option<String>,
     pub predicate_only: bool,
+    /// `anywhere`: the predicate is asked of a row wherever the caller stands.
+    pub anywhere: Option<Anywhere>,
     pub blind: bool,
     pub pos: Pos,
+}
+
+/// A predicate asked of its level's own row by the roles held there, without holding the row to the caller's place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Anywhere {
+    /// What a session means that carries no list in the role store's `within claim`.
+    pub absent: Option<AbsentList>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AbsentList {
+    /// `absent refuses`: the predicate is false.
+    Refuses,
+    /// `absent counts`: nothing narrows the roles.
+    Counts,
 }
 
 impl Perm {
@@ -2186,6 +2218,7 @@ impl Admit {
             guard: None,
             self_check: None,
             predicate_only: false,
+            anywhere: None,
             blind: false,
             pos: self.pos,
         }

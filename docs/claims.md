@@ -203,10 +203,10 @@ index can serve it. Who is admitted doesn't change.
 
 It costs more than the policy's own text where a statement reads many rows its
 caller may not see. A rule stays in its policy where it reads a system column,
-asks `@kept`, or calls an `external predicate` not declared `stable`; `demesne
-validate` names each, with the claims it reads. The other terms above, on `USAGE`,
-and the `record`, hold here too. A column the rule reads is named in the policy, so
-Postgres refuses to drop it.
+asks `@kept`, asks a borrow `asked together in setting`, or calls an `external
+predicate` not declared `stable`; `demesne validate` names each, with the claims it
+reads. The other terms above, on `USAGE`, and the `record`, hold here too. A column
+the rule reads is named in the policy, so Postgres refuses to drop it.
 
 Refused: a claim that names a level, a subject or the caller's kind; an empty
 value or one named twice; and a line that takes nothing out.
@@ -250,7 +250,7 @@ auth.<table>_accessors_conditional(p_id)
   → (source, principal_kind, principal_id, access, via_claim_keys text[], via_claim_values text[])
 ```
 
-which is the identity rows it always had, widened with two NULL array columns,
+which is the identity rows it always had, widened with two array columns,
 plus one row per admission that names nobody. Each carries a **NULL principal
 id**, the `source` that admitted it, and the claims a caller's request must
 carry to be admitted: every one of them, the i-th key with the i-th value. A
@@ -259,6 +259,17 @@ value. A row that needs no claim, such as `@public` or a `mode` on its own, has
 NULL arrays. One kind of row names both a principal and claims: somebody an
 exclusion leaves out unless they stand above it
 ([where it is kept](exclusions.md#where-it-is-kept)).
+
+A row that names somebody says how far the listing vouches for them. NULL arrays:
+they read the row, whatever else their request says. Empty arrays, `'{}'`: a claim, a
+`require` or an exclusion may keep them out, so ask `<table>_admits` as that person. Test
+`via_claim_keys IS NULL`, not the array's length, which is NULL for an empty array too.
+
+Where every side of an `and` lets in some callers it can't name, somebody one side names is
+listed when the other sides name them too, or let in everybody on the row as it is. A side
+that opens by a claim adds nobody's name; its own row says which claim. Where neither a
+name nor a conditional row stands for a way in, one row says so: its source is `unsaid`,
+its principal NULL and its arrays empty. A listing with that row isn't whole.
 
 Where the term carries a test against the **row**, the row is anchored on it and
 appears only when it actually holds — a `mode` row shows up on a public row and

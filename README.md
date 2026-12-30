@@ -10,6 +10,13 @@ Write your authorization rules once, in a single spec file. Demesne compiles the
 
 It takes the idea behind Google's Zanzibar — a declarative schema of who-relates-to-what — but skips the separate authorization service. There's no `Check` API to call, no second datastore to keep in sync, no consistency tokens. The policy lives in the one place it can't be bypassed: the data path.
 
+## Upgrading to 23.0.0
+
+Check readers of `<table>_accessors_conditional` before installing the new SQL.
+Two empty claim arrays mean the name alone cannot establish access. For a person,
+check `<table>_admits` with their claims. See the [release notes](CHANGELOG.md#v2300)
+for the listing changes and the new fields in the Rust syntax tree.
+
 ## The problem
 
 Authorization usually lives in application code — a service you call, or `if` checks spread across handlers. Both only protect the paths that remember to ask. Miss one and the rule isn't there.

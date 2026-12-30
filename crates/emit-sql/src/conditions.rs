@@ -1,7 +1,7 @@
 use crate::Sql;
 use crate::genfn::Param;
-use crate::genfn::{Bound, GenFn, Language};
-use crate::rls::conditions_fn;
+use crate::genfn::{Bound, GenFn, Language, Security};
+use crate::rls::{conditions_fn, kept_conditions_fn};
 use demesne_syntax::{Counted, Object, Relation, Repr, ViaConditions};
 use std::fmt::Write as _;
 
@@ -111,14 +111,13 @@ fn instant_definer() -> GenFn {
 }
 
 impl Sql<'_> {
-    fn conditions_definer(&self, obj: &Object, r: &Relation, c: &ViaConditions) -> GenFn {
+    /// The body that compares each condition `rows` answers with the caller's value for its term, after `guard`.
+    fn conditions_body(&self, c: &ViaConditions, guard: &str, rows: &str) -> String {
         let schema = self.s.definer_schema();
         let mut cases = String::new();
         for (name, holds) in operators(self, c) {
             write!(cases, "\n      WHEN '{name}' THEN holds := {holds};").expect("fmt::Write for String never fails");
         }
-        let key_arg = c.key.as_ref().map(|_| Param::typed("p_key", "text"));
-        let keyed = c.key.as_ref().map(|k| format!(" AND c.{k} = p_key")).unwrap_or_default();
         let read = |name: &str, value: &str| format!("    {name} := {value};\n");
         let caller = [
             read("x_v", &format!("p_values -> c.{}", c.term_col)),
@@ -130,6 +129,20 @@ impl Sql<'_> {
             read("x_lng", "CASE WHEN jsonb_typeof(x_v -> 'lng') = 'number' THEN (x_v ->> 'lng')::double precision END"),
         ]
         .concat();
+        let counted = match c.counted {
+            Counted::AnyNumber => "",
+            Counted::AtLeastOne => "  IF NOT FOUND THEN\n    RETURN NULL;\n  END IF;\n",
+        };
+        format!(
+            "DECLARE\n  c record;\n  x_v jsonb;\n  x_num double precision;\n  x_txt text;\n  x_at timestamptz;\n  x_scalar text;\n  x_lat double precision;\n  x_lng double precision;\n  holds boolean;\n  undecided boolean := false;\nBEGIN\n{guard}  FOR c IN SELECT s.* FROM {rows} LOOP\n{caller}    CASE c.{op}{cases}\n      ELSE holds := NULL;\n    END CASE;\n    IF holds IS FALSE THEN\n      RETURN false;\n    END IF;\n    undecided := undecided OR holds IS NULL;\n  END LOOP;\n{counted}  RETURN CASE WHEN undecided THEN NULL ELSE true END;\nEND",
+            op = c.op_col,
+        )
+    }
+
+    fn conditions_definer(&self, obj: &Object, r: &Relation, c: &ViaConditions) -> GenFn {
+        let key_arg = c.key.as_ref().map(|_| Param::typed("p_key", "text"));
+        let keyed = c.key.as_ref().map(|k| format!(" AND s.{k} = p_key")).unwrap_or_default();
+        let rows = format!("{} s WHERE s.{} = p_object{keyed}", c.table, c.object_col);
         let name = conditions_fn(obj, r);
         let own = self.session_claim_object(&c.claim);
         let own_inline = self.session_claim_object_inline(&c.claim);
@@ -145,31 +158,33 @@ impl Sql<'_> {
             }
             None => format!("  IF p_object IS NULL OR NOT (p_values IS NOT DISTINCT FROM {own}) THEN\n    RETURN NULL;\n  END IF;\n"),
         };
-        let body = |guard: &str| {
-            format!(
-                "DECLARE\n  c record;\n  x_v jsonb;\n  x_num double precision;\n  x_txt text;\n  x_at timestamptz;\n  x_scalar text;\n  x_lat double precision;\n  x_lng double precision;\n  holds boolean;\n  undecided boolean := false;\nBEGIN\n{guard}  FOR c IN SELECT s.* FROM {table} s WHERE s.{object} = p_object{keyed} LOOP\n{caller}    CASE c.{op}{cases}\n      ELSE holds := NULL;\n    END CASE;\n    IF holds IS FALSE THEN\n      RETURN false;\n    END IF;\n    undecided := undecided OR holds IS NULL;\n  END LOOP;\n{counted}  RETURN CASE WHEN undecided THEN NULL ELSE true END;\nEND",
-                table = c.table,
-                counted = match c.counted {
-                    Counted::AnyNumber => "",
-                    Counted::AtLeastOne => "  IF NOT FOUND THEN\n    RETURN NULL;\n  END IF;\n",
-                },
-                object = c.object_col,
-                op = c.op_col,
-                keyed = keyed.replace(" AND c.", " AND s."),
-            )
-        };
         GenFn {
             name,
             params: [Param::id("p_object")].into_iter().chain(key_arg).chain([Param::typed("p_values", "jsonb")]).collect(),
             raw_body: true,
             language: Language::Plpgsql,
-            body: body(&asked),
+            body: self.conditions_body(c, &asked, &rows),
             bound: Some(Bound {
                 argument: if c.key.is_some() { 2 } else { 1 },
                 claims: vec![self.claim_object(&c.claim), own],
-                inside: body(unasked),
+                inside: self.conditions_body(c, unasked, &rows),
                 remembered: None,
             }),
+            ..Default::default()
+        }
+    }
+
+    /// [`Self::conditions_definer`] over conditions handed in, as `to_jsonb` writes the table's rows. It reads no
+    /// table, so it runs with the caller's rights and is asked with any values.
+    fn kept_conditions(&self, obj: &Object, r: &Relation, c: &ViaConditions) -> GenFn {
+        let guard = "  IF p_terms IS NULL OR jsonb_typeof(p_terms) <> 'array' THEN\n    RETURN NULL;\n  END IF;\n";
+        GenFn {
+            name: kept_conditions_fn(obj, r),
+            params: vec![Param::typed("p_terms", "jsonb"), Param::typed("p_values", "jsonb")],
+            raw_body: true,
+            language: Language::Plpgsql,
+            security: Security::Invoker,
+            body: self.conditions_body(c, guard, &format!("jsonb_populate_recordset(NULL::{}, p_terms) s", c.table)),
             ..Default::default()
         }
     }
@@ -182,6 +197,9 @@ impl Sql<'_> {
                 out.push(instant_definer());
             }
             out.push(self.conditions_definer(obj, r, c));
+            if c.kept {
+                out.push(self.kept_conditions(obj, r, c));
+            }
         }
         out
     }

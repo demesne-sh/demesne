@@ -58,7 +58,7 @@ fn install(db: &mut Client) {
     let sql = demesne_emit_sql::Sql::new(&s);
     let (defs, rls) = (sql.emit_definers().expect("the functions compile"), sql.emit_rls().expect("the policies compile"));
     db.batch_execute(&format!(
-        "DROP SCHEMA IF EXISTS demesne_kept_rows CASCADE; DROP SCHEMA IF EXISTS demesne_kept_auth CASCADE;
+        "SELECT pg_advisory_lock(hashtext('demesne_kept_rows')); DROP SCHEMA IF EXISTS demesne_kept_rows CASCADE; DROP SCHEMA IF EXISTS demesne_kept_auth CASCADE;
          CREATE SCHEMA demesne_kept_rows; CREATE SCHEMA demesne_kept_auth;
          DO $$ BEGIN CREATE ROLE {CALLER} NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$;
          DO $$ BEGIN CREATE ROLE authenticated NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$;

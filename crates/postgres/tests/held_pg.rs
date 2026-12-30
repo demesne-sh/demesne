@@ -24,7 +24,7 @@ fn install(db: &mut Client) {
     let sql = demesne_emit_sql::Sql::new(&s);
     let (defs, rls) = (sql.emit_definers().expect("the definers compile"), sql.emit_rls().expect("the policies compile"));
     db.batch_execute(&format!(
-        "DROP SCHEMA IF EXISTS {ROWS} CASCADE; DROP SCHEMA IF EXISTS {AUTH} CASCADE; CREATE SCHEMA {ROWS}; CREATE SCHEMA {AUTH};
+        "SELECT pg_advisory_lock(hashtext('{ROWS}')); DROP SCHEMA IF EXISTS {ROWS} CASCADE; DROP SCHEMA IF EXISTS {AUTH} CASCADE; CREATE SCHEMA {ROWS}; CREATE SCHEMA {AUTH};
          DO $$ BEGIN CREATE ROLE {CALLER} NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$;
          SET search_path = {ROWS};
          CREATE TABLE roles (id text PRIMARY KEY, key text, permissions text[]);
@@ -168,7 +168,7 @@ fn a_permission_is_looked_up_as_in_a_table_of_them_all() {
     let asked: Vec<_> = defs.into_iter().filter(|f| ["staff_perm_implied_by", "staff_holds_by_claim"].contains(&f.name.as_str())).collect();
     let table: Vec<String> = implied.iter().map(|(p, by)| format!("('{p}', string_to_array('{by}', ' '))")).collect();
     db.batch_execute(&format!(
-        "DROP SCHEMA IF EXISTS {ROWS} CASCADE; DROP SCHEMA IF EXISTS {AUTH} CASCADE; CREATE SCHEMA {ROWS}; CREATE SCHEMA {AUTH};
+        "SELECT pg_advisory_lock(hashtext('{ROWS}')); DROP SCHEMA IF EXISTS {ROWS} CASCADE; DROP SCHEMA IF EXISTS {AUTH} CASCADE; CREATE SCHEMA {ROWS}; CREATE SCHEMA {AUTH};
          {}
          CREATE FUNCTION {AUTH}.implied_at_length(p text) RETURNS text[] LANGUAGE sql STABLE AS $$
            SELECT COALESCE((SELECT m.impliers FROM (VALUES {}) AS m(perm, impliers) WHERE m.perm = p), ARRAY[p]) $$;

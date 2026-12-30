@@ -240,7 +240,7 @@ fn install(db: &mut Client, schema: &str, extension: &str) -> usize {
 fn install_counted(db: &mut Client, schema: &str, extension: &str, counted: &str) -> usize {
     let (rows, auth) = (format!("{schema}_rows"), format!("{schema}_auth"));
     let spec = format!(
-        "{extension}definers schema \"{auth}\"\ntables schema \"{rows}\"\ntopology {{ level estate }}\nsubject member {{ anchor estate; reach self; identifies sub; roles none; binds owner }}\nobject doc {{\n  table docs\n  scoped estate\n  relation owner: member via owner_id\n  relation named: member via edge doc_edges(principal_id, object_id) key rule_id\n  relation fits: member via conditions doc_terms(object_id, term, op) values (num, txt, at, list, lat, lng) on id from claim facts\n  relation matches: member via conditions rule_terms(object_id, term, op) values (num, txt, at) key rule_id on id from claim facts{counted}\n  permission view = owner + (@kind(\"member\") and fits) + some r in rules_live (named and matches) @rls maps select\n}}\n"
+        "{extension}definers schema \"{auth}\"\ntables schema \"{rows}\"\ntopology {{ level estate }}\nsubject member {{ anchor estate; reach self; identifies sub; roles none; binds owner }}\nobject doc {{\n  table docs\n  scoped estate\n  relation owner: member via owner_id\n  relation named: member via edge doc_edges(principal_id, object_id) key rule_id\n  relation fits: member via conditions doc_terms(object_id, term, op) values (num, txt, at, list, lat, lng) on id from claim facts kept\n  relation matches: member via conditions rule_terms(object_id, term, op) values (num, txt, at) key rule_id on id from claim facts{counted} kept\n  permission view = owner + (@kind(\"member\") and fits) + some r in rules_live (named and matches) @rls maps select\n}}\n"
     );
     let s = demesne_syntax::parse(&spec).expect("the spec parses");
     demesne_emit_sql::validate(&s).expect("the spec validates");
@@ -341,6 +341,108 @@ fn every_operator_answers_as_the_oracle_does_and_undecidable_is_false() {
     db.batch_execute("INSERT INTO docs VALUES ('free', 'e1', 'ann', NULL)").expect("a row with no condition");
     assert!(visible(&mut db, "bob", "").contains("free"), "a row that stores no condition is held back by none");
     db.batch_execute("RESET search_path; DROP SCHEMA demesne_cond_rows CASCADE; DROP SCHEMA demesne_cond_auth CASCADE;").expect("drop the schemas");
+}
+
+/// Every row of `docs` whose stored conditions and the same ones handed in are not answered alike, with how many of
+/// each answer there were.
+fn answered_apart(db: &mut Client, schema: &str, facts: Option<&str>) -> (Vec<String>, [i64; 3]) {
+    let claims = facts.map_or_else(|| "{}".to_string(), |f| format!("{{\"facts\":{f}}}"));
+    db.execute("SELECT set_config('request.jwt.claims', $1, false)", &[&claims]).expect("the claims");
+    let asked = format!(
+        "SELECT d.id, {schema}_auth.doc_fits_hold(d.id, v.v) AS stored,
+                {schema}_auth.doc_kept_fits_hold((SELECT coalesce(jsonb_agg(to_jsonb(t)), '[]') FROM doc_terms t WHERE t.object_id = d.id), v.v) AS handed
+           FROM docs d, (SELECT ($1::text)::jsonb AS v) v"
+    );
+    let rows = db.query(&asked, &[&facts]).expect("both answer");
+    let apart = rows
+        .iter()
+        .filter(|r| r.get::<_, Option<bool>>("stored") != r.get::<_, Option<bool>>("handed"))
+        .map(|r| {
+            format!(
+                "{} for {facts:?}: stored {:?}, handed {:?}",
+                r.get::<_, String>("id"),
+                r.get::<_, Option<bool>>("stored"),
+                r.get::<_, Option<bool>>("handed")
+            )
+        })
+        .collect();
+    let of = |answer: Option<bool>| i64::try_from(rows.iter().filter(|r| r.get::<_, Option<bool>>("handed") == answer).count()).expect("a small count");
+    (apart, [of(Some(true)), of(Some(false)), of(None)])
+}
+
+fn handed_in_as_stored(schema: &str, extension: &str) {
+    let mut db = connect();
+    install(&mut db, schema, extension);
+    db.batch_execute(
+        "INSERT INTO docs VALUES ('free', 'e1', 'ann', NULL), ('two', 'e1', 'ann', NULL), ('null op', 'e1', 'ann', NULL), ('null term', 'e1', 'ann', NULL);
+         INSERT INTO doc_terms (object_id, term, op, num, txt) VALUES ('two', 'fact', 'ge', 1, NULL), ('two', 'fact', 'ne', NULL, 'a'),
+           ('null op', 'fact', NULL, 1, NULL), ('null term', NULL, 'eq', 1, NULL);",
+    )
+    .expect("rows beside the grid");
+    let mut facts: Vec<Option<String>> = caller_values().iter().map(|v| Some(json(v).map_or_else(|| "{}".into(), |j| format!("{{\"fact\":{j}}}")))).collect();
+    facts.extend([None, Some("null".into()), Some("[]".into())]);
+    facts.extend(["null", "true", "{}", "[null]", "[\"a\",null]", "[true]"].map(|v| Some(format!("{{\"fact\":{v}}}"))));
+    let (mut apart, mut answers) = (Vec::new(), [0; 3]);
+    for f in &facts {
+        let (these, counts) = answered_apart(&mut db, schema, f.as_deref());
+        apart.extend(these);
+        answers = std::array::from_fn(|i| answers[i] + counts[i]);
+    }
+    assert!(apart.is_empty(), "{extension:?}: {} answers part:\n{}", apart.len(), apart[..apart.len().min(40)].join("\n"));
+    assert!(answers.iter().all(|n| *n > 0), "{extension:?}: true, false and unknown are each answered: {answers:?}");
+    db.batch_execute(&format!("RESET request.jwt.claims; RESET search_path; DROP SCHEMA {schema}_rows CASCADE; DROP SCHEMA {schema}_auth CASCADE;"))
+        .expect("drop the schemas");
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn conditions_handed_in_are_answered_as_the_stored_ones_are() {
+    handed_in_as_stored("demesne_condh", "");
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL on a database that has PostGIS; run with -- --ignored"]
+fn conditions_handed_in_are_answered_as_the_stored_ones_are_on_the_spheroid() {
+    connect().batch_execute("CREATE EXTENSION IF NOT EXISTS postgis").expect("the database $DEMESNE_PG_URL names must have PostGIS available");
+    handed_in_as_stored("demesne_condhg", "extension postgis\n");
+}
+
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn kept_conditions_are_compared_for_a_caller_who_may_not_read_the_table_when_their_rows_are_gone() {
+    let mut db = connect();
+    let schema = "demesne_condk";
+    install_counted(&mut db, schema, "", " nonempty");
+    db.batch_execute("INSERT INTO rule_terms VALUES ('d', 'r1', 'level', 'ge', 5, NULL, NULL), ('d', 'r1', 'team', 'eq', NULL, 'red', NULL)")
+        .expect("two conditions");
+    let kept: String = db.query_one("SELECT jsonb_agg(to_jsonb(t))::text FROM rule_terms t", &[]).expect("the conditions").get(0);
+    db.batch_execute(&format!("DELETE FROM rule_terms; SET ROLE {CALLER}")).expect("the rows go");
+    db.batch_execute("SELECT * FROM rule_terms").expect_err("the caller may not read the table");
+    for (terms, values, want, why) in [
+        (Some(kept.as_str()), Some("{\"level\":3,\"team\":\"red\"}"), Some(true), "both hold"),
+        (Some(kept.as_str()), Some("{\"level\":9,\"team\":\"red\"}"), Some(false), "one is decided false"),
+        (Some(kept.as_str()), Some("{\"level\":9}"), Some(false), "one is decided false and the other can't be decided"),
+        (Some(kept.as_str()), Some("{\"level\":3}"), None, "the caller names no team"),
+        (Some(kept.as_str()), None, None, "the caller names nothing"),
+        (Some("[]"), Some("{\"level\":3}"), None, "nonempty, and none is handed in"),
+        (Some("null"), Some("{\"level\":3}"), None, "no list"),
+        (Some("{}"), Some("{\"level\":3}"), None, "no list"),
+        (None, Some("{\"level\":3}"), None, "nothing handed in"),
+    ] {
+        let got: Option<bool> = db
+            .query_one(&format!("SELECT {schema}_auth.doc_kept_matches_hold(($1::text)::jsonb, ($2::text)::jsonb)"), &[&terms, &values])
+            .expect("the answer")
+            .get(0);
+        assert_eq!(got, want, "{terms:?} asked with {values:?}: {why}");
+    }
+    let at = r#"[{"term":"day","op":"eq","at":"2026-01-02T00:00:00+00:00"}]"#;
+    for (day, want) in [("2026-01-02T00:00:00Z", Some(true)), ("2026-01-03T00:00:00Z", Some(false)), ("yesterday", None)] {
+        let asked = format!("SELECT {schema}_auth.doc_kept_matches_hold(($1::text)::jsonb, jsonb_build_object('day', $2::text))");
+        let got: Option<bool> = db.query_one(&asked, &[&at, &day]).expect("a caller may have a time read").get(0);
+        assert_eq!(got, want, "a time kept, asked with {day}");
+    }
+    db.batch_execute(&format!("RESET ROLE; RESET search_path; DROP SCHEMA {schema}_rows CASCADE; DROP SCHEMA {schema}_auth CASCADE;"))
+        .expect("drop the schemas");
 }
 
 #[test]
