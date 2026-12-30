@@ -6,7 +6,7 @@ use crate::write_reach::{split_top, wraps_whole};
 use crate::{CALL, Sql, chains::STATEMENT};
 use demesne_model::SpecExt;
 use demesne_runtime::quote_literal;
-use demesne_syntax::{Exclusion, Outline, Subject};
+use demesne_syntax::{Exclusion, Outline, Repr, Subject, ViaObject};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -711,6 +711,7 @@ pub(crate) enum Why {
     SystemColumn,
     Quoted,
     Kept,
+    Together,
     External,
     Name,
 }
@@ -721,6 +722,9 @@ impl Why {
             Why::SystemColumn => "it reads a system column, which a row handed to a function doesn't have".to_owned(),
             Why::Quoted => "it names something in double quotes, which the compiler can't tell from the row's columns".to_owned(),
             Why::Kept => "it asks whether a value is `@kept`, which only a VOLATILE function can answer".to_owned(),
+            Why::Together => {
+                "it asks a borrow `asked together in setting`, which Postgres asks once a statement in a policy and once a row in a function".to_owned()
+            }
             Why::External => "it calls an external predicate that isn't declared `stable`".to_owned(),
             Why::Name => format!("its function's name would be longer than the {NAME_BYTES} bytes Postgres keeps"),
         }
@@ -940,12 +944,16 @@ impl Keeper<'_> {
         let named = |word: &str| rule.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == word);
         let called = |name: &str| rule.contains(&format!("{}.{name}(", self.sql.s.definer_schema()));
         let kept = self.sql.s.objects.iter().flat_map(|o| crate::rls::kept_terms(o).into_iter().map(move |t| crate::rls::kept_fn(o, t)));
+        let borrows = self.sql.s.objects.iter().flat_map(|o| &o.relations).filter_map(|r| if let Repr::Object(vo) = &r.repr { Some(vo) } else { None });
+        let together = borrows.filter_map(ViaObject::named_function_name);
         if SYSTEM_COLUMNS.iter().any(|c| named(c)) {
             Some(Why::SystemColumn)
         } else if rule.split('\'').step_by(2).any(|text| text.contains('"')) {
             Some(Why::Quoted)
         } else if kept.into_iter().any(|name| called(&name)) {
             Some(Why::Kept)
+        } else if together.into_iter().any(|name| called(&name)) {
+            Some(Why::Together)
         } else {
             self.sql.s.externals.iter().any(|e| !e.stable && called(&e.name)).then_some(Why::External)
         }

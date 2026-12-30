@@ -1284,7 +1284,8 @@ fn without_the_listings_shown_to_a_caller(now: &str, s: &demesne_syntax::Spec) -
             out = out.replacen(&whole, "", 1);
         }
     }
-    out
+    // A name the rules must still be asked about says so by empty arrays, where v1.1.0 said NULL as of one who reads.
+    out.replace("'{}'::text[] AS via_claim_keys, '{}'::text[] AS via_claim_values", "NULL::text[] AS via_claim_keys, NULL::text[] AS via_claim_values")
 }
 
 fn with_triggers_searching_the_tables_schema(before: &str, tables: &str) -> String {

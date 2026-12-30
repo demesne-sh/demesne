@@ -104,6 +104,334 @@ fn a_permission_wider_than_the_require_is_refused() {
 }
 
 #[test]
+fn an_exception_goes_on_barring_whom_the_far_row_is_hidden_from() {
+    let chain = |without: &str| {
+        format!(
+            "  relation hidden: doc_hiding via object doc_hiding->hides on id\n  relation lent_plain: member via composition doc_routes(below_id, above_id) where chain = \"lent\" slot field from param path trail along {HOPS} {without}\n"
+        )
+    };
+    let read = "((@slot(kind, \"edge\") and shared) + (@slot(kind, \"lend\") and lent))) @rls maps select";
+    let except = "where role = \"except\" (@slot(kind, \"lend\") and lent)";
+    let with = |without: &str, hides: &str, bar: &str| {
+        let src = spec("", &chain(without))
+            + "object doc_hiding {\n  table docs\n  scoped estate\n  permission hides = @within(estate) and @row(kind, \"kept\") @rls predicate\n}\n";
+        assert!(src.contains(read) && src.contains(except), "{src}");
+        src.replace(read, &read.replace(" @rls", &format!(" and {hides} @rls"))).replace(except, bar)
+    };
+    let both = "where role = \"except\" (@slot(kind, \"lend\") and (lent + lent_plain))";
+    let excepted = with("without hidden", "not hidden", both);
+    let defs = compiled(&excepted).unwrap_or_else(|e| panic!("{e}\n{excepted}"));
+    assert!(body(&defs, "doc_composition_lent_upper").contains("doc_hiding"), "a chain that says nothing asks it");
+    assert!(!body(&defs, "doc_composition_lent_plain_upper").contains("doc_hiding"), "and one that says so does not");
+    let said = |what: &str, src: &str, why: &str| {
+        let err = refusal(what, src);
+        assert!(err.contains("relation \"lent_plain\"") && err.contains(why), "{what}: {err}");
+    };
+    said("it lets in as well", &excepted.replacen("and lent)", "and (lent + lent_plain))", 1), "outside an exception");
+    said("the relation lets somebody in", &with("without hidden", "(not hidden + hidden)", both), "lets somebody in");
+    said("no such relation", &with("without hiding", "not hidden", both), "no relation of the object");
+    let bracketed = "some r in rules_live prefix \"all.\" held rules_held (none s in rule_slots(rule) where role = \"bar\" (@slot(kind, \"hide\") and hidden))";
+    said("a way in that nobody has without it", &with("without hidden", &format!("(not hidden + {bracketed})"), both), "inside brackets");
+    said("asked of the session", &with("without hidden", "not @session(hidden)", both), "`@session`");
+    let predicate = excepted.replacen("  permission view", "  permission seen = @within(estate) and hidden @rls predicate\n  permission view", 1)
+        + "object note {\n  table notes\n  scoped estate\n  relation of: doc via object doc->seen on doc_id\n  permission add = @scoped and of @rls maps insert\n}\n";
+    said("a predicate lets somebody in by it", &predicate, "lets somebody in");
+    said("a composition", &with("without next_lent", "not hidden", both), "a composition");
+}
+
+#[test]
+fn what_an_exception_is_asked_without_is_asked_by_a_rule_it_is_judged_by() {
+    let staff = "@within(estate) and @claim(\"kind\", \"staff\")";
+    let grant = "  relation shut: member via grant acl(resource_id, kind, principal_id, access) where resource_type = \"doc\"\n";
+    let made = |without: &str, view: &str, require: &str, may_pass: &str| {
+        let shut = if view.contains("shut") { grant } else { "" };
+        let own = format!(
+            "  relation hidden: doc_hiding via object doc_hiding->hides on id\n{shut}  relation lent_plain: member via composition doc_routes(below_id, above_id) where chain = \"lent\" slot field from param path trail along {HOPS} {without}\n  permission seen = @within(estate) and not hidden @rls predicate\n  permission may_pass = {may_pass} @rls predicate\n"
+        );
+        let hiding = "object doc_hiding {\n  table docs\n  scoped estate\n  permission hides = @within(estate) and @row(kind, \"kept\") @rls predicate\n}\nobject note {\n  table notes\n  scoped estate\n  relation of: doc via object doc->seen on doc_id\n  relation passed: doc via object doc->may_pass on doc_id\n  permission add = @scoped and (of + passed) @rls maps insert\n}\n";
+        let mut src = spec("", &own) + hiding;
+        for (from, to) in [
+            ("and lent))) @rls maps select", format!("and lent))){view} @rls maps select")),
+            ("where role = \"except\" (@slot(kind, \"lend\") and lent)", "where role = \"except\" (@slot(kind, \"lend\") and (lent + lent_plain))".to_string()),
+            ("  require view = @within(estate) and ", format!("  require view = @within(estate){require} and ")),
+        ] {
+            assert_eq!(src.matches(from).count(), 1, "{from}: {src}");
+            src = src.replace(from, &to);
+        }
+        src
+    };
+    let (any, kept) = ("", " and not hidden");
+    let kept_there = format!("{staff}{kept}");
+    let asking = format!("{ASKS} without hidden");
+    for (what, src) in [
+        ("the row's own permission asks it", made("without hidden", kept, any, staff)),
+        ("the `require` alone asks it", made("without hidden", any, kept, staff)),
+        ("the permission asks it, and what the chain asks at the far row does not", made(&asking, kept, any, staff)),
+        ("the `require` that what the chain asks stands in place of", made(&asking, any, kept, &kept_there)),
+    ] {
+        let defs = compiled(&src).unwrap_or_else(|e| panic!("{what}: {e}\n{src}"));
+        assert!(body(&defs, "doc_composition_lent_upper").contains("doc_hiding"), "{what}: a chain that says nothing asks it");
+        assert!(!body(&defs, "doc_composition_lent_plain_upper").contains("doc_hiding"), "{what}: and one that says so does not");
+    }
+    for (what, src, why) in [
+        ("another permission alone asks it", made("without hidden", any, any, staff), "no rule it judges a row by asks"),
+        ("what the chain asks alone asks it", made(&asking, any, any, &kept_there), "\"hidden\", which may_pass alone asks"),
+        ("a grant asked by its access", made("without shut", " and not shut:read", any, staff), "a grant that a rule asks by its access"),
+    ] {
+        let err = refusal(what, &src);
+        assert!(err.contains("relation \"lent_plain\"") && err.contains(why), "{what}: {err}");
+    }
+}
+
+const BARRED: &str = "exclusion barred {\n  table bars\n  scoped estate\n  covers what what_id\n  principal who who_id\n  access read stops_read\n  person member\n  kind \"member\" named\n}\n";
+const OPEN: &str = "@within(estate) and @claim(\"act\", \"open\")";
+
+/// A document kept from whom an exclusion names, whose own rule bars whoever reads what it is lent from, by `lent_plain`.
+#[derive(Clone, Copy)]
+struct Kept<'a> {
+    /// What `lent_plain` says after its `path`.
+    plain: &'a str,
+    /// What `lent` says after its `path`.
+    lent: &'a str,
+    /// More of the document's own lines.
+    own: &'a str,
+    /// More objects.
+    beside: &'a str,
+}
+
+impl Kept<'_> {
+    fn spec(&self) -> String {
+        let own = format!(
+            "  excluded by barred covers \"doc\" id\n  relation lent_plain: member via composition doc_routes(below_id, above_id) where chain = \"lent\" slot field from param path trail along {HOPS} {}\n{}",
+            self.plain, self.own
+        );
+        let mut src = spec(self.lent, &own);
+        for (from, to) in [
+            ("object doc {", format!("{BARRED}object doc {{")),
+            ("  require view = @within(estate) and ", "  require view = not @excluded(barred, read) and @within(estate) and ".to_string()),
+            ("where role = \"except\" (@slot(kind, \"lend\") and lent)", "where role = \"except\" (@slot(kind, \"lend\") and (lent + lent_plain))".to_string()),
+        ] {
+            assert_eq!(src.matches(from).count(), 1, "{from}: {src}");
+            src = src.replace(from, &to);
+        }
+        src + self.beside
+    }
+}
+
+/// What an exception asks at the far row, which follows the chain one step further by `next_plain` alone.
+fn asked_plain(also: &str) -> String {
+    format!(
+        "  relation next_plain: member via composition doc_routes(below_id, above_id) where chain = \"next\" slot field from param without barred\n  permission may_bar = {OPEN} and {}{also} @rls predicate\n  unexcluded barred for may_bar \"only an exception asks it\"\n",
+        org("next_plain")
+    )
+}
+
+#[test]
+fn an_exclusion_that_keeps_somebody_from_the_far_row_goes_on_barring_them() {
+    let plain = Kept { plain: "without barred", lent: "", own: "", beside: "" };
+    let defs = compiled(&plain.spec()).unwrap_or_else(|e| panic!("{e}\n{}", plain.spec()));
+    assert!(body(&defs, "doc_composition_lent_upper").contains("docs_barred("), "a chain that says nothing asks the exclusion");
+    assert!(!body(&defs, "doc_composition_lent_plain_upper").contains("docs_barred("), "and one that says so does not");
+
+    let unnamed = Kept { plain: "without locked", ..plain };
+    let err = refusal("no such exclusion", &unnamed.spec());
+    assert!(err.contains("no relation of the object and no exclusion"), "{err}");
+    let twice = Kept { own: "  relation barred: member via barred_id\n", ..plain };
+    let err = refusal("a name of both", &twice.spec());
+    assert!(err.contains("which is a relation of the object and an exclusion"), "{err}");
+    let unasked = plain
+        .spec()
+        .replace("not @excluded(barred, read) and ", "")
+        .replace("  permission view", "  unexcluded barred \"nobody is kept from it\"\n  permission view");
+    let err = refusal("an exclusion no rule asks", &unasked);
+    assert!(err.contains("\"barred\", which no rule it judges a row by asks"), "{err}");
+}
+
+#[test]
+fn what_an_exception_asks_leaves_out_what_its_chain_is_asked_without_and_nothing_more() {
+    let staff = "  permission may_bar = @within(estate) and @claim(\"kind\", \"staff\") @rls predicate\n  unexcluded barred for may_bar \"only an exception asks it\"\n";
+    let asks = "asks may_bar for select without barred";
+    let named = Kept { plain: asks, lent: "", own: staff, beside: "" };
+    compiled(&named.spec()).unwrap_or_else(|e| panic!("{e}\n{}", named.spec()));
+    let wider = "asks may_bar for select in place of `require view`, but may_bar admits a caller whom `require view` refuses";
+    let guest = staff.replace("staff", "guest");
+    for (what, src, whose) in [
+        ("a chain that leaves nothing out", Kept { plain: "without barred", lent: "asks may_bar for select", ..named }, "relation lent "),
+        ("another term left out", Kept { own: &guest, ..named }, "relation lent_plain "),
+    ] {
+        let err = refusal(what, &src.spec());
+        assert!(err.contains(&format!("{whose}{wider}")), "{what}: {err}");
+    }
+}
+
+#[test]
+fn a_chain_for_exceptions_may_let_in_where_only_an_exception_asks() {
+    let asks = "asks may_bar for select without barred";
+    let own = asked_plain("");
+    let steps = Kept { plain: asks, lent: "", own: &own, beside: "" };
+    let defs = compiled(&steps.spec()).unwrap_or_else(|e| panic!("{e}\n{}", steps.spec()));
+    let asked = body(&defs, "doc_passes_may_bar_for_select_upper");
+    assert!(asked.contains("doc_composition_next_plain_upper(") && !asked.contains("docs_barred("), "{asked}");
+    assert!(!body(&defs, "doc_composition_next_plain_upper").contains("docs_barred("), "one step further it is cut too");
+
+    let shaped = asked_plain("").replace("and next_plain)", "and (next_lent + (@slot(role, \"require\") and next_plain)))");
+    let own_exception = shaped.replace(
+        "where role = \"except\" (@slot(kind, \"lend\") and (next_lent + (@slot(role, \"require\") and next_plain)))",
+        "where role = \"except\" (@slot(kind, \"lend\") and next_lent)",
+    );
+    assert_ne!(own_exception, shaped);
+    for (what, own) in [("the one shape in both", &shaped), ("its own exception by the ordinary step", &own_exception)] {
+        let both = Kept { own, ..steps }.spec().replace("and (lent + lent_plain))", "and (lent + (@slot(role, \"except\") and lent_plain)))");
+        compiled(&both).unwrap_or_else(|e| panic!("{what}: {e}\n{both}"));
+    }
+    let forgotten = own.replace("and next_plain)", "and next_lent)");
+    let err = refusal("the step of the exception forgotten", &Kept { own: &forgotten, ..steps }.spec());
+    assert!(err.contains("asks may_bar for select in place of `require view`, but may_bar admits a caller"), "{err}");
+
+    let hop = |spec: String| spec.replace("slot field for select))))", "slot field for select)) and @required_at(doc_id, between)))");
+    let between = own.clone()
+        + "  relation barring: doc via object doc->may_bar on id\n  permission between = @within(estate) and barring @rls predicate\n  unexcluded barred for between \"only an exception asks it\"\n";
+    let only_plain = |src: String| {
+        let (before, after) = src.split_once("relation lent_plain:").expect("the chain of the exception");
+        format!("{before}relation lent_plain:{}", hop(after.to_string()))
+    };
+    let at_a_hop = Kept { own: &between, ..steps };
+    compiled(&only_plain(at_a_hop.spec())).unwrap_or_else(|e| panic!("asked at a hop, through a relation of its own: {e}"));
+
+    let note = "object note {\n  table notes\n  scoped estate\n  relation of: doc via object doc->may_bar on doc_id\n  permission add = @scoped and of @rls maps insert\n}\n";
+    let checked = own.clone() + "  check may_bar as doc_bars(id text)\n";
+    let borrowed = own.clone() + "  relation barring: doc via object doc->may_bar on id\n";
+    let lets_in = Kept { own: &borrowed, ..steps }.spec().replace("  require view = not", "  require view = (barring + @within(estate)) and not");
+    let ruled = steps.spec().replace("lend\") and lent))) @rls maps select", "lend\") and (lent + next_plain)))) @rls maps select");
+    for (what, src, by) in [
+        ("another chain asks it", Kept { lent: "asks may_bar for select", ..steps }.spec(), "relation \"lent\" asks may_bar"),
+        ("another chain asks it at a hop", hop(at_a_hop.spec()), "relation \"barring\" of object \"doc\" asks may_bar"),
+        ("a check asks it", Kept { own: &checked, ..steps }.spec(), "asks may_bar"),
+        ("another object borrows it", Kept { beside: note, ..steps }.spec(), "relation \"of\" of object \"note\" asks may_bar"),
+        ("a rule of the object borrows it", lets_in, "relation \"barring\" of object \"doc\" asks may_bar"),
+        ("a rule of the object follows the step itself", ruled, "outside an exception"),
+    ] {
+        let err = refusal(what, &src);
+        assert!(err.contains("relation \"next_plain\" is asked `without`") && err.contains(by), "{what}: {err}");
+    }
+}
+
+/// What an exception's far row and its hops are judged by, which follows `kin` by a chain for exceptions where a rule requires it.
+fn judged_plain(required: &str) -> String {
+    let chain = |name: &str, says: &str| {
+        format!(
+            "  relation {name}: member via composition doc_routes(below_id, above_id) where chain = \"kin\" slot field from param path trail along {HOPS} {says}\n"
+        )
+    };
+    format!(
+        "{}{}  permission view_plain = some r in rules_live prefix \"read.\" held rules_held (every s in rule_slots(rule) where role = \"require\" ((@slot(kind, \"edge\") and shared) + (@slot(kind, \"lend\") and (lent + lent_barring)) + (@slot(kind, \"kin\") and {required}))) @rls predicate\n  unexcluded barred for view_plain \"only an exception asks it\"\n",
+        chain("kin", ""),
+        chain("kin_plain", "without barred")
+    ) + &chain("lent_barring", "without barred").replace("\"kin\"", "\"lent\"")
+}
+
+#[test]
+fn a_chain_for_exceptions_judges_a_row_by_the_chains_for_exceptions_of_its_judge() {
+    let judged = "followed for select judged by view_plain asks may_bar for select without barred";
+    let judged_plain = |required: &str| {
+        judged_plain(required)
+            + "  permission may_bar = @within(estate) and @claim(\"kind\", \"staff\") @rls predicate\n  unexcluded barred for may_bar \"only an exception asks it\"\n"
+    };
+    let own = judged_plain("(kin + kin_plain)");
+    let kept = Kept { plain: judged, lent: "", own: &own, beside: "" };
+    // The rule that reads names the other chain too, so that it is followed at a far row at all.
+    let read = |src: String| {
+        let from = "(@slot(kind, \"lend\") and lent))) @rls maps select";
+        assert_eq!(src.matches(from).count(), 1, "{src}");
+        src.replace(from, "(@slot(kind, \"lend\") and lent) + (@slot(kind, \"kin\") and kin))) @rls maps select")
+    };
+    let defs = compiled(&read(kept.spec())).unwrap_or_else(|e| panic!("{e}\n{}", read(kept.spec())));
+    let upper = body(&defs, "doc_composition_lent_plain_upper");
+    let asked = upper.matches("doc_composition_kin_plain_upper(").count();
+    assert!(asked >= 2, "the far row and each hop follow the other chain without the exclusion, not {asked} of them:\n{upper}");
+    assert!(!upper.contains("docs_barred("), "{upper}");
+    let shown = judged.replace("judged by view_plain ", "");
+    let own = judged_plain("kin") + "  relation barring: doc via object doc->view_plain on id\n";
+    let shown = read(Kept { plain: &shown, own: &own, ..kept }.spec().replace(" + lent_barring", "").replace("(kin + kin_plain)", "kin"));
+    let shown = shown.replace("  relation lent_barring:", "  relation unused:");
+    let defs = compiled(&shown).unwrap_or_else(|e| panic!("{e}\n{shown}"));
+    assert!(!body(&defs, "doc_composition_lent_plain_upper").contains("doc_composition_kin_plain"), "without a judge it asks the chain that is shown");
+
+    let note = "object note {\n  table notes\n  scoped estate\n  relation of: doc via object doc->view_plain on doc_id\n  permission add = @scoped and of @rls maps insert\n}\n";
+    let own_wider = judged_plain("kin").replace(" + lent_barring", "").replace("held rules_held (every", "held rules_held (shared + every");
+    let checked = own.replace("  relation barring: doc via object doc->view_plain on id\n", "  check view_plain as doc_bars(id text)\n");
+    for (what, src, want) in [
+        (
+            "a chain asked without nothing",
+            read(Kept { plain: "followed for select judged by view_plain asks may_bar for select", ..kept }.spec()),
+            "is judged by view_plain for reading, but is asked `without` nothing",
+        ),
+        ("another object borrows the judge", read(Kept { beside: note, ..kept }.spec()), "relation \"of\" of object \"note\" asks view_plain"),
+        (
+            "a judge that is wider by a word of its own",
+            read(Kept { own: &own_wider, beside: note, ..kept }.spec()),
+            "asks view_plain too: only what an exception follows may",
+        ),
+        ("a check asks the judge", read(Kept { own: &checked, ..kept }.spec()), "asks view_plain too: only what an exception follows may"),
+        (
+            "the chain followed outside an exception",
+            read(kept.spec())
+                .replace("and lent) + (@slot(kind, \"kin\") and kin))) @rls maps", "and (lent + lent_plain)) + (@slot(kind, \"kin\") and kin))) @rls maps"),
+            "outside an exception",
+        ),
+    ] {
+        let err = refusal(what, &src);
+        assert!(err.contains(want), "{what}: {err}");
+    }
+
+    let gone = "  permission drop = some r in rules_live prefix \"drop.\" held rules_held (every s in rule_slots(rule) where role = \"require\" ((@slot(kind, \"edge\") and shared) + (@slot(kind, \"lend\") and dropped)) and none s in rule_slots(rule) where role = \"except\" (@slot(kind, \"lend\") and (dropped + dropped_plain))) @rls maps delete blind\n  require drop = not @excluded(barred, read) and @within(estate)\n  permission drop_plain = some r in rules_live prefix \"drop.\" held rules_held (every s in rule_slots(rule) where role = \"require\" ((@slot(kind, \"edge\") and shared) + (@slot(kind, \"lend\") and (dropped + dropped_plain))) and none s in rule_slots(rule) where role = \"except\" (@slot(kind, \"lend\") and dropped)) @rls predicate\n  unexcluded barred for drop_plain \"only an exception asks it\"\n  permission may_drop = @within(estate) @rls predicate\n  unexcluded barred for may_drop \"only an exception asks it\"\n";
+    let chain = |name: &str, says: &str| {
+        let hops = HOPS.replace("for select", "for delete");
+        format!("  relation {name}: member via composition doc_routes(below_id, above_id) where chain = \"drop\" slot field from param path trail along {hops} followed for delete {says}\n").replace(if says.is_empty() { " followed for delete " } else { "\0" }, "")
+    };
+    let own = chain("dropped", "") + &chain("dropped_plain", "judged by drop_plain asks may_drop for delete without barred") + gone;
+    let deletes = Kept { plain: "without barred", lent: "", own: &own, beside: "" };
+    let defs = compiled(&deletes.spec()).unwrap_or_else(|e| panic!("{e}\n{}", deletes.spec()));
+    let upper = body(&defs, "doc_composition_dropped_plain_upper");
+    assert!(!upper.contains("docs_barred("), "a delete's exception is judged so too, in a rule of its own:\n{upper}");
+}
+
+#[test]
+fn a_chain_for_exceptions_is_compared_with_one_for_exceptions() {
+    let both = |ordinary: &str, plain: &str| {
+        org(ordinary).replace(
+            &format!("where role = \"except\" (@slot(kind, \"lend\") and {ordinary})"),
+            &format!("where role = \"except\" (@slot(kind, \"lend\") and ({ordinary} + {plain}))"),
+        )
+    };
+    let own = |without: &str, rule: &str| {
+        format!(
+            "  relation next_plain: member via composition doc_routes(below_id, above_id) where chain = \"next\" slot field from param {without}\n  permission may_pass = {OPEN} and {rule} @rls predicate\n  require may_pass = not @excluded(barred, read)\n"
+        )
+    };
+    let two = own("without barred", &both("next_lent", "next_plain"));
+    let kept = Kept { plain: "without barred", lent: ASKS, own: &two, beside: "" };
+    compiled(&kept.spec()).unwrap_or_else(|e| panic!("{e}\n{}", kept.spec()));
+
+    let forgotten = own("without barred", &both("next_plain", "next_lent"));
+    let one = two.replace("(next_lent + next_plain)", "next_lent");
+    let hidden = "  relation hidden: doc_hiding via object doc_hiding->hides on id\n";
+    let hiding = "object doc_hiding {\n  table docs\n  scoped estate\n  unexcluded barred \"it says only what hides a document\"\n  permission hides = @within(estate) and @row(kind, \"kept\") @rls predicate\n}\n";
+    let fewer = two.clone() + hidden;
+    let fewer = Kept { plain: "without barred, hidden", own: &fewer, beside: hiding, ..kept }
+        .spec()
+        .replace("lent))) @rls maps select", "lent))) and not hidden @rls maps select");
+    for (what, src, want) in [
+        ("the exception without its own chain", Kept { own: &one, ..kept }.spec(), "admits a caller whom `require view` refuses"),
+        ("the chain of the exception where it lets in", Kept { own: &forgotten, ..kept }.spec(), "outside an exception"),
+        ("a chain that leaves out less", fewer, "admits a caller whom `require view` refuses"),
+    ] {
+        let err = refusal(what, &src);
+        assert!(err.contains(want), "{what}: {err}");
+    }
+}
+
+#[test]
 fn two_chains_over_one_table_and_slot_stand_for_nothing() {
     let twin = "  relation next_twin: member via composition doc_routes(below_id, above_id) where chain = \"twin\" slot field from param\n";
     let rule = format!("@within(estate) and @claim(\"act\", \"open\") and {} and {}", org("next_lent"), org("next_twin"));

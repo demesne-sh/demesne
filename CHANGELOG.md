@@ -1,5 +1,102 @@
 # Changelog
 
+## v23.0.0
+
+### A conditional listing says which names to ask about
+
+`<table>_accessors_conditional` gave every person it named NULL claims, though a claim, a
+`require` or an exclusion could still keep them out. For a named principal, NULL means the grant alone
+suffices. Two empty arrays (`'{}'`) mark a conditional entry. For a person, ask
+`<table>_admits` as that person. A role or a group name identifies the grant
+and cannot stand in for a person in that check. A reader that took every named row as somebody who can read
+should test `via_claim_keys IS NULL`. The policies are the same.
+
+### A listing names whom one side of an `and` names
+
+Where each side of an `and` also let in callers it couldn't name, such as
+`(owner + @claim("reads_all", "true")) and (not @row(kind, "draft") + checker)`, only somebody
+both sides named was listed. An owner who reads because the row isn't a draft was left out.
+They are listed now. A side that opens by a claim alone adds no names: its conditional row says
+who else reads. Where neither a name nor such a row stands for a way in, the listing has a row
+whose source is `unsaid`, with no principal and empty arrays.
+
+### A bar with no name in it leaves nobody else off a listing
+
+`grantee:read and not barred:read` lists the grantees the barred aren't among. Where the barred
+side had a row with no principal, such as a grant whose principal is NULL, the comparison was
+with a NULL and nobody at all was listed, though each grantee read the row. A row of that side
+that names nobody now takes nobody off.
+
+### A chain with no `path` reads the claims once a call
+
+The function that judges a composition's ancestors parsed the claims setting again for each
+claim its rule names. It now reads them all in one parse, and only when it has to judge: a call
+its memo answers reads none. The answers are the same. Chains with a `path` are written as
+before. See `docs/chains.md`.
+
+### A chain's `path` may say how many rows it has
+
+`path trail rows depth less 1 along ( … )` counts the rows the path's table holds for the key
+against the closure row's `depth`, less one. Where they differ, or `depth` is null, the path is
+undecided: the chain lets nobody in by that closure row, and an exception through it bars.
+Use it where the path's rows can fall behind the closure's. A spec that doesn't write `rows`
+emits what it did. `demesne_syntax::CompPath` has the new field `rows`. See `docs/chains.md`.
+
+### `demesne call` reads every function 22.0.0 writes
+
+It stopped at the first named block, `<<name>> BEGIN`, which 22.0.0 writes rules in, and at a
+`CASE`, and listed those functions as not read. It now enters both.
+
+### Stored conditions can be compared when their rows are gone
+
+`kept`, written last on a `via conditions` relation, writes a second function,
+`<object>_kept_<relation>_hold(p_terms jsonb, p_values jsonb)`. It compares conditions handed
+to it as JSON as the first compares the stored ones, and reads no table. A relation without the
+word is written as before. See `docs/via-conditions.md`. `ViaConditions` in the syntax crate has
+the field `kept`.
+
+### A rule that asks a borrow together stays in its policy
+
+Under `outline whole claim`, a large rule with a borrow `asked together in setting` went into
+a function, and the function asked of every row the setting names again for each row it
+judged. Such a rule stays in its policy now, where Postgres asks once a statement, and
+`demesne validate` names it. The answers are the same. See `docs/borrowing.md`.
+
+### Whether anything is excluded is asked by kind
+
+Where `outline whole claim` keeps a spec's rules, `<exclusion>_any` looked through every
+exclusion of the scope to see whether one names the caller, and a chain asks it for each row
+it judges above another. It now asks each kind of principal by itself, for the caller, the
+values their claims list or the groups they are in, so an index on the scope, the kind and the
+principal answers. Its answers are the same. See `docs/exclusions.md`.
+
+### A predicate may ask for a role wherever the caller stands
+
+`@holds(docs:read) @rls predicate anywhere` on a level's own object asks for a role at the row's
+own place without holding the row to the caller's claims, so a session that names no estate can
+be answered by the roles its person has in each. Every branch must ask a `@holds`, and the list
+in a `held claim` is never read. An object that is no level's own may ask `@holds(<permission>
+every <column> at <level>)` so. Where the role store has a `within claim`, the word must say what
+a session without it means: `absent refuses` or `absent counts`. See `docs/role-stores.md`.
+
+In Rust, add `anywhere: None` to existing `demesne_syntax::Perm` literals
+to keep the previous behaviour.
+
+### A hidden row can still count towards an exception
+
+A chain used only in an exception can say `without hidden`. The relation `hidden`
+then answers false at the far row and when the row's own rule judges a hop. This
+keeps an exception in force even when that relation hides the row from the caller.
+The name of an exclusion the object is `excluded by` can stand there too. A permission
+named by `@required_at` or `asks` still applies as written, and one that only exceptions
+ask may follow such a chain to let somebody in. Such a chain can be `judged by` a
+predicate that exceptions alone ask, for reading too. Validation
+rejects a chain used outside an exception, and a relation that can grant access, that a
+rule asks inside brackets or in `@session`, that is a grant asked by its access
+(`shut:read`), or that no rule the chain judges a row by asks.
+`demesne_syntax::ViaComposition` gains a `without` field. It is empty by default,
+as before. See [Chains](docs/chains.md).
+
 ## v22.0.1
 
 ### Large specs compile several times faster

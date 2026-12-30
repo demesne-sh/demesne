@@ -81,7 +81,7 @@ fn install(db: &mut Client, words: &str) {
     let one = defs.iter().find(|f| f.name == "shelf_can_keeping").expect("the question of one shelf");
     assert!(one.body.contains("CASE demesne_present"), "one shelf is asked by the tags it has, and the named ones by the whole rule: {}", one.body);
     db.batch_execute(&format!(
-        "DROP SCHEMA IF EXISTS {ROWS} CASCADE; DROP SCHEMA IF EXISTS {AUTH} CASCADE; CREATE SCHEMA {ROWS}; CREATE SCHEMA {AUTH};
+        "SELECT pg_advisory_lock(hashtext('{ROWS}')); DROP SCHEMA IF EXISTS {ROWS} CASCADE; DROP SCHEMA IF EXISTS {AUTH} CASCADE; CREATE SCHEMA {ROWS}; CREATE SCHEMA {AUTH};
          DO $$ BEGIN CREATE ROLE {CALLER} NOLOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$;
          SET search_path = {ROWS};
          CREATE TABLE shelves (id text PRIMARY KEY, estate_id text, keeper_id text, state text, tags text[]);

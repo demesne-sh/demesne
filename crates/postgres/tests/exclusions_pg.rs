@@ -299,13 +299,118 @@ fn the_gate_opens_for_whom_a_standing_exclusion_names_and_for_nobody_else() {
 #[test]
 #[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
 fn the_gate_that_answers_early_opens_for_the_same() {
-    let claims = (0..10).map(|n| format!(" and not @claim(\"c{n}\", \"no\")")).collect::<Vec<_>>().concat();
-    let spec = SPEC.replace("@scoped and on_doc and on_page", &format!("@scoped and on_doc and on_page{claims}"));
-    let mut db = connect_with(&format!("outline whole claim act except \"find\"\n{spec}"));
+    let mut db = connect_with(&kept_whole());
     let made: String =
         db.query_one("SELECT prosrc FROM pg_proc WHERE proname = 'barred_any' AND pronamespace = $1::text::regnamespace", &[&AUTH]).expect("the gate").get(0);
     assert_eq!(made.matches("RETURN false;").count(), 2, "somebody nobody named, and nothing excluded:\n{made}");
     the_gate_opens_for_whom_it_names(&mut db);
+}
+
+fn kept_whole() -> String {
+    let claims = (0..10).map(|n| format!(" and not @claim(\"c{n}\", \"no\")")).collect::<Vec<_>>().concat();
+    let small = "permission add  = @scoped @rls";
+    assert!(SPEC.contains(small), "the rule made large");
+    let spec = SPEC.replace(small, &format!("permission add  = @scoped{claims} @rls"));
+    format!("outline whole claim act except \"find\"\n{spec}")
+}
+
+/// Asked by kind or all at once, the gate gives one answer, whatever the claims say and don't.
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn the_gate_asked_by_kind_answers_as_the_one_that_looks_at_every_exclusion() {
+    let s = demesne_syntax::parse(&format!("definers schema \"{AUTH}\"\ntables schema \"{ROWS}\"\n{SPEC}")).expect("the spec parses");
+    let mut plain = demesne_emit_sql::Sql::new(&s).emit_definers().expect("the definers compile");
+    plain.retain(|f| f.name == "barred_any");
+    plain[0].name = "barred_any_plain".to_owned();
+    assert!(plain[0].body.contains(" ? x.who_id::text"), "the one that looks at every exclusion: {}", plain[0].body);
+    let mut db = connect_with(&kept_whole());
+    db.batch_execute(&format!("{}\nGRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA {AUTH} TO {CALLER};", demesne_emit_sql::definers_sql(&plain))).expect("both gates");
+    let held = [
+        r#""teams_held":["t1"],"crews_held":["c1"]"#,
+        r#""teams_held":[],"crews_held":[]"#,
+        r#""teams_held":["t2","t1","t1",null],"crews_held":["c2"]"#,
+        r#""teams_held":[1,"t2",["t1"],{"t1":1},true],"crews_held":[7,1.5]"#,
+        r#""teams_held":null,"crews_held":[]"#,
+        r#""crews_held":[]"#,
+        r#""teams_held":[]"#,
+        r#""teams_held":"t1","crews_held":[]"#,
+        r#""teams_held":{"t1":1},"crews_held":7"#,
+        r#""teams_held":["","it's","a\"b","\\"],"crews_held":[]"#,
+    ];
+    let who = [
+        r#""sub":"ann","estate_id":"e1","#,
+        r#""sub":"bob","estate_id":"e1","#,
+        r#""sub":"ann","estate_id":"e2","#,
+        r#""sub":"ann","#,
+        r#""sub":null,"estate_id":"e1","#,
+        r#""estate_id":"e1","#,
+    ];
+    let whom = [
+        NAMED,
+        ("staff", "bob"),
+        ("team", "t1"),
+        ("team", "t2"),
+        ("team", "1"),
+        ("team", ""),
+        ("team", "it''s"),
+        ("team", "a\"b"),
+        ("team", "\\"),
+        ("crew", "c1"),
+        ("crew", "7"),
+        ("guild", "s1"),
+        ("guild", "s2"),
+        ("guild", "s3"),
+        ("club", "ann"),
+    ];
+    let rests = [
+        "'e1', NULL, NULL, true, true",
+        "'e1', now() + interval '1 hour', 'p2', false, true",
+        "'e1', now() - interval '1 second', NULL, true, true",
+        "'e2', NULL, NULL, true, true",
+    ];
+    let mut told = [0, 0];
+    let mut both = |bars: &[Bar], claims: &str| {
+        let mut tx = db.transaction().expect("a transaction");
+        for b in bars {
+            tx.batch_execute(&b.insert()).expect("the exclusion");
+        }
+        as_caller(&mut tx, claims);
+        let row = tx.query_one(&format!("SELECT {AUTH}.barred_any(), {AUTH}.barred_any_plain()"), &[]).expect("both answers");
+        let (by_kind, plain) = (row.get::<_, Option<bool>>(0), row.get::<_, Option<bool>>(1));
+        let said: Vec<String> = bars.iter().map(Bar::insert).collect();
+        assert_eq!(by_kind, plain, "{claims} under {said:?}");
+        told[usize::from(by_kind == Some(true))] += 1;
+        tx.rollback().expect("rollback");
+    };
+    for claims in who.iter().flat_map(|who| held.map(|held| format!("{{{who}{held}}}"))) {
+        both(&[], &claims);
+        for (who, rest) in whom.into_iter().flat_map(|who| rests.map(|rest| (who, rest))) {
+            both(&[bar(THE_DOC, who).with(rest)], &claims);
+        }
+        both(&[bar(THE_DOC, ("club", "ann")), bar(THE_DOC, ("team", "t2")), bar(THE_DOC, ("guild", "s1")).with(rests[2])], &claims);
+    }
+    assert!(told.iter().all(|n| *n > 100), "the gate opened and stayed shut: {told:?}");
+}
+
+/// The gate: the caller's own names go to the index, so what a project excludes of others costs nothing.
+#[test]
+#[ignore = "needs DEMESNE_PG_URL; run with -- --ignored"]
+fn an_index_answers_the_gate_for_every_kind() {
+    let mut db = connect_with(&kept_whole());
+    let made: String =
+        db.query_one("SELECT prosrc FROM pg_proc WHERE proname = 'barred_any' AND pronamespace = $1::text::regnamespace", &[&AUTH]).expect("the gate").get(0);
+    let asked = made.trim_end().rsplit_once("  RETURN ").and_then(|(_, rest)| rest.strip_suffix(";\nEND")).unwrap_or_else(|| panic!("{made}"));
+    db.batch_execute(&format!(
+        "CREATE INDEX ON {ROWS}.bars (estate_id, who, who_id);
+         INSERT INTO {ROWS}.bars (what, what_id, who, who_id, estate_id, stops_read, stops_write)
+           SELECT 'doc', 'd1', k, 'other' || n, 'e1', true, true FROM unnest(ARRAY['staff', 'team', 'crew', 'guild']) k, generate_series(1, 2000) n;
+         ANALYZE {ROWS}.bars; SET enable_seqscan = off;"
+    ))
+    .expect("many exclusions of others");
+    db.execute("SELECT set_config('request.jwt.claims', $1, false)", &[&ANN]).expect("the claims");
+    let plan: Vec<String> = db.query(&format!("EXPLAIN SELECT {asked}"), &[]).unwrap_or_else(|e| panic!("{e}: {asked}")).iter().map(|row| row.get(0)).collect();
+    let by_principal = plan.iter().filter(|line| line.contains("Index Cond:") && line.contains("who_id")).count();
+    assert_eq!(by_principal, 4, "one look for each kind:\n{}", plan.join("\n"));
 }
 
 fn the_gate_opens_for_whom_it_names(db: &mut Client) {

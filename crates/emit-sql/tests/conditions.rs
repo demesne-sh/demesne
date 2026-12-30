@@ -1,4 +1,4 @@
-use demesne_emit_sql::{GenFn, Sql};
+use demesne_emit_sql::{Execute, GenFn, Sql};
 
 const HEAD: &str = "topology { level estate }\nsubject member { anchor estate; reach self; identifies sub; roles none; binds owner }\n";
 const RELATIONS: &str = "  relation owner: member via owner_id\n  relation named: member via edge doc_edges(principal_id, object_id) key rule_id\n  relation fits: member via conditions doc_terms(object_id, term, op) values (num, txt, at) on id from claim facts\n  relation matches: member via conditions rule_terms(object_id, term, op) values (num, txt, at, list, lat, lng) key rule_id on id from claim facts\n";
@@ -32,6 +32,38 @@ fn the_policy_passes_the_row_the_element_and_the_callers_values_read_once() {
     assert_eq!(get("doc_fits_hold").sig(), "p_object text, p_values jsonb");
     assert_eq!(get("doc_matches_hold").sig(), "p_object text, p_key text, p_values jsonb");
     assert_eq!(defs.iter().filter(|d| d.name == "demesne_instant").count(), 1, "one instant parser for the spec");
+}
+
+#[test]
+fn kept_writes_a_second_function_that_compares_the_conditions_handed_to_it() {
+    let cases = |body: &str| body.split_once("LOOP\n").expect("the loop").1.to_string();
+    let plain = spec("", VIEW);
+    let (_, without) = emitted(&plain);
+    assert!(without.iter().all(|d| !d.name.contains("_kept_")), "only where the relation says so");
+    for (relation, counted) in [("fits", ""), ("matches", ""), ("matches", " nonempty")] {
+        let line = plain.lines().find(|l| l.contains(&format!("relation {relation}:"))).expect("the relation");
+        let (_, plain_defs) = emitted(&plain.replace(line, &format!("{line}{counted}")));
+        let (_, defs) = emitted(&plain.replace(line, &format!("{line}{counted} kept")));
+        let (stored, handed) = (format!("doc_{relation}_hold"), format!("doc_kept_{relation}_hold"));
+        let others: Vec<&GenFn> = defs.iter().filter(|d| d.name != handed).collect();
+        assert_eq!(others.len() + 1, defs.len(), "{relation}{counted}: one function more");
+        assert!(
+            others.iter().map(|d| (&d.name, &d.body)).eq(plain_defs.iter().map(|d| (&d.name, &d.body))),
+            "{relation}{counted}: the others are as they were"
+        );
+        let instant = plain_defs.iter().find(|d| d.name == "demesne_instant").expect("the instant parser");
+        assert_eq!(instant.execute, Execute::Revoked, "nobody calls it but the function of the stored ones");
+        let get = |name: &str| defs.iter().find(|d| d.name == name).unwrap_or_else(|| panic!("no {name}"));
+        let kept = get(&handed);
+        assert_eq!(kept.sig(), "p_terms jsonb, p_values jsonb");
+        assert!(kept.create_sql().contains("SECURITY INVOKER"), "{}", kept.create_sql());
+        assert_eq!(kept.execute, Execute::Public, "the application calls it");
+        assert_eq!(get("demesne_instant").execute, Execute::Public, "with its caller's rights, so what it calls is the caller's to run");
+        let table = if relation == "fits" { "doc_terms" } else { "rule_terms" };
+        let read = "BEGIN\n  IF p_terms IS NULL OR jsonb_typeof(p_terms) <> 'array' THEN\n    RETURN NULL;\n  END IF;\n  FOR c IN SELECT s.* FROM jsonb_populate_recordset(NULL::";
+        assert!(kept.body.contains(&format!("{read}{table}, p_terms) s LOOP\n")), "{}", kept.body);
+        assert_eq!(cases(&kept.body), cases(&get(&stored).body), "{relation}{counted}: compared as the stored ones are");
+    }
 }
 
 #[test]

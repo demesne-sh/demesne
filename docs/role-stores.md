@@ -84,6 +84,68 @@ read through a role's name, or a membership test, and the access listings name
 whoever the assignments admit, so they may name more callers than a policy
 admits, never fewer.
 
+## A role asked where the row is, wherever the caller stands
+
+`@holds` asks for a role at the row's own scope, and the permission it stands in also holds the
+row to the caller's claims. A session that names no estate therefore passes none, though the
+person may hold a role in several. Someone opening an invitation from their inbox is such a
+caller. `@rls predicate anywhere` leaves that hold out:
+
+```demesne spec
+topology { level platform virtual level estate parent platform level space parent estate }
+vocabulary staff { permission docs:read permission docs:write }
+rolestore staff {
+  assignments role_grants
+  subject     grantee_id
+  scope       estate_id space_id
+  rolejoin    role_id roles id key
+  permissions permissions
+  within claim only_verbs
+}
+subject staff { anchor estate; reach descendants; identifies sub; roles configurable staff; binds admin }
+
+object space {
+  table spaces
+  level space
+  scoped estate > space
+  permission view   = @holds(docs:read) @rls maps select
+  permission placed = @holds(docs:read) @rls predicate anywhere absent refuses
+}
+
+object letter {
+  table letters
+  scoped platform
+  relation placed: staff via object space->placed on space_id
+  permission view = placed @rls maps select
+}
+```
+
+A letter is read by whoever holds a role with `docs:read` at its space, or at that space's
+estate. The space's own row says which estate that is, so a plain `@holds` may be asked so only
+by an object that is a level's own (`level <name>`). Any object may ask
+[`@holds(<permission> every <column> at <level>)`](array-permissions.md) anywhere: it looks each
+listed place up, and passes only where every one lies in the row's own scope and the caller holds
+the permission there.
+
+- **Only roles count.** The list in a `held claim` was made for the place the session stands at,
+  and is never asked.
+- **Every branch needs a `@holds`**, not under a `not`. Beside it a branch may ask `@row`,
+  `@claim`, `@kind` and `@within`. Anything else is refused.
+- **`absent` is required where the store has a `within claim`.** A session without that claim
+  narrows nothing, and here no claim holds it to one place either. `absent refuses` makes the
+  predicate false for it. `absent counts` lets its roles count whole.
+- **Borrow it plainly**, with no `for`, and never under a `not`. It binds no level for an
+  `admit … at`, since the row it asks may lie in another estate.
+
+**A credential held to certain places must be asked for them.** A token made for one space may
+act for a person with roles in many, and this predicate asks the person's roles alone. If a claim
+of yours says which places a session is held to, the rule that borrows the predicate has to test
+it too.
+
+**A role above every estate counts at every row.** An assignment whose scope columns are all
+NULL reaches each space there is, so its holder passes everywhere. If those people aren't meant,
+keep them out in the rule that borrows the predicate.
+
 ## A role store whose roles have forms
 
 A role's definition, its name and its permissions, can exist in more than one

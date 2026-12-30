@@ -1,13 +1,13 @@
 use crate::Error;
 use crate::ast::{
-    Admit, ArgSrc, Beneath, Builtin, Changelog, ClaimProof, ClaimsAccessor, Closure, ClosureBase, CompPath, Comparison, Counted, Covered, DeclaredScope,
-    DeclaredSource, ElementsAnswer, ElementsExcept, ElementsFn, ExcludedBy, ExcludedKind, ExcludedScopes, ExcludedUse, Exclusion, ExportParameter, Extension,
-    External, ExternalArg, FarEndAsk, FieldRule, FieldScopeEntry, FieldScopes, Gate, GivenValue, Grant, GrantAdmits, GrantAnyone, GrantHeld, GrantRole,
-    GrantScope, GrantUse, Guard, GuardOp, Implication, KeptAt, Level, Marker, MarkerClosure, MarkerLend, Matching, Membership, Nearest, Object, PassedOn, Perm,
-    PermNode, PermissionExport, PointCheck, Pos, Preset, Probe, ProbeAnswer, ProcEntry, Procedures, Projection, Quantifier, Relation, RelationKind, Repr,
-    Require, RequiredOf, RoleForm, RoleStore, SessionRel, SomeScope, Spec, Subject, Taken, Template, Term, TermKind, TextLanguage, Through, Topology,
-    TrackOwner, Unexcluded, UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant, ViaGroup, ViaMemberIn, ViaObject,
-    Vocabulary, WindowColumn,
+    AbsentList, Admit, Anywhere, ArgSrc, Beneath, Builtin, Changelog, ClaimProof, ClaimsAccessor, Closure, ClosureBase, CompPath, Comparison, Counted, Covered,
+    DeclaredScope, DeclaredSource, ElementsAnswer, ElementsExcept, ElementsFn, ExcludedBy, ExcludedKind, ExcludedScopes, ExcludedUse, Exclusion,
+    ExportParameter, Extension, External, ExternalArg, FarEndAsk, FieldRule, FieldScopeEntry, FieldScopes, Gate, GivenValue, Grant, GrantAdmits, GrantAnyone,
+    GrantHeld, GrantRole, GrantScope, GrantUse, Guard, GuardOp, Implication, KeptAt, Level, Marker, MarkerClosure, MarkerLend, Matching, Membership, Nearest,
+    Object, PassedOn, PathRows, Perm, PermNode, PermissionExport, PointCheck, Pos, Preset, Probe, ProbeAnswer, ProcEntry, Procedures, Projection, Quantifier,
+    Relation, RelationKind, Repr, Require, RequiredOf, RoleForm, RoleStore, SessionRel, SomeScope, Spec, Subject, Taken, Template, Term, TermKind,
+    TextLanguage, Through, Topology, TrackOwner, Unexcluded, UngovEntry, Ungoverned, ViaClosure, ViaColumn, ViaComposition, ViaConditions, ViaEdge, ViaGrant,
+    ViaGroup, ViaMemberIn, ViaObject, Vocabulary, WindowColumn,
 };
 use crate::ast::{BarredClaim, Outline};
 use crate::lexer::{Tok, Token, is_plain_identifier, lex, lex_from};
@@ -1196,7 +1196,23 @@ impl Parser {
         self.expect_kw("claim")?;
         let claim = self.ident()?;
         let counted = if self.accept_kw("nonempty") { Counted::AtLeastOne } else { Counted::AnyNumber };
-        Ok(Repr::Conditions(ViaConditions { table, object_col, term_col, op_col, num_col, txt_col, at_col, list_col, point_cols, key, on, claim, counted }))
+        let kept = self.accept_kw("kept");
+        Ok(Repr::Conditions(ViaConditions {
+            table,
+            object_col,
+            term_col,
+            op_col,
+            num_col,
+            txt_col,
+            at_col,
+            list_col,
+            point_cols,
+            key,
+            on,
+            claim,
+            counted,
+            kept,
+        }))
     }
 
     fn parse_slot_binding(&mut self) -> PResult<Option<(String, String)>> {
@@ -1238,6 +1254,13 @@ impl Parser {
         if self.accept_kw("asks") {
             vc.asks = self.parse_far_end_asks()?;
         }
+        if self.accept_kw("without") {
+            vc.without.push(self.ident()?);
+            while self.peek() == Tok::Comma {
+                self.advance();
+                vc.without.push(self.ident()?);
+            }
+        }
         Ok(Repr::Composition(vc))
     }
 
@@ -1257,7 +1280,7 @@ impl Parser {
     fn parse_comp_path(&mut self) -> PResult<CompPath> {
         let mut cols = Vec::new();
         let first = self.ident()?;
-        if self.is_kw("along") {
+        if self.is_kw("along") || self.at_path_rows() {
             cols.push((String::new(), first));
         } else {
             cols.push((first, self.ident()?));
@@ -1267,6 +1290,7 @@ impl Parser {
                 cols.push((op, self.ident()?));
             }
         }
+        let rows = self.at_path_rows().then(|| self.parse_path_rows()).transpose()?;
         self.expect_kw("along")?;
         if self.depth == MAX_NESTING {
             return Err(self.err(format!("parentheses nest more than {MAX_NESTING} deep")));
@@ -1276,7 +1300,24 @@ impl Parser {
         let along = self.parse_perm_union()?;
         self.depth -= 1;
         self.expect(Tok::RParen)?;
-        Ok(CompPath { cols, along })
+        Ok(CompPath { cols, rows, along })
+    }
+
+    /// Whether a path's `rows <column>` starts here, and not a path column that is itself named `rows`.
+    fn at_path_rows(&self) -> bool {
+        self.is_kw("rows") && self.toks.get(self.i + 1).is_some_and(|t| t.kind == Tok::Ident) && !self.next_is_kw("along")
+    }
+
+    fn parse_path_rows(&mut self) -> PResult<PathRows> {
+        self.expect_kw("rows")?;
+        let col = self.ident()?;
+        let less = if self.accept_kw("less") {
+            let n = self.expect(Tok::Int)?;
+            n.lit.parse().map_err(|e| Error::at(n.line, format!("less {}: {e}", n.lit)))?
+        } else {
+            0
+        };
+        Ok(PathRows { col, less })
     }
 
     fn parse_repr_closure(&mut self) -> PResult<Repr> {
@@ -1503,6 +1544,19 @@ impl Parser {
         Ok(ArgSrc::Col(self.ident()?))
     }
 
+    fn parse_absent_list(&mut self) -> PResult<Option<AbsentList>> {
+        if !self.accept_kw("absent") {
+            return Ok(None);
+        }
+        if self.accept_kw("refuses") {
+            return Ok(Some(AbsentList::Refuses));
+        }
+        if self.accept_kw("counts") {
+            return Ok(Some(AbsentList::Counts));
+        }
+        Err(self.err(format!("expected `refuses` or `counts` after `absent`, got {}", self.got())))
+    }
+
     fn parse_object_perm(&mut self) -> PResult<Perm> {
         let pos = self.pos();
         self.advance();
@@ -1515,7 +1569,7 @@ impl Parser {
             self.advance();
             layers.push(self.ident()?);
         }
-        let mut pm = Perm { verb, tree, layers, maps: None, guard: None, self_check: None, predicate_only: false, blind: false, pos };
+        let mut pm = Perm { verb, tree, layers, maps: None, guard: None, self_check: None, predicate_only: false, anywhere: None, blind: false, pos };
         if self.accept_kw("maps") {
             match self.peek() {
                 Tok::Ident | Tok::PermKey => pm.maps = Some(self.advance().lit),
@@ -1527,6 +1581,9 @@ impl Parser {
         pm.blind = self.accept_kw("blind");
         if self.accept_kw("predicate") {
             pm.predicate_only = true;
+            if self.accept_kw("anywhere") {
+                pm.anywhere = Some(Anywhere { absent: self.parse_absent_list()? });
+            }
         }
         if self.accept_kw("guard") {
             let gpos = self.pos();

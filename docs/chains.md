@@ -32,6 +32,23 @@ rows through `<table>_along_<key>`, which returns only the columns paths read.
 Only the chain calls it, so no caller may run it, and a table of hops may hold
 a tenant's rows.
 
+**`rows <column> less <n>`: a path that says how many rows it has.** An `every`
+over no rows holds, so a closure row whose hops were lost, or not written yet,
+would let its whole path through. Where the closure keeps how many steps a
+route has, name the column after the path:
+
+```
+path trail rows depth less 1 along ( … )
+```
+
+The path then has as many rows in its table as `depth` says, less one: a route of one
+step passes through nobody, and one of three passes through two. All the rows
+the table holds for the key are counted, whatever a `where` in the brackets
+leaves out, so the brackets may read one table only. When the numbers agree the
+brackets are asked as before. When there are fewer rows, or more, or the column
+is null, the path is undecided: the chain lets nobody in by that closure row,
+and an exception through it bars. Without `rows` nothing is counted.
+
 **A hop the claim decides.** `@slot(rule held rules_held)` is one array test,
 with no lookup.
 
@@ -185,6 +202,57 @@ permission may_pass_read = @within(estate) and some r in rules_live … next_len
   composition is followed for, a write's reading included: a write's far end is
   shown to read only where what it is asked shows what reading asks.
 
+**`without`: an exception that goes on barring.** A rule may keep a row from somebody
+who would read it, by a relation it asks under a `not`:
+
+```
+permission view = readable and not hidden   @rls maps select
+```
+
+An exception that bars whoever reads a far row then lets them in as soon as that row
+is hidden from them. A chain for the exception alone can be asked without the relation:
+
+```
+relation lent_plain: member via composition doc_routes(below_id, above_id) where chain = "lent" slot field from param
+    path trail along ( … )
+    asks may_pass_read for select
+    without hidden
+```
+
+`hidden` then answers no at the far row and wherever a hop is judged by the row's own
+rule. The name of an exclusion the object is `excluded by` can stand there too: each
+`@excluded` of it then keeps out nobody at those rows, so to be kept from one row never
+lets anybody into another. Everything else is asked as it is written: the permission a hop asks by
+`@required_at`, the one the composition `asks` at the far row, one that a relation asks
+of the same row (`via object doc->shown on id`), and all that these follow. An exception
+whose far row is itself read through another stops barring where any of them asks
+`hidden`, so write those for the exception too: a chain of one step more, `without
+hidden`, and a permission for the far row that follows it. Such a chain may let somebody
+in inside an `@rls predicate` that exceptions alone ask. Everything that asks the
+predicate is then a chain with a `without`, at the far row or at a hop, or a relation of
+the object that such predicates alone use. Whatever else asks it, a check or another
+object say, is named and refused.
+
+What a chain with a `without` `asks` is held to the `require` with the same names left
+out, and to all else it says. There a chain `without` something and the one it stands
+beside count as one step, once the permission names the first. Everywhere else a chain
+`without` something stands only for one asked without no more than it is.
+
+It is refused where:
+
+- a rule follows the chain outside an exception;
+- the relation lets somebody in, or shares its name with an exclusion;
+- a rule asks the relation inside brackets or in `@session`;
+- a rule asks the relation, a grant, by its access (`shut:read`): name the exception
+  as a relation of its own;
+- no rule that the chain judges a row by asks the relation: neither the permission it
+  is `judged by`, or else the one mapped to the operation, nor its `require`, nor what
+  the markers are lent to.
+
+A permission that holds such an exception admits fewer callers, so a rule
+that asks that permission under a `not` admits more. An exception is a `none`, or a `@slot` whose value the
+`where` of its `every` leaves out.
+
 **`never passed on`: a relation that lets in at the row and lends nothing on.** A
 composition asks the far row's own rule, so whatever lets a caller into that row lets
 them into what borrows from it. Where one way in is for the row alone, say so:
@@ -269,6 +337,12 @@ Under a `not` or inside a `none`, there or where the predicate is borrowed, it i
 upper bound, so who can't be judged is kept out. A hop marked for the other operation is judged
 by that operation's own permission. A grant that confers the operation counts at the far row
 and at a hop as it does in any chain.
+
+A chain asked `without` something can be `judged by` a permission for reading too
+(`followed for select`), and any rule may follow it in an exception. The far row and each
+hop marked for the operation are asked that permission in place of the one mapped to it,
+so a rule there that needs two chains can find the second `without` the same names. Only
+what an exception follows may ask the permission.
 
 **`on <column> or <key>`: a row asked by the routes of another.** A closure's rows are
 often filed by the record alone, and a version or a copy of it has none. Such a row
@@ -363,8 +437,21 @@ statement, which Postgres evaluates the first time the judgment reaches it and
 not at all if it never does; a read named once stays where it is. So a judgment
 reads nothing it would not have read before, raises only where it did, and a
 rule that admits on its first branch never parses a setting its later branches
-ask. The claims' own fields are read inline as before, and the policies are
-unchanged.
+ask.
+
+A chain with no `path` reads the claims once a call. Each claim a rule names was
+a sub-select that parsed the whole claims setting again, so a judgment that asks
+fifty claims could parse them fifty times. Its function now reads every claim it
+names into a record with one `json_to_record`, or `jsonb_to_record` where the
+claims are cast so, and only when a call has to judge an ancestor: a call the
+memo answers reads none. A claim that is missing, null, a list, an object or
+written twice reads as it did, and claims that are no JSON object hold none, as
+before. Claims that are not JSON at all raise as they did, though now whenever
+the function judges, where a rule that admitted before it named a claim read
+none; under the `json` cast so does a name or a value anywhere in them that
+holds `\u0000`, which raised only where a rule read it. A claim whose name is longer than the 63 bytes Postgres keeps of a column's
+name is still read where the rule names it, and so is every claim of a chain with
+a `path`. The policies are unchanged.
 
 A judgment that admits on an early arm starts only the plan of the arms before
 it. Postgres starts every sub-select of a statement when the statement starts,

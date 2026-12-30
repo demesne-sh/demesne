@@ -1,5 +1,5 @@
 use crate::Sql;
-use crate::chains::{asked_by, kind_filter, path_col};
+use crate::chains::{asked_by, judged_as, kind_filter, path_col};
 use crate::genfn::{Execute, GenFn, Language, Param};
 use crate::hoist::Hoist;
 use crate::rls::{Virtual, leaf};
@@ -120,11 +120,11 @@ END"
     }
 
     fn shown_through(&self, Followed { obj, relation, chain, by_slot }: &Followed<'_>, virt: &Virtual) -> R<String> {
-        let (table, pk, hoist) = (&obj.table, obj.pk(), Hoist::default());
+        let (table, pk, hoist, judged) = (&obj.table, obj.pk(), Hoist::default(), judged_as(obj, relation));
         let level = if chain.path.is_some() { obj.nested.unwrap_or(0) } else { 0 };
         let far = hoist.once_a_query(|| {
             let judge = self.judged(level.checked_sub(1), false).hoisting(&hoist);
-            let admits = judge.far_row_admits((obj, relation, chain), level, "select", virt)?;
+            let admits = judge.far_row_admits((&judged, relation, chain), level, "select", virt)?;
             Ok::<_, String>(format!(
                 "{table}.{pk} AS demesne_ancestor FROM {table} WHERE {table}.{pk} = ANY (ARRAY(SELECT r.demesne_ancestor FROM {ROUTES} r)) AND {admits}"
             ))
@@ -141,18 +141,32 @@ END"
             None => (String::new(), String::new(), String::new()),
             Some(path) => {
                 let column = path_col((obj, relation), path, "select")?;
+                let (said, asked, beside, all) = match &path.rows {
+                    Some(rows) => (
+                        format!(", e.{}::bigint AS demesne_said", rows.col),
+                        ", r.demesne_said",
+                        ", p.demesne_said",
+                        format!(
+                            "(r.demesne_path, r.demesne_said) IN (SELECT p.demesne_path, p.demesne_said FROM {PATHS} p WHERE p.demesne_path IS NOT NULL) OR (r.demesne_path IS NULL AND r.demesne_said IN (SELECT p.demesne_said FROM {PATHS} p WHERE p.demesne_path IS NULL))"
+                        ),
+                    ),
+                    None => (
+                        String::new(),
+                        "",
+                        "",
+                        format!(
+                            "r.demesne_path IN (SELECT p.demesne_path FROM {PATHS} p WHERE p.demesne_path IS NOT NULL) OR (r.demesne_path IS NULL AND EXISTS (SELECT 1 FROM {PATHS} p WHERE p.demesne_path IS NULL))"
+                        ),
+                    ),
+                };
                 let hops = hoist.once_a_query(|| {
                     let judge = self.judged(None, false).hoisting(&hoist);
-                    let holds = judge.path_node((obj, relation), &path.along, "p.demesne_path", (level, "select"), virt)?;
-                    Ok::<_, String>(format!("p.demesne_path FROM (SELECT DISTINCT r.demesne_path FROM {ROUTES} r WHERE {seen}) p WHERE ({holds})"))
+                    let holds = judge.path_holds((&judged, relation), path, ("p.demesne_path", "p.demesne_said"), (level, "select"), virt)?;
+                    Ok::<_, String>(format!(
+                        "p.demesne_path{beside} FROM (SELECT DISTINCT r.demesne_path{asked} FROM {ROUTES} r WHERE {seen}) p WHERE ({holds})"
+                    ))
                 })?;
-                (
-                    format!(", e.{column}::text AS demesne_path"),
-                    format!(" {PATHS} AS MATERIALIZED {hops},"),
-                    format!(
-                        " AND (r.demesne_path IN (SELECT p.demesne_path FROM {PATHS} p WHERE p.demesne_path IS NOT NULL) OR (r.demesne_path IS NULL AND EXISTS (SELECT 1 FROM {PATHS} p WHERE p.demesne_path IS NULL)))"
-                    ),
-                )
+                (format!(", e.{column}::text AS demesne_path{said}"), format!(" {PATHS} AS MATERIALIZED {hops},"), format!(" AND ({all})"))
             }
         };
         let slot = chain.slot.as_ref().filter(|_| *by_slot).map(|(column, _)| format!(", e.{column}::text AS demesne_slot")).unwrap_or_default();

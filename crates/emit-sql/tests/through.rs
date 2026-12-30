@@ -203,3 +203,19 @@ fn a_set_is_asked_only_where_a_row_it_leaves_out_is_refused() {
         );
     }
 }
+
+/// The many-row form of a chain for exceptions is cut as its one-row form is, whether or not an answer rests on it.
+#[test]
+fn a_set_asked_of_a_chain_for_exceptions_leaves_out_what_the_chain_does() {
+    let hiding = "  relation locked: member via locked_id\n";
+    let src = keyed(KEYED)
+        .replace("chain = \"lent\"\n", &format!("chain = \"lent\" slot field from param\n  relation lent_plain: member via composition doc_routes(below_id, above_id) where chain = \"lent\" slot field from param without locked\n{hiding}"))
+        .replace(
+            "@scoped and (owner + lent)",
+            "@scoped and not locked and (owner + some r in rules_live held rules_held (every s in rule_slots(rule) where role = \"require\" (@slot(kind, \"lend\") and (lent + (@slot(role, \"except\") and lent_plain))) and none s in rule_slots(rule) where role = \"except\" (@slot(kind, \"lend\") and (lent + (@slot(role, \"except\") and lent_plain)))))",
+        );
+    let defs = compiled(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    let (whole, cut) = (made(&defs, "doc_composition_lent_among"), made(&defs, "doc_composition_lent_plain_among"));
+    assert!(cut.body.contains("owner_id"), "{}", cut.body);
+    assert!(whole.body.contains("locked_id") && !cut.body.contains("locked_id"), "{}", cut.body);
+}

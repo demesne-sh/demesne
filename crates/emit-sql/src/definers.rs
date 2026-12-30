@@ -2,13 +2,13 @@ use crate::Sql;
 use crate::chains::asked_by;
 use crate::error::Error;
 use crate::genfn::{
-    Arg, Before, Bound, Calls, Execute, GenFn, Language, Param, Volatility, binds_every, definer_call, grant_edge_exists, order_by_calls, render,
+    Arg, Before, Bound, Calls, Execute, GenFn, Language, Param, Security, Volatility, binds_every, definer_call, grant_edge_exists, order_by_calls, render,
 };
 use crate::one_plan::{self, WalkedFromTheClaims};
 use crate::own_key::OwnKey;
 use crate::rls::{
-    Virtual, along_fn, declared_fn, grants_asked_of, held_fn, keyed_edge_fn, membership_fn, nearest_own_fn, owner_col_present_pub, platform_role_fn,
-    scopes_its_level,
+    Virtual, along_fn, declared_fn, grants_asked_of, held_fn, kept_conditions_fn, keyed_edge_fn, membership_fn, nearest_own_fn, owner_col_present_pub,
+    platform_role_fn, scopes_its_level,
 };
 use crate::rules_beside::RulesBeside;
 use crate::stops::Stops;
@@ -101,6 +101,59 @@ fn classify_and_kid(k: &PermNode) -> AndKid<'_> {
             _ => AndKid::Positive(k),
         },
     }
+}
+
+/// The test of the row under which `n` lets in everybody who stands where the row is, or `None` where no part of `n` does
+/// that by the row alone.
+fn lets_in_everybody(n: &PermNode) -> Option<String> {
+    let of_the_row = |t: &Term| matches!(t.builtin(), "row" | "clock") || t.mode_scope().is_empty();
+    if let Some(cond) = row_condition(n) {
+        return n.leaves().into_iter().all(|t| of_the_row(t) && t.slot_test().is_none() && t.element_prefix().is_none()).then_some(cond);
+    }
+    match n {
+        PermNode::Leaf(t) => matches!(t.builtin(), "within" | "scoped" | "public").then(|| "true".to_string()),
+        PermNode::Not(_) => None,
+        PermNode::Or(kids) => {
+            let open: Vec<String> = kids.iter().filter_map(lets_in_everybody).map(|cond| format!("({cond})")).collect();
+            (!open.is_empty()).then(|| open.join(" OR "))
+        }
+        PermNode::And(kids) => {
+            let open = kids.iter().map(lets_in_everybody).collect::<Option<Vec<String>>>()?;
+            Some(open.iter().map(|cond| format!("({cond})")).collect::<Vec<_>>().join(" AND "))
+        }
+    }
+}
+
+/// Whether each way in through `n` goes by a borrow, whose own conditional rows the listing takes.
+fn takes_a_borrows_rows(n: &PermNode, rels: &Rels) -> bool {
+    match n {
+        PermNode::Leaf(t) => rels.get(t.ident()).is_some_and(|r| matches!(r.repr, Repr::Object(_))),
+        PermNode::Not(_) => false,
+        PermNode::And(kids) => kids.iter().any(|k| takes_a_borrows_rows(k, rels)),
+        PermNode::Or(kids) => kids.iter().all(|k| takes_a_borrows_rows(k, rels)),
+    }
+}
+
+fn on_the_row(obj: &Object, cond: &str) -> String {
+    format!("EXISTS (SELECT 1 FROM {} WHERE {} = p_id AND {cond})", obj.table, obj.pk())
+}
+
+fn among(listing: &str) -> String {
+    format!("(a.principal_kind, a.principal_id) IN (SELECT b.principal_kind, b.principal_id FROM ({listing}) b(source, principal_kind, principal_id, access))")
+}
+
+/// Whom `listing` doesn't name. A row of it with no principal names nobody, and beside one no name would be known to be left out.
+fn not_among(listing: &str) -> String {
+    format!(
+        "(a.principal_kind, a.principal_id) NOT IN (SELECT b.principal_kind, b.principal_id FROM ({listing}) b(source, principal_kind, principal_id, access) WHERE b.principal_kind IS NOT NULL AND b.principal_id IS NOT NULL)"
+    )
+}
+
+fn kept_where(listing: &str, filters: &[String]) -> String {
+    if filters.is_empty() {
+        return listing.to_string();
+    }
+    format!("SELECT a.* FROM ({listing}) a(source, principal_kind, principal_id, access)\n    WHERE {}", filters.join("\n      AND "))
 }
 
 fn narrowing_names(kids: &[PermNode]) -> String {
@@ -462,6 +515,7 @@ impl Sql<'_> {
     fn definer_fns(&self) -> R<Vec<GenFn>> {
         let mut fns = self.definers_as_said()?;
         self.rows_asked_in_parts(&mut fns);
+        self.claims_told_once(&mut fns);
         Ok(fns)
     }
 
@@ -558,6 +612,7 @@ impl Sql<'_> {
             names.extend(obj.elements.iter().map(|e| e.name.clone()));
             names.extend(obj.point_checks.iter().map(|c| c.name.clone()));
             names.extend(obj.excluded.iter().filter_map(|used| used.scopes.as_ref()).map(|scopes| scopes.name.clone()));
+            names.extend(obj.relations.iter().filter(|r| matches!(&r.repr, Repr::Conditions(c) if c.kept)).map(|r| kept_conditions_fn(obj, r)));
             if obj.perms.iter().any(|pm| pm.has_layer("kernel")) {
                 names.insert(format!("{}_can_access_{}", self.s.owner_principal_name(obj), obj.name));
             }
@@ -2032,12 +2087,16 @@ impl Sql<'_> {
 
     fn conditional_accessor_gen_fn(&self, obj: &Object, base: &str, above: Option<String>) -> GenFn {
         let id_t = self.s.id_type();
+        let said = if self.names_are_sure(obj, &mut HashSet::new()) { "NULL" } else { "'{}'" };
         let mut branches = vec![format!(
-            "SELECT b.source, b.principal_kind, b.principal_id, b.access, NULL::text[] AS via_claim_keys, NULL::text[] AS via_claim_values\n    FROM (\n{base}\n    ) b(source, principal_kind, principal_id, access)"
+            "SELECT b.source, b.principal_kind, b.principal_id, b.access, {said}::text[] AS via_claim_keys, {said}::text[] AS via_claim_values\n    FROM (\n{base}\n    ) b(source, principal_kind, principal_id, access)"
         )];
         let arms = self.s.admit_admissions(obj, &rels_of(obj));
         branches.extend(self.s.permission_admissions(obj).iter().chain(&arms).map(|a| self.conditional_row(obj, OWN_ROW, a)));
         branches.extend(self.borrowed_rows(obj));
+        if object_select_perm(obj).is_some_and(|sel| self.leaves_some_unsaid(obj, &sel.tree, &rels_of(obj))) {
+            branches.push(format!("SELECT 'unsaid'::text, NULL::text, NULL::{id_t}, 'read'::text, '{{}}'::text[], '{{}}'::text[]"));
+        }
         branches.extend(above);
         GenFn {
             name: format!("{}_accessors_conditional", obj.table),
@@ -2284,29 +2343,39 @@ impl Sql<'_> {
             return Err("a conjunction needs a positive relational term to enumerate".into());
         }
         let (open, sure): (Vec<&PermNode>, Vec<&PermNode>) = positives.into_iter().partition(|p| side == Side::Listed && self.met_by_the_request(obj, p, rels));
-        let positives = if sure.is_empty() { open } else { sure };
-        let base = self.accessor_tree_sql(obj, positives[0], rels, side)?;
         let mut filters = Vec::new();
         if !rows.is_empty() {
-            filters.push(format!("EXISTS (SELECT 1 FROM {} WHERE {} = p_id AND {})", obj.table, obj.pk(), rows.join(" AND ")));
+            filters.push(on_the_row(obj, &rows.join(" AND ")));
         }
         filters.extend(holds.into_iter().filter_map(|perm| self.holds_filter(obj, perm, side)));
-        for p in &positives[1..] {
-            let sub = self.accessor_tree_sql(obj, p, rels, side)?;
-            filters.push(format!(
-                "(a.principal_kind, a.principal_id) IN (SELECT b.principal_kind, b.principal_id FROM ({sub}) b(source, principal_kind, principal_id, access))"
-            ));
+        let barred = negatives.iter().map(|ng| Ok(not_among(&self.accessor_tree_sql(obj, ng, rels, side.under_not())?))).collect::<R<Vec<String>>>()?;
+        if sure.is_empty() {
+            filters.extend(barred);
+            return self.named_by_open_sides(obj, &open, rels, &filters);
         }
-        for ng in &negatives {
-            let sub = self.accessor_tree_sql(obj, ng, rels, side.under_not())?;
-            filters.push(format!(
-                "(a.principal_kind, a.principal_id) NOT IN (SELECT b.principal_kind, b.principal_id FROM ({sub}) b(source, principal_kind, principal_id, access))"
-            ));
+        let base = self.accessor_tree_sql(obj, sure[0], rels, side)?;
+        for p in &sure[1..] {
+            filters.push(among(&self.accessor_tree_sql(obj, p, rels, side)?));
         }
-        if filters.is_empty() {
-            return Ok(base);
-        }
-        Ok(format!("SELECT a.* FROM ({}) a(source, principal_kind, principal_id, access)\n    WHERE {}", base, filters.join("\n      AND ")))
+        filters.extend(barred);
+        Ok(kept_where(&base, &filters))
+    }
+
+    /// Whom conjuncts name when each of them also lets in callers it names nobody for. Somebody one of them names passes
+    /// another that names them too, or that lets in everybody on the row as it is.
+    fn named_by_open_sides(&self, obj: &Object, sides: &[&PermNode], rels: &Rels, filters: &[String]) -> R<String> {
+        let named = sides.iter().map(|p| self.accessor_tree_sql(obj, p, rels, Side::Listed)).collect::<R<Vec<String>>>()?;
+        let opens: Vec<Option<String>> = sides.iter().map(|p| lets_in_everybody(p)).collect();
+        let listed = |i: usize| {
+            let passed = (0..sides.len()).filter(|j| *j != i).map(|j| {
+                let too = among(&named[j]);
+                opens[j].as_ref().map_or_else(|| too.clone(), |open| format!("({too} OR {})", on_the_row(obj, &format!("({open})"))))
+            });
+            kept_where(&named[i], &filters.iter().cloned().chain(passed).collect::<Vec<_>>())
+        };
+        let lent = (1..sides.len()).filter(|i| opens.iter().enumerate().any(|(j, open)| j != *i && open.is_some()));
+        let lists: Vec<String> = std::iter::once(0).chain(lent).map(listed).collect();
+        Ok(if lists.len() == 1 { lists.concat() } else { lists.iter().map(|sql| format!("({sql})")).collect::<Vec<_>>().join("\n  UNION ALL\n  ") })
     }
 
     /// Whether a union beside other conjuncts has a branch no principal is named by, so whom the others name passes it unnamed.
@@ -2314,11 +2383,66 @@ impl Sql<'_> {
         let PermNode::Or(kids) = n else { return false };
         self.names_nobody(obj, n, &mut HashSet::new())
             || kids.iter().any(|k| {
-                on_the_request(k)
+                self.names_nobody(obj, k, &mut HashSet::new())
                     || self.s.is_conditional_leaf(obj, k, rels)
                     || self.s.conditional_conjunction(obj, k, rels).is_some()
                     || is_composition_leaf(k, rels)
             })
+    }
+
+    /// Whether a conjunction whose every side lets in callers unnamed has a part that no name and no conditional row stands for.
+    fn leaves_some_unsaid(&self, obj: &Object, n: &PermNode, rels: &Rels) -> bool {
+        let kids = match n {
+            PermNode::And(kids) => kids,
+            PermNode::Or(kids) => return kids.iter().any(|k| self.leaves_some_unsaid(obj, k, rels)),
+            PermNode::Leaf(_) | PermNode::Not(_) => return false,
+        };
+        let sides: Vec<&PermNode> = kids.iter().filter(|k| matches!(classify_and_kid(k), AndKid::Positive(_))).collect();
+        let unsaid = |k: &PermNode| {
+            !takes_a_borrows_rows(k, rels)
+                && self.names_nobody(obj, k, &mut HashSet::new())
+                && lets_in_everybody(k).is_none()
+                && self.s.adding_conditional_terms(obj, k, rels).is_empty()
+        };
+        let all_open = sides.len() > 1 && sides.iter().all(|p| self.met_by_the_request(obj, p, rels));
+        all_open && sides.iter().any(|p| matches!(p, PermNode::Or(arms) if arms.iter().any(unsaid)))
+            || kids.iter().any(|k| self.leaves_some_unsaid(obj, k, rels))
+    }
+
+    /// Whether everybody the listing of `obj` names reads the row whatever else their request says. Where that turns on a
+    /// claim, an exclusion or a rule the listing doesn't ask, a name in it is one to ask the rules about.
+    fn names_are_sure<'t>(&'t self, obj: &'t Object, seen: &mut HashSet<&'t str>) -> bool {
+        let Some(sel) = object_select_perm(obj) else { return true };
+        if !seen.insert(obj.name.as_str()) || obj.require_for(&sel.verb).is_some() {
+            return false;
+        }
+        let sure = self.sure_of_whom(obj, &sel.tree, false, seen);
+        seen.remove(obj.name.as_str());
+        sure
+    }
+
+    /// Whether whom `n` names is let in by being named. `beside` says that another conjunct stands with it, so a condition in
+    /// it narrows whom that one names.
+    fn sure_of_whom<'t>(&'t self, obj: &'t Object, n: &PermNode, beside: bool, seen: &mut HashSet<&'t str>) -> bool {
+        if row_condition(n).is_some() {
+            return true;
+        }
+        match n {
+            PermNode::Or(kids) => kids.iter().all(|k| self.sure_of_whom(obj, k, beside, seen)),
+            PermNode::And(kids) => kids.iter().all(|k| self.sure_of_whom(obj, k, true, seen)),
+            PermNode::Not(k) => matches!(k.term(), Some(t) if t.builtin().is_empty()) && self.sure_of_whom(obj, k, true, seen),
+            PermNode::Leaf(t) if t.builtin().is_empty() && t.walk_verb().is_empty() => {
+                let rels = rels_of(obj);
+                let name = grant_selector(t.ident(), &rels).map_or(t.ident(), |(relation, _)| relation);
+                match rels.get(name).map(|r| &r.repr) {
+                    Some(Repr::Column(_) | Repr::Grant(_) | Repr::Group(_) | Repr::Closure(_)) => true,
+                    Some(Repr::Object(via)) => self.s.object_by_name(&via.object).is_some_and(|other| self.names_are_sure(other, seen)),
+                    _ => false,
+                }
+            }
+            PermNode::Leaf(t) if matches!(t.builtin(), "within" | "scoped") => true,
+            PermNode::Leaf(t) => !beside && (matches!(t.builtin(), "claim" | "kind" | "public" | "app_scope") || t.mode_col().is_some()),
+        }
     }
 
     /// Whether no part of a permission names a principal: each is a test of the request or of the row, or borrows a permission
@@ -3056,6 +3180,17 @@ fn who_may_run(fns: &mut [GenFn], asked: &[(String, &str)], callable: &BTreeSet<
     let mut first_to_ask: Vec<Option<&str>> = vec![None; fns.len()];
     for (who, text) in asked {
         for i in calls.within(text) {
+            first_to_ask[i].get_or_insert(who.as_str());
+        }
+    }
+    // What a function that runs with its caller's rights calls, the caller has to be allowed to run too.
+    let as_their_caller: Vec<(String, BTreeSet<usize>)> = fns
+        .iter()
+        .filter(|f| f.security == Security::Invoker && callable.contains(&f.name))
+        .map(|f| (format!("{}.{}", f.schema(), f.name), calls.within(&f.body)))
+        .collect();
+    for (who, called) in &as_their_caller {
+        for &i in called {
             first_to_ask[i].get_or_insert(who.as_str());
         }
     }

@@ -4,9 +4,9 @@ The Demesne CLI, distributed as a prebuilt binary for the JavaScript toolchain. 
 `.demesne` spec into a Postgres RLS enforcement floor and a typed, equivalence-checked app surface.
 
 ```sh
-npx @demesne-sh/cli emit app.demesne all
+npx @demesne-sh/cli@23.0.0 emit app.demesne all
 # or install it
-npm i -D @demesne-sh/cli
+npm i -D @demesne-sh/cli@23.0.0
 ```
 
 This package is a thin launcher: on install, npm pulls the one

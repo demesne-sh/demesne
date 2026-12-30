@@ -382,6 +382,15 @@ fn a_chain_is_refused_where_nothing_could_judge_it() {
             spec("  nested 0", &path().replace("doc_trail_hops(trail)", "setting trail_hops"), VIEW),
             "a path reads the rows a table declares for its key, not a setting",
         ),
+        (
+            "a count of the rows of two tables",
+            spec(
+                "  nested 0",
+                &path().replace("path trail along (", "path trail rows depth less 1 along (none b in doc_trail_bars(trail) (@slot(kind, \"live\")) and "),
+                VIEW,
+            ),
+            "counts its path's rows by \"depth\", but the path reads rows from 2 tables",
+        ),
     ];
     for (what, src, want) in cases {
         let err = compiled(&src).map(|(using, _)| using).expect_err(what);

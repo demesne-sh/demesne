@@ -1,5 +1,6 @@
 use crate::branches::{closing, every_branch};
 use crate::{Error, query_error};
+use postgres::error::SqlState;
 use postgres::{Client, Transaction};
 
 /// A function, and what was found when it was called.
@@ -126,8 +127,9 @@ fn read_whole(tx: &mut Transaction<'_>, f: &Function) -> Result<Read, String> {
     })
 }
 
-fn names_what_is_not_there(code: &postgres::error::SqlState) -> bool {
-    code.code().starts_with("42") && *code != postgres::error::SqlState::INSUFFICIENT_PRIVILEGE
+/// Whether an error is the function's. Postgres checked its syntax as it was made, so a syntax error is of the copy alone.
+fn names_what_is_not_there(code: &SqlState) -> bool {
+    code.code().starts_with("42") && ![SqlState::INSUFFICIENT_PRIVILEGE, SqlState::SYNTAX_ERROR].contains(code)
 }
 
 fn script(tx: &mut Transaction<'_>, f: &Function) -> Result<Result<String, String>, String> {
